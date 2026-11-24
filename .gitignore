@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 /docs/telegram.txt
+/backend/tests/fixtures/xui_2_9_4/capture-*/
 /.local/
 .venv/
 __pycache__/

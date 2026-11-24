@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added 3x-ui v2.9.4 read-only API discovery and sanitized fixture capture.
+
 ## 0.2.0 (2026-11-24)
 
 - Added the Phase 1 PostgreSQL schema and reversible Alembic migration.

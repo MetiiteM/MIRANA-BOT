@@ -32,3 +32,9 @@
   roles without an admin account. Receipt review defaults to assisted, with a
   30-minute payment window and an initial 1–999 Rial tail range. Persian and
   Toman are the starting display defaults.
+
+## Phase 2 discovery
+
+- Use the panel operator's existing session and a fixed list of read-only GET
+  handlers verified in the `v2.9.4` source. Collect no credentials in files.
+  The operator reviews captures before they become driver fixtures.
