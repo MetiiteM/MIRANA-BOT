@@ -13,6 +13,7 @@ class User(IdentityMixin, CreatedMixin, Base):
         CheckConstraint("status IN ('active', 'blocked')", name="status"),
         CheckConstraint("balance_cached >= 0", name="balance_nonnegative"),
         CheckConstraint("trust_level >= 0", name="trust_nonnegative"),
+        CheckConstraint("receipt_strikes >= 0", name="receipt_strikes_nonnegative"),
     )
 
     telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True)
@@ -22,6 +23,8 @@ class User(IdentityMixin, CreatedMixin, Base):
     status: Mapped[str] = mapped_column(String(16), server_default="active")
     balance_cached: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     trust_level: Mapped[int] = mapped_column(server_default=text("0"))
+    receipt_strikes: Mapped[int] = mapped_column(server_default=text("0"))
+    receipt_restricted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     referred_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
 
 

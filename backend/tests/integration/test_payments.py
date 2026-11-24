@@ -24,10 +24,12 @@ from app.core.errors import AuthorizationError, InsufficientFunds, PaymentError,
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Admin, BankCard, Job, Order, Payment, Receipt, Service, User, WalletEntry
-from app.payments.base import NOTICE_JOB, REVIEW_JOB
+from app.payments.base import NOTICE_JOB, REVIEW_JOB, VERIFY_JOB
 from app.payments.card_to_card import expire_due
 from app.payments.receipts import sanitize
+from app.payments.verification.ocr import OcrError
 from app.services import audit, bank_cards, checkout, defaults, ledger, orders, payment_admins
+from app.services.receipt_verification import ReceiptVerifier
 from app.services.seed import seed
 from app.services.settings import SettingsStore
 from tests.integration.test_bot_runtime import (
@@ -345,6 +347,12 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     )
     delivery = PaymentDelivery(runtime.bot, CallbackSigner(config), cipher)
 
+    class OfflineOcr:
+        async def read(self, image: bytes):
+            raise OcrError("Synthetic OCR outage")
+
+    verifier = ReceiptVerifier(cipher, OfflineOcr())
+
     async def click(data: str, who: int = CHAT) -> None:
         payload = callback_payload(next(ids), data)
         call = payload["callback_query"]
@@ -371,6 +379,7 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
         assert "در انتظار بررسی" in stub.screens[-1].text
 
     async def review_receipt() -> SendPhoto:
+        await harness.job(VERIFY_JOB, verifier.verify)
         await harness.job(REVIEW_JOB, delivery.review)
         photo = stub.requests[-1]
         assert isinstance(photo, SendPhoto) and photo.chat_id == REVIEWER and photo.protect_content

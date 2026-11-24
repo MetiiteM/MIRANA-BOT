@@ -22,8 +22,9 @@ _COUNTED_STATES = (*RESERVED_STATES, "approved", "auto_approved")
 _TEHRAN = ZoneInfo("Asia/Tehran")
 _TRANSITIONS = {
     "pending": {"receipt_submitted", "expired"},
-    "receipt_submitted": {"approved", "rejected"},
-    "needs_review": {"approved", "rejected"},
+    "receipt_submitted": {"approved", "rejected", "needs_review", "auto_approved"},
+    "verifying": {"needs_review"},
+    "needs_review": {"approved", "rejected", "auto_approved"},
 }
 
 
@@ -209,6 +210,7 @@ class CardToCard:
             payment_id=payment.id,
             file_path="private-db",
             sha256=image.sha256,
+            source_signals=list(image.source_signals),
             image_enc=self.cipher.seal(image.data),
             created_at=now,
         )

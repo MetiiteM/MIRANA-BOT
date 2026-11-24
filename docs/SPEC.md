@@ -194,8 +194,12 @@ financial effect together with the payment status and provisioning job.
 
 Receipt images are accepted as JPEG, PNG or WebP, re-encoded as JPEG with
 metadata removed and stored encrypted in PostgreSQL. SHA-256 covers the
-normalized JPEG. Phase 6 adds OCR, metadata-based signals and stronger
-duplicate detection.
+normalized JPEG. Phase 6 extracts payment evidence with offline Persian and
+English OCR. It compares the perceptual hash, a keyed tracking-number digest
+and the amount and time of previously approved receipts. The worker stores
+masked OCR evidence and risk reasons for the reviewer. Failed analysis leads
+to manual review. Confirmed manual rejections accumulate strikes and can
+temporarily restrict new card transfers.
 **Honest limitation:** a receipt image can never prove money arrived. Strongest future signal is matching against real bank notifications (see backlog: SMS/notification forwarder). Until then, high-value or low-trust orders stay manual by default.
 **Admin review UI:** receipt image (served through authenticated endpoint), extracted fields side by side with expected values, risk flags with explanations, one-click approve/reject with reason templates, bulk actions, history per user, "mark user as trusted/suspicious".
 

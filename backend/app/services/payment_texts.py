@@ -70,6 +70,20 @@ PAYMENT_TEXTS = {
         "fa": "پرداخت #{{ id }} به مبلغ {{ amount }} تأیید شد.",
         "en": "Payment #{{ id }} of {{ amount }} was approved.",
     },
+    "payment_receipt_restricted": {
+        "fa": "پرداخت کارت‌به‌کارت برای این حساب موقتاً محدود شده است.",
+        "en": "Card transfers are temporarily limited for this account.",
+    },
+    "payment_review_risk": {
+        "fa": "ریسک {{ score }} از ۱۰۰ · مبلغ خوانده‌شده {{ amount }} · مقصد {{ card }}\n"
+        "{{ flags }}",
+        "en": "Risk {{ score }}/100 · OCR amount {{ amount }} · Destination {{ card }}\n"
+        "{{ flags }}",
+    },
+    "payment_review_risk_item": {
+        "fa": "{{ item }} · ریسک {{ score }}",
+        "en": "{{ item }} · Risk {{ score }}",
+    },
     "payment_notice_rejected": {
         "fa": "رسید پرداخت #{{ id }} رد شد. دلیل {{ reason }}",
         "en": "Receipt for payment #{{ id }} was rejected. Reason {{ reason }}",
@@ -102,6 +116,7 @@ PAYMENT_TEXTS = {
         "en": "Payment #{{ id }} was reviewed. {{ status }}",
     },
     "payment_state_approved": {"fa": "تأیید شد", "en": "Approved"},
+    "payment_state_auto_approved": {"fa": "خودکار تأیید شد", "en": "Automatically approved"},
     "payment_state_rejected": {"fa": "رد شد", "en": "Rejected"},
     "payment_reason_mismatch": {
         "fa": "مبلغ یا واریز مطابقت ندارد",
@@ -109,6 +124,7 @@ PAYMENT_TEXTS = {
     },
     "payment_reason_unreadable": {"fa": "رسید خوانا نیست", "en": "Receipt is unreadable"},
     "payment_reason_duplicate": {"fa": "رسید تکراری است", "en": "Receipt was already used"},
+    "payment_reason_forged": {"fa": "جعل رسید تأیید شد", "en": "Receipt forgery confirmed"},
     "payment_reason_other": {"fa": "نیاز به پیگیری پشتیبانی", "en": "Contact support for details"},
     "payment_review_empty": {
         "fa": "رسیدی در صف بررسی نیست.",

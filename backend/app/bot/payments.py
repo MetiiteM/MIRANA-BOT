@@ -14,11 +14,12 @@ from app.bot.service_media import compact_id, jalali_date, jalali_time
 from app.bot.views import BotContext, BotViews
 from app.core.errors import AppError, InsufficientFunds, PaymentError, ReceiptError
 from app.core.money import format_money
-from app.models import Order, Payment, WalletEntry
+from app.models import Order, Payment, Receipt, WalletEntry
 from app.payments.card_to_card import KEY, REVIEW_STATES
 from app.payments.receipts import MAX_UPLOAD_BYTES, sanitize
 from app.services import catalog, checkout, defaults, ledger, payment_admins
 from app.services.bot_content import clip_text
+from app.services.receipt_abuse import ReceiptRestricted
 from app.services.settings import SettingsStore
 
 _PAGE = 7
@@ -328,34 +329,30 @@ class PaymentView:
     async def review_queue(self, page: int = 0) -> None:
         async with self.views.sessions() as session:
             await payment_admins.reviewer(session, self.telegram_id)
-            items = list(
-                await session.scalars(
-                    select(Payment)
-                    .where(
-                        Payment.provider == KEY,
-                        Payment.status.in_(REVIEW_STATES),
-                    )
-                    .order_by(Payment.id)
-                    .offset(page * _PAGE)
-                    .limit(_PAGE + 1)
+            mode = await SettingsStore().get(session, defaults.REVIEW_MODE)
+            risk = func.max(Receipt.risk_score)
+            query = (
+                select(Payment, risk)
+                .outerjoin(Receipt, Receipt.payment_id == Payment.id)
+                .where(Payment.provider == KEY, Payment.status.in_(REVIEW_STATES))
+                .group_by(Payment.id)
+            )
+            if mode != "manual":
+                query = query.order_by(risk.desc().nulls_last())
+            items = (
+                await session.execute(
+                    query.order_by(Payment.id).offset(page * _PAGE).limit(_PAGE + 1)
                 )
-            )
+            ).all()
         rows = []
-        for item in items[:_PAGE]:
-            rows.append(
-                [
-                    self.button(
-                        await self.text(
-                            "payment_item",
-                            {
-                                "id": item.id,
-                                "amount": await self.currency(item.unique_amount or item.amount),
-                            },
-                        ),
-                        f"e:{compact_id(item.id)}",
-                    )
-                ]
+        for item, score in items[:_PAGE]:
+            label = await self.text(
+                "payment_item",
+                {"id": item.id, "amount": await self.currency(item.unique_amount or item.amount)},
             )
+            if score is not None and mode != "manual":
+                label = await self.text("payment_review_risk_item", {"item": label, "score": score})
+            rows.append([self.button(label, f"e:{compact_id(item.id)}")])
         pages = await self.page_rows(page, len(items) > _PAGE, "k")
         await self.send(
             "payment_review_queue" if items else "payment_review_empty", rows=[*rows, *pages[:-1]]
@@ -406,5 +403,7 @@ class PaymentView:
                 await self.send("unavailable")
         except InsufficientFunds:
             await self.send("wallet_insufficient", rows=[await self.action("wallet_topup", "t")])
+        except ReceiptRestricted:
+            await self.send("payment_receipt_restricted")
         except (AppError, ValueError):
             await self.send("unavailable")

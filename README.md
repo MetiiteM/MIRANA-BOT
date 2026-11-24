@@ -160,3 +160,43 @@ Use synthetic images and a dedicated test configuration when practicing this
 flow. With real transfers, check the destination account transaction before
 approving the receipt. Receipt images stay encrypted in the database and are
 available through authorized review in the bot.
+
+## Verify and evaluate receipt OCR
+
+Install Tesseract 5 with the `fas` and `eng` language data. Set
+`TESSERACT_PATH` in the local environment if the executable is outside the
+system path. Start the worker with `python -m app.jobs.worker`. The worker
+processes new receipt uploads using the local Tesseract executable.
+[Tesseract installation](https://tesseract-ocr.github.io/tessdoc/Installation.html)
+
+The default mode is assisted review. Use `/reviews` in the reviewer's private
+chat to see amounts, masked card evidence and risk reasons.
+`botctl payments review-mode` selects manual, assisted or eligible automatic
+approval. `botctl payments risk-policy` displays the current limits.
+`botctl payments risk-policy ./policy.json` applies a complete policy with
+defaults for omitted fields. Both mutations require administrator
+authentication. The automatic approval limit starts at zero Rial.
+
+For local evaluation, put labeled photos in an ignored folder alongside
+`labels.json`. Each label contains the relative `file`, expected
+`amount_rial`, 16-digit `destination`, ISO 8601 `window_start` and
+`window_end` with timezone, and boolean `should_accept`. Place replay
+and duplicate cases after their originals. For example:
+
+```json
+[
+  {
+    "file": "synthetic.png",
+    "amount_rial": 500001,
+    "destination": "9999999999990001",
+    "window_start": "2026-11-24T10:48:00Z",
+    "window_end": "2026-11-24T10:57:00Z",
+    "should_accept": true
+  }
+]
+```
+
+Run `python scripts/receipt_eval.py .local/receipt-samples`. The script reports
+aggregate accuracy, false accepts over negative labels and analysis failures.
+It simulates an otherwise eligible account and uses a nonzero approval limit
+for evaluation. Pass `--policy` to evaluate different limits.

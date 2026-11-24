@@ -6,14 +6,16 @@ from pydantic import SecretStr
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import lock_key
 from app.core.errors import PaymentError, ReceiptError
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import BankCard, Order, Payment, Receipt, WalletEntry
-from app.payments.base import NOTICE_JOB, REVIEW_JOB, Checkout, ReceiptImage
+from app.payments.base import NOTICE_JOB, REVIEW_JOB, VERIFY_JOB, Checkout, ReceiptImage
 from app.payments.card_to_card import KEY, REVIEW_STATES, transition
 from app.payments.registry import provider_for
-from app.services import audit, catalog, defaults, ledger, orders, payment_admins
+from app.payments.verification.rules import Assessment
+from app.services import audit, catalog, defaults, ledger, orders, payment_admins, receipt_abuse
 from app.services.settings import SettingsStore
 
 
@@ -21,6 +23,7 @@ class Rejection(StrEnum):
     MISMATCH = "mismatch"
     UNREADABLE = "unreadable"
     DUPLICATE = "duplicate"
+    FORGED = "forged"
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +51,7 @@ async def _lock_order(session: AsyncSession, order_id: int, user_id: int) -> Ord
     return order
 
 
-async def _locked_payment(
+async def locked_payment(
     session: AsyncSession,
     payment_id: int,
     *,
@@ -114,6 +117,7 @@ async def bank_order(
         return active
     _check_window(order, now)
     await orders.checkout_service(session, order, orders.intent_for(order).offer)
+    await receipt_abuse.require_checkout(session, user.id)
     await _require_reviewers(session)
     return await provider_for(KEY, cipher).create(
         session,
@@ -132,6 +136,7 @@ async def topup(
     if amount not in await SettingsStore().get(session, defaults.TOPUP_PRESETS):
         raise PaymentError("Select an available top-up amount.")
     await _require_reviewers(session)
+    await receipt_abuse.require_checkout(session, user.id)
     return await provider_for(KEY, cipher).create(session, Checkout(user.id, amount, key))
 
 
@@ -226,21 +231,35 @@ async def submit_receipt(
     cipher: SecretBox,
 ) -> Receipt:
     user = await catalog.user_for(session, telegram_id)
-    payment, order = await _locked_payment(session, payment_id, user_id=user.id)
-    if payment.status == "pending" and order is not None:
+    payment, order = await locked_payment(session, payment_id, user_id=user.id)
+    initial = payment.status == "pending"
+    if initial and order is not None:
         _check_window(order, await queue.database_now(session))
     receipt = await provider_for(payment.provider, cipher).handle_user_submission(
         session, payment, image
     )
-    if payment.status in REVIEW_STATES:
-        for reviewer in await payment_admins.reviewers(session):
-            await queue.enqueue(
-                session,
-                REVIEW_JOB,
-                {"payment_id": payment.id, "admin_id": reviewer.id},
-                dedupe_key=f"review:{payment.id}:{reviewer.id}:{reviewer.telegram_id}",
-            )
+    if initial and payment.status == "receipt_submitted":
+        mode = await SettingsStore().get(session, defaults.REVIEW_MODE)
+        if mode == "manual":
+            await queue_reviewers(session, payment.id)
+        await queue.enqueue(
+            session,
+            VERIFY_JOB,
+            {"payment_id": payment.id, "auto_at_submission": mode == "auto_approve"},
+            dedupe_key=f"receipt-verification:{payment.id}",
+            max_attempts=3,
+        )
     return receipt
+
+
+async def queue_reviewers(session: AsyncSession, payment_id: int) -> None:
+    for reviewer in await payment_admins.reviewers(session):
+        await queue.enqueue(
+            session,
+            REVIEW_JOB,
+            {"payment_id": payment_id, "admin_id": reviewer.id},
+            dedupe_key=f"review:{payment_id}:{reviewer.id}:{reviewer.telegram_id}",
+        )
 
 
 async def receipt_for(session: AsyncSession, payment_id: int) -> Receipt:
@@ -265,37 +284,89 @@ async def decide(
     rejection: Rejection | None = None,
 ) -> Payment:
     reviewer = await payment_admins.reviewer(session, reviewer_id)
-    payment, order = await _locked_payment(session, payment_id)
-    if payment.status in {"approved", "rejected"}:
+    payment, order = await locked_payment(session, payment_id)
+    if payment.status in {"approved", "auto_approved", "rejected"}:
         return payment
     if payment.status not in {"receipt_submitted", "needs_review"}:
         raise PaymentError("This payment is unavailable for manual review.")
     receipt = await receipt_for(session, payment.id)
+    actor = audit.Actor("admin", reviewer.id)
+    if rejection is None:
+        await _settle(session, payment, order, receipt, actor)
+    else:
+        await _record_decision(session, payment, receipt, "rejected", actor, rejection)
+        await receipt_abuse.record_rejection(
+            session,
+            payment.user_id,
+            payment.id,
+            actor=actor,
+            forged=rejection == Rejection.FORGED,
+        )
+    return payment
+
+
+async def approve_verified(
+    session: AsyncSession,
+    payment: Payment,
+    order: Order | None,
+    receipt: Receipt,
+    assessment: Assessment,
+) -> bool:
+    await lock_key(session, "settings", defaults.REVIEW_MODE.key)
+    if not assessment.eligible or payment.status not in {"receipt_submitted", "needs_review"}:
+        raise PaymentError("The receipt no longer qualifies for automatic approval.")
+    if await SettingsStore().get(session, defaults.REVIEW_MODE) != "auto_approve":
+        return False
+    await _settle(session, payment, order, receipt, audit.SYSTEM)
+    return True
+
+
+async def _settle(
+    session: AsyncSession,
+    payment: Payment,
+    order: Order | None,
+    receipt: Receipt,
+    actor: audit.Actor,
+) -> None:
     if (
         payment.expires_at is None
         or receipt.created_at >= payment.expires_at
         or payment.unique_amount is None
     ):
         raise PaymentError("The receipt was not submitted within the payment window.")
-    actor = audit.Actor("admin", reviewer.id)
-    if rejection is None:
-        if order is None:
-            await ledger.credit(
-                session,
-                payment.user_id,
-                payment.unique_amount,
-                reason="topup",
-                idempotency_key=f"topup:{payment.id}",
-                ref=ledger.LedgerReference("payment", payment.id),
-            )
-        else:
-            await orders.confirm_funded(session, order, actor, received_at=receipt.created_at)
-        payment.captured_at = await queue.database_now(session)
-    target = "approved" if rejection is None else "rejected"
-    payment.decided_by = reviewer.id
+    if order is None:
+        await ledger.credit(
+            session,
+            payment.user_id,
+            payment.unique_amount,
+            reason="topup",
+            idempotency_key=f"topup:{payment.id}",
+            ref=ledger.LedgerReference("payment", payment.id),
+        )
+    else:
+        await orders.confirm_funded(session, order, actor, received_at=receipt.created_at)
+    payment.captured_at = await queue.database_now(session)
+    await _record_decision(
+        session,
+        payment,
+        receipt,
+        "auto_approved" if actor.kind == "system" else "approved",
+        actor,
+    )
+
+
+async def _record_decision(
+    session: AsyncSession,
+    payment: Payment,
+    receipt: Receipt,
+    target: str,
+    actor: audit.Actor,
+    rejection: Rejection | None = None,
+) -> None:
+    payment.decided_by = actor.id
     payment.decision_reason = rejection
     receipt.verdict = target
-    receipt.reviewed_by = reviewer.id
+    receipt.reviewed_by = actor.id
     await transition(session, payment, target, actor)
     await queue.enqueue(
         session,
@@ -303,7 +374,6 @@ async def decide(
         {"payment_id": payment.id, "status": target},
         dedupe_key=f"payment:{payment.id}:{target}",
     )
-    return payment
 
 
 async def refund_failed_order(
@@ -321,7 +391,7 @@ async def refund_failed_order(
     if (
         payment is None
         or order.status != "failed"
-        or payment.status != "approved"
+        or payment.status not in {"approved", "auto_approved"}
         or payment.captured_at is None
     ):
         raise PaymentError("Only captured payments for failed orders can be refunded here.")

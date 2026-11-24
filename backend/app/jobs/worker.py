@@ -19,9 +19,10 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.jobs.schedules import PeriodicJob, schedule_due
 from app.models import Job
-from app.payments.base import NOTICE_JOB, REVIEW_JOB
+from app.payments.base import NOTICE_JOB, REVIEW_JOB, VERIFY_JOB
 from app.payments.card_to_card import expire_due
-from app.services import ledger, orders, provisioning, subscriptions
+from app.payments.verification.ocr import Tesseract
+from app.services import ledger, orders, provisioning, receipt_verification, subscriptions
 
 logger = logging.getLogger(__name__)
 Handler = Callable[[AsyncSession, Job], Awaitable[None]]
@@ -112,6 +113,7 @@ async def _serve(settings: Settings) -> None:
             return
         cipher = SecretBox(settings)
         commerce = provisioning.Provisioning(cipher)
+        verifier = receipt_verification.ReceiptVerifier(cipher, Tesseract(settings.tesseract_path))
         handlers: dict[str, Handler] = {
             orders.PROVISION: commerce.apply_order,
             subscriptions.DELETE: commerce.delete,
@@ -119,11 +121,18 @@ async def _serve(settings: Settings) -> None:
             provisioning.SYNC: commerce.sync,
             PAYMENT_EXPIRY: _expire_payments,
             WALLET_RECONCILE: ledger.reconcile,
+            VERIFY_JOB: verifier.verify,
+            receipt_verification.FALLBACK_JOB: receipt_verification.recover_failed,
         }
         schedules = (
             *provisioning.SCHEDULES,
             PeriodicJob("payment-expiry", PAYMENT_EXPIRY, timedelta(minutes=1)),
             PeriodicJob("wallet-reconcile", WALLET_RECONCILE, timedelta(days=1)),
+            PeriodicJob(
+                "receipt-verification-fallback",
+                receipt_verification.FALLBACK_JOB,
+                timedelta(minutes=1),
+            ),
         )
         if settings.telegram_bot_token is None:
             await run(settings, stop, handlers, schedules)

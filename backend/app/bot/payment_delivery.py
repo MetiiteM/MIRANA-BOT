@@ -10,6 +10,7 @@ from app.core.money import format_money
 from app.core.security import SecretBox
 from app.models import Admin, BankCard, Job, Payment, Receipt, User
 from app.payments.card_to_card import KEY, REVIEW_STATES
+from app.payments.verification.rules import Signal
 from app.services import checkout, defaults, payment_admins
 from app.services.bot_content import clip_text, render_text
 from app.services.provisioning import payload_id
@@ -49,6 +50,36 @@ async def send_review(
         },
         html=False,
     )
+    if receipt.risk_score is not None:
+        names = [flag for flag in receipt.risk_flags if flag in Signal]
+        last4 = (receipt.extracted_json or {}).get("destination_last4")
+        reasons = [
+            await render_text(session, f"receipt_flag_{flag}", language, html=False)
+            for flag in names[:6]
+        ]
+        risk = await render_text(
+            session,
+            "payment_review_risk",
+            language,
+            {
+                "score": receipt.risk_score,
+                "amount": format_money(receipt.observed_amount, "rial", label=unit)
+                if receipt.observed_amount is not None
+                else "—",
+                "card": last4
+                if isinstance(last4, str) and len(last4) == 4 and last4.isdecimal()
+                else "—",
+                "flags": " · ".join(reasons)
+                or await render_text(
+                    session,
+                    "receipt_flag_clear",
+                    language,
+                    html=False,
+                ),
+            },
+            html=False,
+        )
+        caption = f"{clip_text(caption, 660)}\n\n{risk}"
     rows = []
     for command, key in (("a", "payment_review_approve"), ("r", "payment_review_reject")):
         label = await render_text(session, key, language, html=False)
@@ -113,7 +144,7 @@ class PaymentDelivery:
         payment = await session.get(Payment, payload_id(job, "payment_id"))
         if (
             payment is None
-            or status not in ("approved", "rejected", "expired")
+            or status not in ("approved", "auto_approved", "rejected", "expired")
             or payment.status != status
         ):
             return
@@ -127,7 +158,7 @@ class PaymentDelivery:
             reason = "other"
         message = await render_text(
             session,
-            f"payment_notice_{status}",
+            f"payment_notice_{'approved' if status == 'auto_approved' else status}",
             language,
             {
                 "id": payment.id,

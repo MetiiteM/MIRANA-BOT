@@ -26,8 +26,10 @@ from app.models import BankCard
 from app.panels.base import PanelError
 from app.panels.xui.config import XuiCredentials, base_url
 from app.panels.xui.staging import XuiStagingSettings, exercise_staging
-from app.services import audit, bank_cards, catalog, orders, panels, payment_admins
+from app.payments.verification.rules import RiskPolicy
+from app.services import audit, bank_cards, catalog, defaults, orders, panels, payment_admins
 from app.services.seed import seed as seed_defaults
+from app.services.settings import SettingsStore
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
 config_app = typer.Typer(no_args_is_help=True)
@@ -273,6 +275,62 @@ def payments_bind_reviewer(
 
     _payment_transaction(settings, bind)
     typer.echo("Updated the administrator's Telegram binding.")
+
+
+@payments_app.command("review-mode")
+def payments_review_mode() -> None:
+    """Choose how receipt submissions are reviewed."""
+    settings = load_settings()
+    choices: dict[str, defaults.ReceiptReviewMode] = {
+        "1": "manual",
+        "2": "assisted",
+        "3": "auto_approve",
+    }
+    typer.echo("1) Manual  2) Assisted  3) Automatic when eligible  0) Back")
+    mode = choices.get(typer.prompt("Review mode", default="0"))
+    if (
+        mode is None
+        or typer.prompt(f"Set receipt review to {mode}? 1 yes / 2 no", default="2") != "1"
+    ):
+        return
+    username, password, code = _credentials()
+
+    async def change(session: AsyncSession, cipher: SecretBox) -> None:
+        proof = await payment_admins.authenticate(session, username, password, code, cipher)
+        actor = await payment_admins.authorize_step_up(session, proof, "settings.write")
+        await SettingsStore().set(session, defaults.REVIEW_MODE, mode, actor=actor)
+
+    _payment_transaction(settings, change)
+    typer.echo(f"Receipt review mode is {mode}.")
+
+
+@payments_app.command("risk-policy")
+def payments_risk_policy(path: Path | None = None) -> None:
+    """Read the receipt risk policy or apply a validated JSON policy file."""
+    settings = load_settings()
+    if path is None:
+
+        async def read_policy(session: AsyncSession, cipher: SecretBox) -> RiskPolicy:
+            return await SettingsStore().get(session, defaults.RECEIPT_RISK)
+
+        typer.echo(_payment_transaction(settings, read_policy).model_dump_json(indent=2))
+        return
+    try:
+        policy = RiskPolicy.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
+    except (OSError, ValidationError):
+        fail("Choose a valid receipt policy JSON file.")
+    typer.echo(policy.model_dump_json(indent=2))
+    if typer.prompt("Apply this receipt policy? 1 yes / 2 no", default="2") != "1":
+        return
+    username, password, code = _credentials()
+
+    async def write_policy(session: AsyncSession, cipher: SecretBox) -> None:
+        proof = await payment_admins.authenticate(session, username, password, code, cipher)
+        actor = await payment_admins.authorize_step_up(session, proof, "settings.write")
+        await SettingsStore().set(session, defaults.RECEIPT_RISK, policy, actor=actor)
+
+    _payment_transaction(settings, write_policy)
+    typer.echo("Updated the receipt risk policy.")
 
 
 @cards_app.command("add")

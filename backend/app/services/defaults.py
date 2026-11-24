@@ -2,7 +2,9 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter
 
+from app.payments.verification.rules import RiskPolicy
 from app.services.payment_texts import PAYMENT_TEXTS
+from app.services.receipt_texts import RECEIPT_TEXTS
 from app.services.settings import Definition
 
 PositiveInteger = Annotated[int, Field(gt=0, le=2**31 - 1)]
@@ -21,6 +23,12 @@ UNIQUE_AMOUNT_MAX = Definition[int](
 )
 REVIEW_MODE = Definition[ReceiptReviewMode](
     "receipt_review_mode", "string", "assisted", TypeAdapter(ReceiptReviewMode)
+)
+RECEIPT_RISK = Definition[RiskPolicy](
+    "receipt_risk_policy",
+    "object",
+    RiskPolicy(),
+    TypeAdapter(RiskPolicy),
 )
 MAINTENANCE_MODE = Definition[bool]("maintenance_mode", "boolean", False, TypeAdapter(bool))
 DEFAULT_LANGUAGE = Definition[Language]("default_language", "string", "fa", TypeAdapter(Language))
@@ -58,6 +66,7 @@ SETTINGS = (
     UNIQUE_AMOUNT_MIN,
     UNIQUE_AMOUNT_MAX,
     REVIEW_MODE,
+    RECEIPT_RISK,
     MAINTENANCE_MODE,
     DEFAULT_LANGUAGE,
     CURRENCY_DISPLAY,
@@ -73,6 +82,7 @@ SETTINGS = (
 
 TEXTS = {
     **PAYMENT_TEXTS,
+    **RECEIPT_TEXTS,
     "main_menu": {"fa": "منوی اصلی", "en": "Main menu"},
     "back": {"fa": "بازگشت", "en": "Back"},
     "unavailable": {"fa": "این گزینه در دسترس نیست.", "en": "This option is unavailable."},

@@ -171,6 +171,13 @@ class Receipt(IdentityMixin, CreatedMixin, Base):
             unique=True,
             postgresql_where=text("image_enc IS NOT NULL"),
         ),
+        Index("ix_receipts_transfer_amount_time", "observed_amount", "transferred_at"),
+        Index(
+            "uq_receipts_auto_tracking",
+            "tracking_digest",
+            unique=True,
+            postgresql_where=text("verdict = 'auto_approved' AND tracking_digest IS NOT NULL"),
+        ),
     )
 
     payment_id: Mapped[int] = mapped_column(ForeignKey("payments.id"), index=True)
@@ -178,6 +185,10 @@ class Receipt(IdentityMixin, CreatedMixin, Base):
     image_enc: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     phash: Mapped[str | None] = mapped_column(String(64), index=True)
+    tracking_digest: Mapped[str | None] = mapped_column(String(64), index=True)
+    observed_amount: Mapped[int | None] = mapped_column(BigInteger)
+    transferred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_signals: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     extracted_json: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
     risk_score: Mapped[int | None]
     risk_flags: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))

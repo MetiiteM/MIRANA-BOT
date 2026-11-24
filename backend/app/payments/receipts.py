@@ -6,6 +6,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.errors import ReceiptError
 from app.payments.base import ReceiptImage
+from app.payments.verification.image import metadata_signals
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 _MAX_PIXELS = 12_000_000
@@ -23,6 +24,7 @@ def _sanitize(data: bytes) -> ReceiptImage:
                 or getattr(image, "n_frames", 1) != 1
             ):
                 raise ReceiptError("The receipt has unsupported image dimensions or frames.")
+            signals = metadata_signals(image)
             corrected = ImageOps.exif_transpose(image)
             corrected.thumbnail((3000, 3000))
             with corrected.convert("RGB") as rgb, BytesIO() as output:
@@ -33,7 +35,7 @@ def _sanitize(data: bytes) -> ReceiptImage:
         raise ReceiptError("The receipt is not a supported image.") from None
     if len(content) > MAX_UPLOAD_BYTES:
         raise ReceiptError("The normalized receipt exceeds the image size limit.")
-    return ReceiptImage(hashlib.sha256(content).hexdigest(), content)
+    return ReceiptImage(hashlib.sha256(content).hexdigest(), content, signals)
 
 
 async def sanitize(data: bytes) -> ReceiptImage:

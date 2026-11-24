@@ -9,6 +9,7 @@ from app.models import Payment, Receipt
 
 REVIEW_JOB = "payments.review"
 NOTICE_JOB = "payments.notice"
+VERIFY_JOB = "payments.verify"
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +25,7 @@ class Checkout:
 class ReceiptImage:
     sha256: str
     data: bytes = field(repr=False)
+    source_signals: tuple[str, ...] = ()
 
 
 class PaymentProvider(Protocol):

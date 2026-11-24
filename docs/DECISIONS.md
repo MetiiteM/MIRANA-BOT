@@ -1,5 +1,29 @@
 # Decisions
 
+## Phase 6
+
+- Tesseract reads private receipt images locally in a subprocess with a time
+  limit. OpenCV prepares the image and provides a perceptual hash. The worker
+  saves amounts, timestamps, field confidence, masked digits and a keyed
+  tracking digest. Raw OCR text and raw metadata stay out of storage and logs.
+- Automatic approval requires an explicit amount limit, an eligible account,
+  a full destination-card match, an exact amount, a successful status, a
+  timestamp wholly inside the window and a readable tracking number. Hard
+  failures override score weights. The mode must allow automatic approval
+  both at submission and when the worker commits the result. The default is
+  assisted review with the automatic amount limit set to zero.
+- Assisted review lists the highest recorded risk first. Image editor
+  metadata, unusual framing and uneven compression contribute advisory
+  weights. Manual decisions still require a reviewer to verify the transfer
+  against the destination account.
+- Three rejected receipts within the current strike cycle trigger a
+  twenty-four-hour limit on new card transfers and reduce trust by one. An
+  administrator's confirmed forgery decision applies the threshold in one
+  step. Current reservations remain available for receipt submission.
+- Retain the private receipt image for seven days after approval or
+  rejection. The Phase 9 retention job will remove that image from
+  PostgreSQL while preserving outcome evidence and duplicate fingerprints.
+
 ## Phase 5
 
 - Payment allocation serializes across destination cards. A PostgreSQL

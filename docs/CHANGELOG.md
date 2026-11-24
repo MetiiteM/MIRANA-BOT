@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added local Persian and English receipt OCR, confidence gates, duplicate checks and risk-assisted review.
+- Added configurable approval modes and receipt strike limits, labeled evaluation tooling and migration `0006_receipt_risk`.
 - Edit Telegram menu screens in place and retire old photo controls when navigating back.
 - Added card transfer reservations, per-card limits and private receipt review in Telegram.
 - Added wallet top-ups, wallet checkout, ledger history and authenticated failed-order refunds.
