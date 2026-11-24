@@ -1,0 +1,162 @@
+import { QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
+import { Activity, CircleDollarSign, ClipboardList, CreditCard, LayoutDashboard, ListTree, LogOut, MapPin, Menu, Moon, Package, ReceiptText, Server, Settings2, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react"
+import { StrictMode, useEffect, useState, type ComponentType } from "react"
+import { createRoot } from "react-dom/client"
+import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
+import "@fontsource-variable/vazirmatn"
+import { api, ApiError, currentSession, path, read, rememberSession, type Session } from "./api/client"
+import { Brand, can, LoginPage, SecureProvider, sessionKey, SessionProvider } from "./auth"
+import { BotBuilder } from "./BotBuilder"
+import { Cards, Locations, Panels, Plans } from "./Catalog"
+import { label } from "./format"
+import { Dashboard, Orders, Services, Users } from "./Operations"
+import { Payments } from "./Payments"
+import { Admins, Roles, Security } from "./Security"
+import { Audit, Jobs, Settings } from "./System"
+import { Button, Dialog, ErrorNote, Loading, PageHeader } from "./ui"
+import "./style.css"
+
+async function endSession() {
+  await queryClient.cancelQueries()
+  rememberSession(null)
+  queryClient.setQueryData(sessionKey, null)
+}
+
+const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    onError: error => {
+      if (error instanceof ApiError && error.status === 401) void endSession()
+    },
+  }),
+  defaultOptions: { queries: {
+    staleTime: 15_000,
+    retry: (failures, error) => failures < 1 && (!(error instanceof ApiError) || error.status === 0 || error.status >= 500),
+  } },
+})
+
+interface Destination { href: string; title: string; permissions: string[]; icon: LucideIcon; View: ComponentType }
+const groups: { title: string; links: Destination[] }[] = [
+  { title: "عملیات", links: [
+    { href: "/", title: "نمای کلی", permissions: ["dashboard.read"], icon: LayoutDashboard, View: Dashboard },
+    { href: "/orders", title: "سفارش‌ها", permissions: ["orders.read"], icon: ClipboardList, View: Orders },
+    { href: "/services", title: "سرویس‌ها", permissions: ["services.read"], icon: Server, View: Services },
+    { href: "/payments", title: "پرداخت‌ها و رسیدها", permissions: ["payments.read"], icon: ReceiptText, View: Payments },
+    { href: "/users", title: "کاربران", permissions: ["users.read"], icon: UsersRound, View: Users },
+  ] },
+  { title: "مدیریت ربات", links: [
+    { href: "/plans", title: "پلن‌ها", permissions: ["catalog.read", "catalog.write"], icon: Package, View: Plans },
+    { href: "/locations", title: "موقعیت‌ها", permissions: ["catalog.read", "catalog.write"], icon: MapPin, View: Locations },
+    { href: "/panels", title: "پنل‌های اتصال", permissions: ["panels.read", "panels.write"], icon: Server, View: Panels },
+    { href: "/builder", title: "منوساز ربات", permissions: ["menus.read", "menus.write"], icon: ListTree, View: BotBuilder },
+    { href: "/settings", title: "تنظیمات ربات", permissions: ["settings.read"], icon: Settings2, View: Settings },
+    { href: "/cards", title: "کارت‌های بانکی", permissions: ["cards.read"], icon: CreditCard, View: Cards },
+  ] },
+  { title: "سیستم", links: [
+    { href: "/jobs", title: "صف کارها", permissions: ["jobs.read"], icon: Activity, View: Jobs },
+    { href: "/audit", title: "گزارش تغییرات", permissions: ["audit.read"], icon: CircleDollarSign, View: Audit },
+    { href: "/admins", title: "مدیران", permissions: ["admins.read"], icon: UserCog, View: Admins },
+    { href: "/roles", title: "نقش‌ها و دسترسی‌ها", permissions: ["roles.read"], icon: ShieldCheck, View: Roles },
+    { href: "/security", title: "امنیت حساب", permissions: [], icon: ShieldCheck, View: Security },
+  ] },
+]
+
+function ThemeButton({ dark, toggle }: { dark: boolean; toggle: () => void }) {
+  return <Button variant="secondary" size="icon" aria-label={dark ? "حالت روشن" : "حالت تیره"} onClick={toggle}>{dark ? <Sun size={19} /> : <Moon size={19} />}</Button>
+}
+
+function Navigation({ session, close }: { session: Session; close?: () => void }) {
+  return <nav className="navigation" aria-label="مسیرهای پنل">
+    {groups.map(group => {
+      const links = group.links.filter(link => !link.permissions.length || can(session, ...link.permissions))
+      return links.length ? <div className="nav-group" key={group.title}><h2>{group.title}</h2>
+        {links.map(({ href, title, icon: Icon }) => <NavLink key={href} to={href} end={href === "/"} onClick={close}><Icon size={19} /><span>{title}</span></NavLink>)}
+      </div> : null
+    })}
+  </nav>
+}
+
+function Workspace({ session, dark, toggle }: { session: Session; dark: boolean; toggle: () => void }) {
+  const [menu, setMenu] = useState(false)
+  const [logoutError, setLogoutError] = useState<unknown>()
+  const [loggingOut, setLoggingOut] = useState(false)
+  const route = useLocation()
+  const links = groups.flatMap(group => group.links)
+  const visible = links.filter(link => !link.permissions.length || can(session, ...link.permissions))
+  const current = visible.find(link => link.href === route.pathname)
+  const watchEvents = can(session, "payments.review", "jobs.read")
+  useEffect(() => {
+    if (!watchEvents) return
+    const stream = new EventSource(path("/events"))
+    stream.addEventListener("receipt", () => {
+      void queryClient.invalidateQueries({ queryKey: ["payments"] })
+      void queryClient.invalidateQueries({ queryKey: ["dashboard"] })
+    })
+    stream.addEventListener("alert", () => {
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] })
+      void queryClient.invalidateQueries({ queryKey: ["dashboard"] })
+    })
+    return () => stream.close()
+  }, [watchEvents])
+  async function logout() {
+    setLoggingOut(true)
+    setLogoutError(null)
+    try {
+      await read(api.POST(path("/auth/logout")))
+      await endSession()
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        await endSession()
+      } else setLogoutError(error)
+    } finally { setLoggingOut(false) }
+  }
+  return <SessionProvider value={session}><SecureProvider>
+    <div className="workspace">
+      <aside className="sidebar"><Brand /><Navigation session={session} /></aside>
+      <div className="workspace-main">
+        <header className="topbar">
+          <div className="topbar-title">
+            <Button className="mobile-menu" size="icon" variant="secondary" aria-label="باز کردن منوی پنل" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22} /></Button>
+            <span>{current?.title ?? "پنل مدیریت میر‌انا"}</span>
+          </div>
+          <div className="topbar-actions">
+            <div className="account"><span>{session.username.slice(0, 2).toUpperCase()}</span><div><bdi>{session.username}</bdi><small>{label(session.role)}</small></div></div>
+            <ThemeButton dark={dark} toggle={toggle} />
+            <Button title="خروج از حساب" aria-label="خروج از حساب" size="icon" variant="secondary" disabled={loggingOut} onClick={() => void logout()}><LogOut size={18} /></Button>
+          </div>
+        </header>
+        <main className="workspace-content" id="main-content">
+          <ErrorNote error={logoutError} />
+          <Routes>
+            {visible.map(({ href, View }) => <Route key={href} path={href} element={<View />} />)}
+            {!visible.some(link => link.href === "/") && <Route path="/" element={<Navigate to={visible[0]?.href ?? "/security"} replace />} />}
+            <Route path="*" element={<PageHeader title="صفحه در دسترس نیست" description="از منوی پنل یکی از صفحه‌های مجاز را انتخاب کنید." />} />
+          </Routes>
+        </main>
+      </div>
+      {menu && <Dialog title="منوی پنل" onClose={() => setMenu(false)}><div className="drawer-nav"><Navigation session={session} close={() => setMenu(false)} /></div></Dialog>}
+    </div>
+  </SecureProvider></SessionProvider>
+}
+function App() {
+  const [dark, setDark] = useState(() => {
+    const saved = localStorage.getItem("mirana-theme")
+    return saved === "dark" || (!saved && matchMedia("(prefers-color-scheme: dark)").matches)
+  })
+  useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light" }, [dark])
+  function toggle() {
+    localStorage.setItem("mirana-theme", dark ? "light" : "dark")
+    setDark(!dark)
+  }
+  const session = useQuery({ queryKey: sessionKey, queryFn: ({ signal }) => currentSession(signal) })
+  useEffect(() => {
+    if (session.data === null) queryClient.removeQueries({ predicate: query => query.queryKey[0] !== "session" })
+  }, [session.data])
+  if (session.isPending) return <main className="boot"><Loading /></main>
+  if (session.isError && !session.data) return <main className="boot"><ErrorNote error={session.error} /><Button onClick={() => void session.refetch()}>تلاش دوباره</Button></main>
+  return session.data ? <Workspace session={session.data} dark={dark} toggle={toggle} /> :
+    <><div className="public-theme"><ThemeButton dark={dark} toggle={toggle} /></div><LoginPage /></>
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode><QueryClientProvider client={queryClient}><HashRouter><App /></HashRouter></QueryClientProvider></StrictMode>,
+)

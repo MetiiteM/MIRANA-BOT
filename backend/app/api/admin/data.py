@@ -8,7 +8,7 @@ from app.api.admin.deps import DB, Client, require, signed_in
 from app.api.admin.query import PathId, Slice, one, page
 from app.core.errors import InvalidOperation, NotFound
 from app.core.money import MAX_RIAL
-from app.models import AuditLog, Job, Order, Payment, Receipt, Service, User, WalletEntry
+from app.models import AuditLog, BankCard, Job, Order, Payment, Receipt, Service, User, WalletEntry
 from app.schemas import admin as schema
 from app.services import admin_auth, admin_data, checkout
 
@@ -173,16 +173,26 @@ async def receipts(
     payment_id: PathId,
     db: DB,
     options: Slice,
+    client: Client,
     _: PaymentsReview,
 ) -> schema.Page[schema.ReceiptOut]:
-    await one(db, Payment, payment_id)
-    return await page(
+    payment = await one(db, Payment, payment_id)
+    result = await page(
         db,
         select(Receipt).where(Receipt.payment_id == payment_id),
         Receipt.id,
         schema.ReceiptOut,
         options,
     )
+    if result.items and payment.bank_card_id is not None:
+        encrypted = await db.scalar(
+            select(BankCard.number_enc).where(BankCard.id == payment.bank_card_id)
+        )
+        if encrypted is not None:
+            last4 = client.cipher.decrypt(encrypted).get_secret_value()[-4:]
+            for receipt in result.items:
+                receipt.expected_destination_last4 = last4
+    return result
 
 
 @router.get(

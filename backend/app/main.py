@@ -16,6 +16,8 @@ from app.api.admin.deps import PREFIX
 from app.api.admin.router import router as admin_router
 from app.api.admin.security import AdminHeaders
 from app.api.telegram import router as telegram_router
+from app.api.web_assets import DEFAULT_DIST
+from app.api.web_assets import router as web_router
 from app.bot.dispatcher import BotRuntime, build_bot
 from app.core.config import Settings
 from app.core.db import create_engine, create_session_factory, database_is_ready
@@ -59,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configure_logging(runtime)
         engine = create_engine(runtime) if runtime.database_url else None
         app.state.settings = runtime
+        app.state.web_dist = runtime.web_dist_dir or DEFAULT_DIST
         app.state.admin_sessions = create_session_factory(engine) if engine is not None else None
         app.state.engine = engine
         app.state.bot_runtime = None
@@ -90,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(AdminHeaders)
     app.include_router(telegram_router)
     app.include_router(admin_router)
+    app.include_router(web_router)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:

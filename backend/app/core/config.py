@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     telegram_proxy_url: SecretStr | None = None
     telegram_api_base_url: HttpUrl = HttpUrl("https://api.telegram.org")
     api_port: int = Field(default=8000, ge=1, le=65535)
+    web_dist_dir: Path | None = None
     admin_origin: HttpUrl | None = None
     admin_ip_allowlist: list[IPvAnyNetwork] = Field(default_factory=list)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"

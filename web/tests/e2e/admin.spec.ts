@@ -1,0 +1,169 @@
+import { expect, test, type Page } from "@playwright/test"
+import { createHmac } from "node:crypto"
+import { mkdir } from "node:fs/promises"
+import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+
+function totp(secret: string, at = Date.now()) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+  const bits = [...secret].map(char => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("")
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map(byte => parseInt(byte, 2)))
+  const message = Buffer.alloc(8)
+  message.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)))
+  const hash = createHmac("sha1", key).update(message).digest()
+  const position = hash[hash.length - 1]! & 15
+  return String((hash.readUInt32BE(position) & 0x7fff_ffff) % 1_000_000).padStart(6, "0")
+}
+
+const sizes = [
+  [390, 844], [768, 1024], [1440, 900], [1920, 1080], [2560, 1080],
+] as const
+
+async function capture(page: Page, name: string) {
+  const out = process.env.MIRANA_E2E_SCREENSHOTS
+  if (out) {
+    await mkdir(out, { recursive: true })
+    await page.screenshot({ path: join(out, `${name}.png`), fullPage: true })
+  }
+}
+
+test("admin signs in, reviews a private receipt and edits the bot main menu", async ({ page, context, baseURL }) => {
+  const password = process.env.MIRANA_E2E_PASSWORD
+  const secret = process.env.MIRANA_E2E_TOTP
+  const recovery = process.env.MIRANA_E2E_RECOVERY
+  const errors: string[] = []
+  const external = new Set<string>()
+  if (!baseURL || !password || !secret || !recovery) throw new Error("Run the isolated browser fixture from pytest.")
+  page.on("pageerror", error => errors.push(error.message))
+  page.on("console", message => {
+    if (message.type() === "error" && /Content Security Policy|violates|strict MIME type/i.test(message.text())) errors.push(message.text())
+  })
+  page.on("request", request => {
+    const url = new URL(request.url())
+    if (url.origin !== baseURL) external.add(url.origin)
+  })
+
+  await test.step("password, authenticator and session cookie", async () => {
+    const response = await page.goto("/")
+    expect(response?.headers()["content-security-policy"]).toContain("default-src 'none';")
+    await expect(page.getByRole("heading", { name: "ورود به پنل مدیریت" })).toBeVisible()
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl")
+    await page.getByLabel("نام کاربری").fill("browser-owner")
+    await page.getByLabel("رمز عبور", { exact: true }).fill(password)
+    await page.getByRole("button", { name: "ادامهٔ ورود" }).click()
+    await expect(page.getByRole("heading", { name: "تأیید هویت", exact: true })).toBeVisible()
+    const remaining = 30_000 - (Date.now() % 30_000)
+    if (remaining < 2_000) await delay(remaining + 150)
+    await page.getByLabel("کد شش‌رقمی").fill(totp(secret))
+    await page.getByRole("button", { name: "تأیید و ادامه" }).click()
+    await expect(page.getByRole("heading", { name: "نمای کلی" })).toBeVisible()
+    const cookie = (await context.cookies()).find(item => item.name === "__Host-mirana_admin")
+    expect(cookie?.httpOnly).toBe(true)
+    expect(cookie?.secure).toBe(true)
+    expect(cookie?.sameSite).toBe("Strict")
+    await page.reload()
+    await expect(page.getByRole("heading", { name: "نمای کلی" })).toBeVisible()
+  })
+
+  await test.step("responsive dashboard and dark mode", async () => {
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height })
+      await expect(page.getByRole("heading", { name: "نمای کلی" })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await capture(page, `dashboard-${width}x${height}`)
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole("button", { name: "باز کردن منوی پنل" }).click()
+    await expect(page.getByRole("dialog")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await page.getByRole("button", { name: "حالت تیره" }).click()
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark")
+    await capture(page, "dashboard-mobile-dark")
+    await page.getByRole("button", { name: "حالت روشن" }).click()
+    await page.setViewportSize({ width: 1440, height: 900 })
+  })
+
+  await test.step("open and approve authorized receipt", async () => {
+    const imagePath = process.env.MIRANA_E2E_RECEIPT!
+    expect((await page.request.get(imagePath)).headers()["cache-control"]).toBe("no-store")
+    const anonymous = await context.browser()!.newContext()
+    expect((await anonymous.request.get(new URL(imagePath, baseURL).href)).status()).toBe(401)
+    await anonymous.close()
+    await page.getByRole("link", { name: "پرداخت‌ها و رسیدها" }).click()
+    await page.getByRole("button", { name: "مشاهدهٔ رسید" }).click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog.getByRole("img", { name: "تصویر رسید واریز" })).toBeVisible()
+    await expect.poll(() => dialog.locator("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await expect(dialog.getByText("۵۰۰٬۰۰۱ ریال", { exact: true }).first()).toBeVisible()
+    await expect(dialog.getByText(process.env.MIRANA_E2E_CARD_LAST4!, { exact: true })).toBeVisible()
+    await capture(page, "receipt-review")
+    await dialog.getByRole("button", { name: "تأیید رسید", exact: true }).click()
+    await dialog.getByRole("button", { name: "ثبت تأیید رسید" }).click()
+    await expect(dialog.getByText("تأیید شد", { exact: true })).toBeVisible()
+    await dialog.getByRole("button", { name: "بستن" }).click()
+  })
+
+  await test.step("change a menu label, reorder, and verify preview", async () => {
+    await page.getByRole("link", { name: "منوساز ربات" }).click()
+    await page.getByRole("button", { name: "ویرایش خرید اشتراک" }).click()
+    const name = "خرید از مرورگر آزمایشی"
+    await page.getByLabel("برچسب فارسی").fill(name)
+    await page.getByRole("button", { name: "ذخیره" }).click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible()
+    const buy = page.locator(".menu-list > li").filter({ hasText: name })
+    const services = page.locator(".menu-list > li").filter({ hasText: "سرویس‌های من" })
+    await buy.locator(".drag-handle").dragTo(services)
+    await expect.poll(async () => (await page.locator(".menu-list > li").allTextContents()).findIndex(value => value.includes(name))).toBe(1)
+    await capture(page, "bot-builder")
+  })
+
+  await test.step("authorized pages load their data", async () => {
+    const routes = [
+      ["orders", "سفارش‌ها"], ["services", "سرویس‌ها"], ["users", "کاربران"],
+      ["plans", "پلن‌ها"], ["locations", "موقعیت‌ها"], ["panels", "پنل‌های اتصال"],
+      ["settings", "تنظیمات ربات"], ["cards", "کارت‌های بانکی"], ["jobs", "صف کارها"],
+      ["audit", "گزارش تغییرات"], ["admins", "مدیران"], ["roles", "نقش‌ها و دسترسی‌ها"],
+    ] as const
+    for (const [resource, title] of routes) {
+      const data = page.waitForResponse(value => new URL(value.url()).pathname === `/api/admin/${resource}`)
+      await page.getByRole("link", { name: title, exact: true }).click()
+      expect((await data).status()).toBe(200)
+      await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible()
+    }
+  })
+
+  await test.step("re-authenticate, enroll a Passkey, and sign in with it", async () => {
+    const cdp = await context.newCDPSession(page)
+    await cdp.send("WebAuthn.enable")
+    await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+      protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+      automaticPresenceSimulation: true, isUserVerified: true,
+    } })
+    await page.getByRole("link", { name: "امنیت حساب" }).click()
+    await expect(page.getByText("نشست فعلی", { exact: true })).toBeVisible()
+    await page.getByRole("button", { name: "افزودن کلید" }).click()
+    await page.getByLabel("نام کلید").fill("کلید آزمایشی مرورگر")
+    await page.getByRole("button", { name: "ثبت کلید در دستگاه" }).click()
+    const elevated = page.getByRole("dialog", { name: "تأیید دوبارهٔ هویت" })
+    await elevated.getByLabel("رمز عبور", { exact: true }).fill(password)
+    await elevated.getByRole("button", { name: "ادامه", exact: true }).click()
+    await elevated.getByRole("button", { name: "کد بازیابی", exact: true }).click()
+    await elevated.getByLabel("کد بازیابی", { exact: true }).fill(recovery)
+    await elevated.getByRole("button", { name: "تأیید و ادامه" }).click()
+    await expect(page.getByText("کلید آزمایشی مرورگر")).toBeVisible({ timeout: 15_000 })
+    await page.getByRole("button", { name: "خروج از حساب" }).click()
+    await expect(page.getByRole("heading", { name: "ورود به پنل مدیریت" })).toBeVisible()
+    await page.getByLabel("نام کاربری").fill("browser-owner")
+    await page.getByLabel("رمز عبور", { exact: true }).fill(password)
+    await page.getByRole("button", { name: "ادامهٔ ورود" }).click()
+    await page.getByRole("button", { name: "کلید عبور", exact: true }).click()
+    await page.getByRole("button", { name: "استفاده از کلید عبور" }).click()
+    await expect(page.getByText("نشست فعلی", { exact: true })).toBeVisible({ timeout: 15_000 })
+    await page.getByRole("button", { name: "خروج از حساب" }).click()
+    await expect(page.getByRole("heading", { name: "ورود به پنل مدیریت" })).toBeVisible()
+  })
+  expect(external.size).toBe(0)
+  expect(errors).toEqual([])
+})

@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 from sqlalchemy import func, select
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
@@ -16,7 +17,8 @@ from app.api.admin.deps import (
     signed_in,
 )
 from app.core.errors import AuthorizationError
-from app.models import Admin, AdminPasskey
+from app.jobs import queue
+from app.models import Admin, AdminPasskey, AdminSession
 from app.services import admin_auth, admin_passkeys, audit
 
 public = APIRouter(
@@ -63,6 +65,14 @@ class SessionOut(BaseModel):
 class PasskeyOut(BaseModel):
     id: str
     label: str
+
+
+class DeviceSessionOut(BaseModel):
+    id: str
+    current: bool
+    created_at: datetime
+    last_seen_at: datetime
+    expires_at: datetime
 
 
 class PasskeyEnroll(Input):
@@ -142,6 +152,73 @@ def _session(ctx: admin_auth.Current, token: str | None) -> SessionOut:
 @private.get("/session")
 async def session_info(ctx: Active, cookie: Cookie) -> SessionOut:
     return _session(ctx, cookie)
+
+
+_SESSION_LIMIT = 100
+
+
+def _session_ref(value: AdminSession) -> str:
+    return admin_auth.digest(f"mirana:session-ref:{value.token_hash}")
+
+
+@private.get("/sessions")
+async def sessions(db: DB, ctx: Active) -> list[DeviceSessionOut]:
+    now = await queue.database_now(db)
+    active = await db.scalars(
+        select(AdminSession)
+        .where(
+            AdminSession.admin_id == ctx.admin.id,
+            AdminSession.security_version == ctx.admin.security_version,
+            AdminSession.expires_at > now,
+            AdminSession.last_seen_at > now - admin_auth.IDLE,
+        )
+        .order_by(AdminSession.last_seen_at.desc())
+        .limit(_SESSION_LIMIT)
+    )
+    return [
+        DeviceSessionOut(
+            id=_session_ref(value),
+            current=value.token_hash == ctx.session.token_hash,
+            created_at=value.created_at,
+            last_seen_at=value.last_seen_at,
+            expires_at=value.expires_at,
+        )
+        for value in active
+    ]
+
+
+@private.delete("/sessions/{session_id}", status_code=204)
+async def revoke_session(
+    session_id: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")],
+    db: DB,
+    ctx: Elevated,
+) -> None:
+    devices = await db.scalars(
+        select(AdminSession)
+        .where(
+            AdminSession.admin_id == ctx.admin.id,
+            AdminSession.security_version == ctx.admin.security_version,
+        )
+        .order_by(AdminSession.last_seen_at.desc())
+        .limit(_SESSION_LIMIT)
+    )
+    session = next((value for value in devices if _session_ref(value) == session_id), None)
+    if session is None:
+        raise HTTPException(404, "Session not found.")
+    if session.token_hash == ctx.session.token_hash:
+        raise HTTPException(409, "Use logout to close this session.")
+    locked = await db.get(
+        AdminSession,
+        session.token_hash,
+        with_for_update={"skip_locked": True},
+        populate_existing=True,
+    )
+    if locked is None:
+        raise HTTPException(409, "Session is currently busy.")
+    await db.delete(locked)
+    await audit.log(
+        db, actor=ctx.actor, action="admin.session_revoked", entity="admin", entity_id=ctx.admin.id
+    )
 
 
 @private.post("/logout", status_code=204)

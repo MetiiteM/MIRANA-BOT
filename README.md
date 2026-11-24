@@ -1,8 +1,8 @@
 # Mirana Bot
 
-Mirana Bot is a Telegram VPN storefront with a web admin panel. The current
-phases provide the API, PostgreSQL schema, wallet ledger, worker queue,
-panel driver and the Telegram bot's database-driven menu.
+Mirana Bot is a Telegram VPN storefront with a Persian web admin panel.
+The bot and panel share the PostgreSQL database, wallet ledger, worker queue,
+panel driver and database-driven menus.
 
 ## Local setup
 
@@ -64,8 +64,8 @@ Press Ctrl+C for a graceful stop.
 Set `TEST_DATABASE_URL` in `.env` to a separate PostgreSQL database before
 running the integration tests. Its role needs permission to create schemas.
 Each test creates and removes a temporary schema in that database. The check
-script runs Ruff, strict mypy, tests, and the Python dependency audit. The audit
-needs network access. Frontend checks run once `web/package.json` exists.
+script runs Ruff, strict mypy, pytest, frontend lint and unit tests, and
+dependency audits. The audits need network access.
 
 `botctl config get LOG_LEVEL` shows a non-secret setting. `botctl config get
 TELEGRAM_BOT_TOKEN` reports whether the token is set. `botctl config set
@@ -200,6 +200,51 @@ Run `python scripts/receipt_eval.py .local/receipt-samples`. The script reports
 aggregate accuracy, false accepts over negative labels and analysis failures.
 It simulates an otherwise eligible account and uses a nonzero approval limit
 for evaluation. Pass `--policy` to evaluate different limits.
+
+## Web admin panel
+
+From the repository root, install the pinned frontend dependencies with Node.js
+22.13 or newer and build the interface.
+
+```powershell
+npm --prefix web ci
+npm --prefix web run build
+.\.venv\Scripts\python.exe -m app.main
+```
+
+On the development host, open `http://localhost:<API_PORT>/` directly in your
+browser. The default port is `8000`. The address used for sign-in must match
+`ADMIN_ORIGIN` when configured. Use `botctl create-owner` if you need to create
+the first owner. Wait for a new authenticator code after enrollment, then sign
+in. Existing owner credentials work in the panel.
+
+The panel uses the same origin for the page, fonts, API and receipt images.
+FastAPI serves the Vite build from `web/dist` by default. Set `WEB_DIST_DIR`
+when the build is installed elsewhere. For frontend development,
+`npm --prefix web run dev` rebuilds the served files when they change.
+Refresh the page after each rebuild.
+
+Changes to bot labels, order and translations take effect the next time the
+Telegram bot reads the menu. In the panel, open **منوساز ربات**, edit a label,
+save it and check the Telegram preview. Drag a row by its handle or use its
+up/down buttons to change the order.
+
+To regenerate the tracked API types after changing the REST contract, run the
+generator in the project virtual environment.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/generate_admin_types.py
+```
+
+To run the browser test on Windows, build the frontend and use installed
+Microsoft Edge. The test creates a temporary schema in `TEST_DATABASE_URL`,
+starts a loopback FastAPI server, and removes the schema after the run.
+
+```powershell
+$env:MIRANA_RUN_BROWSER_TESTS = '1'
+.\.venv\Scripts\python.exe -m pytest backend/tests/integration/test_admin_web.py
+Remove-Item Env:MIRANA_RUN_BROWSER_TESTS
+```
 
 ## Admin API
 

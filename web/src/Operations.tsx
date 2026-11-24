@@ -1,0 +1,182 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { CircleAlert, ClipboardList, Coins, ReceiptText, Server, UsersRound } from "lucide-react"
+import { useState } from "react"
+import { Link } from "react-router-dom"
+import { api, path, read, type Model } from "./api/client"
+import { can, useSecure, useSession } from "./auth"
+import { bytes, date, integer, label, money, num, string } from "./format"
+import { EditButton, Listing } from "./Lists"
+import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Status, Textarea, usePagination } from "./ui"
+
+export function Dashboard() {
+  const q = useQuery({ queryKey: ["dashboard"], queryFn: () => read(api.GET(path("/dashboard"))) })
+  const session = useSession()
+  const metrics = q.data && [
+    { title: "کاربران", value: num(q.data.users), icon: UsersRound, to: "/users", permission: "users.read" },
+    { title: "سرویس‌های فعال", value: num(q.data.active_services), icon: Server, to: "/services", permission: "services.read" },
+    { title: "سفارش‌ها", value: num(q.data.orders), icon: ClipboardList, to: "/orders", permission: "orders.read" },
+    { title: "رسیدهای در انتظار بررسی", value: num(q.data.pending_reviews), icon: ReceiptText, to: "/payments", permission: "payments.read" },
+  ]
+  return <>
+    <PageHeader title="نمای کلی" description="وضعیت فروش، سرویس‌ها و رسیدهای ربات میر‌انا" actions={<span className="today">{date(new Date().toISOString())}</span>} />
+    {q.isPending && <Loading />}<ErrorNote error={q.error} />
+    {metrics && q.data && <>
+      <div className="metrics">{metrics.map(({ title, value, icon: Icon, to, permission }) => <article className="metric" key={to}>
+        <div><span className="metric-icon"><Icon size={20} /></span><span>{title}</span></div><strong>{value}</strong>
+        {can(session, permission) && <Link to={to}>مشاهدهٔ فهرست <span aria-hidden="true">←</span></Link>}
+      </article>)}</div>
+      <div className="dashboard-grid">
+        <Section title="کارهای در انتظار">
+          <div className="dashboard-line"><ReceiptText size={18} /><span>رسیدهای نیازمند بررسی</span><b>{num(q.data.pending_reviews)}</b></div>
+          <div className="dashboard-line"><CircleAlert size={18} /><span>کارهای ناموفق نیازمند پیگیری</span><b>{num(q.data.dead_letter_jobs)}</b></div>
+        </Section>
+        <Section title="فروش و اتصال پنل‌ها">
+          <div className="dashboard-line"><Coins size={18} /><span>مجموع سفارش‌های پرداخت‌شده</span><b>{money(q.data.paid_order_rial)}</b></div>
+          <div className="dashboard-line"><Server size={18} /><span>پنل‌های ثبت‌شده</span><b>{num(Object.values(q.data.panels).reduce((sum, count) => sum + count, 0))}</b></div>
+          {Object.entries(q.data.panels).map(([state, count]) => <div className="dashboard-line" key={state}><Status value={state} /><b>{num(count)}</b></div>)}
+        </Section>
+      </div>
+    </>}
+  </>
+}
+
+export function StateFilter({ value, onChange, states }: { value: string; onChange: (value: string) => void; states: string[] }) {
+  return <Select aria-label="فیلتر وضعیت" value={value} onChange={event => onChange(event.target.value)}>
+    <option value="">همهٔ وضعیت‌ها</option>{states.map(state => <option key={state} value={state}>{label(state)}</option>)}
+  </Select>
+}
+
+export function Orders() {
+  const { offset, limit, setOffset } = usePagination()
+  const [status, setStatus] = useState("")
+  const [selected, select] = useState<Model<"OrderOut">>()
+  const query = useQuery({ queryKey: ["orders", offset, status], queryFn: () => read(api.GET(path("/orders"), { params: { query: { offset, limit, status: status || undefined } } })) })
+  return <>
+    <PageHeader title="سفارش‌ها" description="خریدها، تمدیدها و وضعیت پردازش سفارش" />
+    <Listing query={query} onPage={setOffset} filters={<StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["pending", "awaiting_payment", "paid", "provisioning", "provisioned", "failed", "expired", "cancelled"]} />} columns={[
+      { title: "سفارش", render: row => num(row.id) }, { title: "کاربر", render: row => num(row.user_id) },
+      { title: "نوع", render: row => label(row.kind) }, { title: "مبلغ نهایی", render: row => money(row.final_amount) },
+      { title: "وضعیت", render: row => <Status value={row.status} /> }, { title: "زمان ثبت", render: row => <DateText value={row.created_at} /> },
+      { title: "عملیات", render: row => <EditButton onClick={() => select(row)} /> },
+    ]} />
+    {selected && <Dialog title={`سفارش ${num(selected.id)}`} onClose={() => select(undefined)}>
+      <Details items={[
+        ["کاربر", num(selected.user_id)], ["پلن", num(selected.plan_id)], ["سرویس", selected.service_id ? num(selected.service_id) : "—"],
+        ["وضعیت", <Status value={selected.status} />], ["مبلغ پایه", money(selected.amount)],
+        ["تخفیف", money(selected.discount)], ["مبلغ نهایی", money(selected.final_amount)],
+        ["ثبت سفارش", date(selected.created_at)], ["انقضا", date(selected.expires_at)],
+      ]} />
+    </Dialog>}
+  </>
+}
+
+export function Services() {
+  const { offset, limit, setOffset } = usePagination()
+  const [status, setStatus] = useState("")
+  const [selected, select] = useState<Model<"ServiceOut">>()
+  const [deleting, setDeleting] = useState(false)
+  const cache = useQueryClient()
+  const secure = useSecure()
+  const session = useSession()
+  const query = useQuery({ queryKey: ["services", offset, status], queryFn: () => read(api.GET(path("/services"), { params: { query: { offset, limit, status: status || undefined } } })) })
+  const close = () => { select(undefined); setDeleting(false) }
+  return <>
+    <PageHeader title="سرویس‌ها" description="اشتراک‌های صادرشده، مصرف و تاریخ انقضا" />
+    <Listing query={query} onPage={setOffset} filters={<StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["active", "pending", "expired", "suspended", "deleted", "failed"]} />} columns={[
+      { title: "سرویس", render: row => num(row.id) }, { title: "کاربر", render: row => num(row.user_id) },
+      { title: "وضعیت", render: row => <Status value={row.status} /> }, { title: "مصرف", render: row => bytes(row.traffic_used_cached) },
+      { title: "انقضا", render: row => date(row.expires_at) }, { title: "عملیات", render: row => <EditButton onClick={() => select(row)} /> },
+    ]} />
+    {selected && <Dialog title={`سرویس ${num(selected.id)}`} onClose={close}>
+      <Details items={[
+        ["کاربر", num(selected.user_id)], ["پنل", num(selected.panel_id)], ["وضعیت", <Status value={selected.status} />],
+        ["مصرف", bytes(selected.traffic_used_cached)], ["سقف حجم", bytes(selected.traffic_total)],
+        ["انقضا", date(selected.expires_at)], ["آخرین همگام‌سازی", date(selected.last_synced_at)],
+      ]} />
+      {can(session, "services.write") && selected.status !== "deleted" && !selected.deletion_requested &&
+        (deleting ? <Form danger action="ثبت درخواست حذف" cancel={() => setDeleting(false)} onSave={async () => {
+          await secure(() => read(api.DELETE(path("/services/{service_id}"), { params: { path: { service_id: selected.id } } })))
+          await cache.invalidateQueries({ queryKey: ["services"] })
+          close()
+        }}><p>درخواست حذف این سرویس از پنل اتصال در صف قرار می‌گیرد.</p></Form> : <Button variant="danger" onClick={() => setDeleting(true)}>درخواست حذف سرویس</Button>)}
+    </Dialog>}
+  </>
+}
+
+export function Users() {
+  const { offset, limit, setOffset } = usePagination()
+  const [search, setSearch] = useState("")
+  const [status, setStatus] = useState("")
+  const [selected, select] = useState<Model<"UserOut">>()
+  const query = useQuery({ queryKey: ["users", offset, search, status], queryFn: () => read(api.GET(path("/users"), { params: { query: { offset, limit, search: search || undefined, status: status || undefined } } })) })
+  return <>
+    <PageHeader title="کاربران" description="مشاهدهٔ حساب‌ها، وضعیت کاربران و سابقهٔ کیف پول" />
+    <Listing query={query} onPage={setOffset} filters={<>
+      <form className="filter-form" onSubmit={event => { event.preventDefault(); setSearch(string(new FormData(event.currentTarget), "search")); setOffset(0) }}>
+        <Input name="search" aria-label="جست‌وجوی کاربر" placeholder="نام، شناسه یا نام کاربری" /><Button type="submit" variant="secondary">جست‌وجو</Button>
+      </form>
+      <StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["active", "blocked"]} />
+    </>} columns={[
+      { title: "کاربر", render: row => row.name ?? row.username ?? num(row.id) },
+      { title: "شناسهٔ تلگرام", render: row => <bdi>{num(row.telegram_id)}</bdi> },
+      { title: "وضعیت", render: row => <Status value={row.status} /> }, { title: "اعتبار", render: row => num(row.trust_level) },
+      { title: "موجودی", render: row => money(row.balance_cached) }, { title: "عملیات", render: row => <EditButton onClick={() => select(row)} /> },
+    ]} />
+    {selected && <UserDetails user={selected} close={() => select(undefined)} />}
+  </>
+}
+function UserDetails({ user, close }: { user: Model<"UserOut">; close: () => void }) {
+  const [mode, setMode] = useState<"info" | "edit" | "wallet">("info")
+  const [adjust, setAdjust] = useState(false)
+  const [key, setKey] = useState(() => crypto.randomUUID())
+  const secure = useSecure()
+  const session = useSession()
+  const cache = useQueryClient()
+  const { offset, limit, setOffset } = usePagination()
+  const user_id = user.id
+  const detail = useQuery({ queryKey: ["users", user_id], queryFn: () => read(api.GET(path("/users/{user_id}"), { params: { path: { user_id } } })) })
+  const row = detail.data ?? user
+  const wallet = useQuery({ queryKey: ["wallet", user_id, offset], enabled: mode === "wallet", queryFn: () => read(api.GET(path("/users/{user_id}/wallet"), { params: { path: { user_id }, query: { offset, limit } } })) })
+  return <Dialog title={row.name ?? row.username ?? `کاربر ${num(user_id)}`} onClose={close}>
+    <div className="toolbar">
+      <Button variant={mode === "info" ? "primary" : "secondary"} onClick={() => setMode("info")}>حساب</Button>
+      <Button variant={mode === "wallet" ? "primary" : "secondary"} onClick={() => setMode("wallet")}>دفتر کیف پول</Button>
+      {can(session, "users.write") && <Button variant={mode === "edit" ? "primary" : "secondary"} onClick={() => setMode("edit")}>ویرایش حساب</Button>}
+    </div>
+    {mode === "info" && <Details items={[
+      ["شناسهٔ تلگرام", num(row.telegram_id)], ["نام کاربری", row.username], ["وضعیت", <Status value={row.status} />], ["سطح اعتماد", num(row.trust_level)],
+      ["موجودی", money(row.balance_cached)], ["تعداد تخلف‌های رسید", num(row.receipt_strikes)], ["محدودیت رسید تا", date(row.receipt_restricted_until)],
+      ["یادداشت", row.admin_note], ["عضویت", date(row.created_at)],
+    ]} />}
+    {mode === "edit" && <Form onSave={async data => {
+      await read(api.PATCH(path("/users/{user_id}"), {
+        params: { path: { user_id } }, body: {
+          status: string(data, "status") as "active" | "blocked", trust_level: integer(data.get("trust")), admin_note: string(data, "note"),
+        },
+      }))
+      await cache.invalidateQueries({ queryKey: ["users"] })
+      setMode("info")
+    }}>
+      <Field label="وضعیت"><Select name="status" defaultValue={row.status}><option value="active">فعال</option><option value="blocked">مسدود</option></Select></Field>
+      <Field label="سطح اعتماد"><Input name="trust" inputMode="numeric" dir="ltr" defaultValue={row.trust_level} required /></Field>
+      <Field label="یادداشت مدیر"><Textarea name="note" defaultValue={row.admin_note ?? ""} maxLength={4000} /></Field>
+    </Form>}
+    {mode === "wallet" && <>
+      <Listing query={wallet} onPage={setOffset} columns={[
+        { title: "تغییر", render: entry => money(entry.delta) }, { title: "مانده", render: entry => money(entry.balance_after) },
+        { title: "دلیل", render: entry => label(entry.reason) }, { title: "زمان", render: entry => date(entry.created_at) },
+      ]} />
+      {can(session, "wallet.adjust") && (adjust ? <Form action="ثبت تغییر موجودی" cancel={() => setAdjust(false)} onSave={async data => {
+        const amount = integer(data.get("amount"))
+        if (!amount) throw new Error("مبلغ تغییر موجودی باید غیرصفر باشد.")
+        await secure(() => read(api.POST(path("/users/{user_id}/wallet"), { params: { path: { user_id } }, body: { amount, reason: string(data, "reason"), key } })))
+        await Promise.all([cache.invalidateQueries({ queryKey: ["wallet", user_id] }), cache.invalidateQueries({ queryKey: ["users"] })])
+        setAdjust(false)
+        setKey(crypto.randomUUID())
+      }}>
+        <Field label="تغییر موجودی به ریال" hint="برای کسر موجودی مبلغ منفی وارد کنید."><Input name="amount" dir="ltr" required /></Field>
+        <Field label="دلیل"><Input name="reason" maxLength={300} required /></Field>
+      </Form> : <Button onClick={() => setAdjust(true)}>تغییر موجودی</Button>)}
+    </>}
+  </Dialog>
+}

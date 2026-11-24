@@ -238,6 +238,16 @@ current role grants. Sensitive actions require a five-minute step-up.
 Receipt JPEGs are decrypted only for authorized review requests. An SSE
 channel delivers receipt and alert identifiers to roles permitted to see
 each event type.
+
+Phase 8 serves the Persian management interface at `/` with the admin API
+and assets on the same origin. The interface links to role-authorized
+sections, supports light and dark themes, and formats dates in the Persian
+calendar using Tehran time. The receipt reviewer compares expected and
+extracted evidence, including the last four digits of the destination card.
+Menu edits and translations are committed through the same API the panel uses
+for preview data. Administrators can revoke their other active sessions after
+recent authentication.
+
 **UX:** RTL Persian first, light/dark, Jalali dates, responsive (usable from phone), live updates (SSE/WebSocket) for new receipts and alerts.
 
 ## 13. Jobs & schedules

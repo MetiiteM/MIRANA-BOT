@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added the Persian RTL web admin panel, with a self-hosted font, Jalali dates, light and dark themes and role-aware navigation.
+- Added browser workflows for receipt review, catalog and access management, and the Telegram menu and translation editor.
+- Added session management, same-origin static delivery with CSP, generated API types and browser tests with isolated PostgreSQL data.
 - Added the private administrator REST API, authenticated OpenAPI contract and receipt/alert event stream.
 - Added password and second-factor login, Passkeys, recovery codes, revocable sessions, CSRF and step-up.
 - Added audited resource management, role permissions and migration `0007_admin_api`.

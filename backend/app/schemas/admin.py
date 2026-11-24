@@ -126,6 +126,7 @@ class ReceiptOut(Record):
     risk_flags: list[str]
     risk_score: int | None
     extracted_json: dict[str, JsonValue] | None
+    expected_destination_last4: str | None = None
     verdict: str | None
     reviewed_by: int | None
     created_at: datetime

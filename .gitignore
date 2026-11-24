@@ -17,3 +17,5 @@ node_modules/
 dist/
 build/
 *.log
+web/playwright-report/
+web/test-results/

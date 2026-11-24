@@ -21,6 +21,7 @@ from sqlalchemy import func, select
 from webauthn.helpers import bytes_to_base64url
 
 from app import main
+from app.api.admin import auth as auth_api
 from app.api.admin import events
 from app.core.admin_credentials import hash_password
 from app.core.security import SecretBox
@@ -287,6 +288,45 @@ async def test_step_up_recovery_single_use_and_totp_replacement(admin_case: Case
         },
     )
     assert reused.status_code == 401
+
+
+async def test_admin_can_only_revoke_own_other_session_after_step_up(
+    admin_case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = admin_case
+    monkeypatch.setattr(auth_api, "queue", SimpleNamespace(database_now=case.clock.database_now))
+    await case.login()
+    first = case.client.cookies.get(admin_auth.COOKIE)
+    assert first is not None
+    second = await case.login()
+    response = await case.client.get(BASE + "/auth/sessions")
+    assert response.status_code == 200
+    devices = response.json()
+    assert len(devices) == 2
+    previous = next(device["id"] for device in devices if not device["current"])
+    current = next(device["id"] for device in devices if device["current"])
+    assert previous != admin_auth.digest(first)
+    headers = {"X-CSRF-Token": second["csrf_token"]}
+    route = BASE + "/auth/sessions/"
+    assert (await case.client.delete(route + previous, headers=headers)).status_code == 403
+    await case.elevate(second["csrf_token"])
+    assert (await case.client.delete(route + current, headers=headers)).status_code == 409
+    cookie = case.client.cookies.get(admin_auth.COOKIE)
+    assert cookie is not None
+    viewer = await case.login("viewer")
+    await case.elevate(viewer["csrf_token"], "viewer")
+    viewer_headers = {"X-CSRF-Token": viewer["csrf_token"]}
+    assert (await case.client.delete(route + previous, headers=viewer_headers)).status_code == 404
+    case.client.cookies.clear()
+    case.client.cookies.set(admin_auth.COOKIE, cookie)
+    assert (await case.client.delete(route + previous, headers=headers)).status_code == 204
+    case.client.cookies.clear()
+    case.client.cookies.set(admin_auth.COOKIE, first)
+    assert (await case.client.get(BASE + "/auth/session")).status_code == 401
+    case.client.cookies.clear()
+    case.client.cookies.set(admin_auth.COOKIE, cookie)
+    assert (await case.client.get(BASE + "/auth/session")).status_code == 200
+    assert len((await case.client.get(BASE + "/auth/sessions")).json()) == 1
 
 
 class Authenticator:
@@ -641,6 +681,10 @@ async def test_receipt_review_streams_privately_and_each_money_change_posts_once
     await case.login("viewer")
     assert (await case.client.get(path)).status_code == 403
     staff = await case.login("sales")
+    cookie = case.client.cookies.get(admin_auth.COOKIE)
+    assert cookie is not None
+    logged_in_at = case.clock.now
+    case.clock.now += timedelta(minutes=1)
 
     async def no_wait(seconds: int) -> None:
         return None
@@ -651,6 +695,9 @@ async def test_receipt_review_streams_privately_and_each_money_change_posts_once
         "text/event-stream"
     )
     assert "event: receipt" in stream.text and f'"entity_id": "{payment_id}"' in stream.text
+    async with sessions() as db:
+        active = await db.get_one(AdminSession, admin_auth.digest(cookie))
+        assert active.last_seen_at == logged_in_at
     jpeg = await case.client.get(path)
     assert jpeg.status_code == 200 and jpeg.content == image.data
     assert (

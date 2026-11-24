@@ -170,3 +170,18 @@
 - Throttle private bot commands and callbacks per user to a burst of five
   with one token replenished per second. Maintenance and channel membership
   settings are read from the runtime settings store.
+
+## Phase 8 web administration
+
+- Serve a single Vite build at `/` and use fragment routes for bookmarks.
+  FastAPI can reserve its API, Telegram and health paths. Static files with
+  build fingerprints use immutable caching. The HTML shell revalidates on
+  navigation.
+- Use the installed Vazirmatn assets, a same-origin API client and a strict
+  content security policy. Keep the CSRF token in memory and reload it
+  through the authenticated session endpoint after refreshing the page.
+- Reorder sibling menu nodes atomically through the menu API. Buttons offer
+  an equivalent to drag and drop on touchscreens and with a keyboard.
+- Run the browser acceptance test against a temporary PostgreSQL schema
+  and a loopback API. Receipt approval and menu writes share the same
+  services used by the Telegram bot.

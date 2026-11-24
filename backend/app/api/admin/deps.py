@@ -83,7 +83,8 @@ def auth_error(error: AuthorizationError) -> HTTPException:
 
 async def signed_in(request: Request, db: DB, client: Client, cookie: Cookie) -> admin_auth.Current:
     try:
-        result = await admin_auth.current(db, cookie)
+        # The browser reconnects the event stream even without user activity.
+        result = await admin_auth.current(db, cookie, touch=request.url.path != PREFIX + "/events")
     except AuthorizationError as error:
         raise auth_error(error) from None
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
