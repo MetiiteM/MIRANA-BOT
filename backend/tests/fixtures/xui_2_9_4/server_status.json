@@ -1,0 +1,51 @@
+{
+  "success": true,
+  "msg": "",
+  "obj": {
+    "cpu": 1.25,
+    "cpuCores": 1024,
+    "logicalPro": 1024,
+    "cpuSpeedMhz": 1.25,
+    "mem": {
+      "current": 1024,
+      "total": 1024
+    },
+    "swap": {
+      "current": 0,
+      "total": 0
+    },
+    "disk": {
+      "current": 1024,
+      "total": 1024
+    },
+    "xray": {
+      "state": "running",
+      "errorMsg": "",
+      "version": "26.10.31"
+    },
+    "uptime": 1024,
+    "loads": [
+      0,
+      1.25
+    ],
+    "tcpCount": 1024,
+    "udpCount": 1024,
+    "netIO": {
+      "up": 1024,
+      "down": 1024
+    },
+    "netTraffic": {
+      "sent": 1024,
+      "recv": 1024
+    },
+    "publicIP": {
+      "ipv4": "[redacted]",
+      "ipv6": "[redacted]"
+    },
+    "appStats": {
+      "threads": 1024,
+      "mem": 1024,
+      "uptime": 1024
+    }
+  }
+}

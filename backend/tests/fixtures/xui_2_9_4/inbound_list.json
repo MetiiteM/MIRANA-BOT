@@ -1,0 +1,93 @@
+{
+  "success": true,
+  "msg": "",
+  "obj": [
+    {
+      "id": 1,
+      "up": 1024,
+      "down": 1024,
+      "total": 0,
+      "allTime": 1024,
+      "remark": "[redacted]",
+      "enable": true,
+      "expiryTime": 0,
+      "trafficReset": "[redacted]",
+      "lastTrafficResetTime": 0,
+      "clientStats": [
+        {
+          "id": 1,
+          "inboundId": 1,
+          "enable": true,
+          "email": "client-1@example.invalid",
+          "uuid": "00000000-0000-0000-0000-000000000001",
+          "subId": "fixture-sub-1",
+          "up": 1024,
+          "down": 1024,
+          "allTime": 1024,
+          "expiryTime": 0,
+          "total": 0,
+          "reset": 0,
+          "redacted_field_13": 1024
+        }
+      ],
+      "listen": "",
+      "port": 12345,
+      "protocol": "vless",
+      "settings": "{\"clients\": [{\"comment\": \"\", \"created_at\": 1900000000000, \"email\": \"client-1@example.invalid\", \"enable\": true, \"expiryTime\": 0, \"flow\": \"\", \"id\": \"00000000-0000-0000-0000-000000000001\", \"limitIp\": 0, \"reset\": 0, \"subId\": \"fixture-sub-1\", \"tgId\": 0, \"totalGB\": 0, \"updated_at\": 1900000000000}, {\"comment\": \"\", \"created_at\": 1900000000000, \"email\": \"client-2@example.invalid\", \"enable\": true, \"expiryTime\": 0, \"flow\": \"\", \"id\": \"00000000-0000-0000-0000-000000000002\", \"limitIp\": 0, \"reset\": 0, \"subId\": \"fixture-sub-2\", \"tgId\": 0, \"totalGB\": 0, \"updated_at\": 1900000000000}], \"decryption\": \"[redacted]\", \"encryption\": \"[redacted]\", \"redacted_field_4\": \"[redacted]\"}",
+      "streamSettings": "{\"network\": \"tcp\", \"security\": \"none\", \"redacted_field_3\": [], \"tcpSettings\": {\"acceptProxyProtocol\": false, \"redacted_field_2\": {\"redacted_field_1\": \"[redacted]\"}}}",
+      "tag": "[redacted]",
+      "sniffing": "{\"enabled\": false, \"redacted_field_2\": [\"[redacted]\", \"[redacted]\"], \"metadataOnly\": false, \"routeOnly\": false}"
+    },
+    {
+      "id": 2,
+      "up": 1024,
+      "down": 1024,
+      "total": 0,
+      "allTime": 1024,
+      "remark": "[redacted]",
+      "enable": true,
+      "expiryTime": 0,
+      "trafficReset": "[redacted]",
+      "lastTrafficResetTime": 0,
+      "clientStats": [
+        {
+          "id": 2,
+          "inboundId": 2,
+          "enable": true,
+          "email": "client-2@example.invalid",
+          "uuid": "",
+          "subId": "",
+          "up": 1024,
+          "down": 1024,
+          "allTime": 1024,
+          "expiryTime": 0,
+          "total": 0,
+          "reset": 0,
+          "redacted_field_13": 1024
+        },
+        {
+          "id": 3,
+          "inboundId": 2,
+          "enable": true,
+          "email": "client-3@example.invalid",
+          "uuid": "00000000-0000-0000-0000-000000000003",
+          "subId": "fixture-sub-3",
+          "up": 1024,
+          "down": 1024,
+          "allTime": 1024,
+          "expiryTime": 0,
+          "total": 0,
+          "reset": 0,
+          "redacted_field_13": 1024
+        }
+      ],
+      "listen": "",
+      "port": 12345,
+      "protocol": "vless",
+      "settings": "{\"clients\": [{\"comment\": \"\", \"created_at\": 1900000000000, \"email\": \"client-3@example.invalid\", \"enable\": true, \"expiryTime\": 0, \"flow\": \"\", \"id\": \"00000000-0000-0000-0000-000000000003\", \"limitIp\": 0, \"reset\": 0, \"subId\": \"fixture-sub-3\", \"tgId\": 0, \"totalGB\": 0, \"updated_at\": 1900000000000}, {\"comment\": \"\", \"created_at\": 1900000000000, \"email\": \"client-4@example.invalid\", \"enable\": true, \"expiryTime\": 0, \"flow\": \"\", \"id\": \"00000000-0000-0000-0000-000000000004\", \"limitIp\": 0, \"reset\": 0, \"subId\": \"fixture-sub-4\", \"tgId\": \"\", \"totalGB\": 0, \"updated_at\": 1900000000000}], \"decryption\": \"[redacted]\", \"encryption\": \"[redacted]\", \"redacted_field_4\": \"[redacted]\"}",
+      "streamSettings": "{\"network\": \"tcp\", \"security\": \"none\", \"redacted_field_3\": [{\"redacted_field_1\": \"[redacted]\", \"dest\": \"[redacted]\", \"port\": 12345, \"remark\": \"\"}], \"tcpSettings\": {\"acceptProxyProtocol\": false, \"redacted_field_2\": {\"redacted_field_1\": \"[redacted]\"}}}",
+      "tag": "[redacted]",
+      "sniffing": "{\"enabled\": false, \"redacted_field_2\": [\"[redacted]\", \"[redacted]\"], \"metadataOnly\": false, \"routeOnly\": false}"
+    }
+  ]
+}

@@ -4,6 +4,8 @@
 
 - Added 3x-ui v2.9.4 read-only API discovery and sanitized fixture capture.
 - Added direct support for local `cookies.txt` exports in the discovery tool.
+- Added the 3x-ui driver with encrypted panel configuration and CLI commands.
+- Added recorded read fixtures and fake-server contract tests for client operations.
 
 ## 0.2.0 (2026-11-24)
 

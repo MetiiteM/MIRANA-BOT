@@ -118,6 +118,12 @@ Rules:
 - Later phase: **smart scanner** probes the panel, builds a `PanelProfile` (version, auth mode, endpoint map, capabilities), re-scans on startup/daily/on-error and alerts admin on drift. The driver interface above must already be compatible with this.
 - Reconciliation job compares panel state vs DB (orphans on either side), reports in web panel, never auto-deletes.
 
+The Phase 2 3x-ui driver uses the tagged cookie API and manages VLESS and
+VMess clients by stable, secret-derived identities. Subscription URLs use a
+separate base URL. Retryable order flows apply absolute entitlement targets
+through `update_client`. See `docs/panels/xui.md` for the endpoint evidence
+and staging workflow.
+
 ## 9. Telegram bot
 **Menu engine (DB-driven):** menus, buttons, order, visibility and labels are rows in `menu_nodes`/`menu_labels`, edited in the web panel with live preview and drag-and-drop. Node types: submenu, built-in action (buy, my services, wallet, support, referral, test account...), static content page, URL, (later) Mini App. Built-in actions are registered in code; the panel arranges and renames them but cannot invent new logic.
 **User features (MVP):** start/registration, language, plans & locations, buy, my services (usage, expiry, sub link, QR), renew, add traffic, test account (abuse-limited), wallet & top-up, order/payment history, support/tickets, connection guides per OS, referral link.

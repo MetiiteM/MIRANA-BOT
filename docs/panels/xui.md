@@ -1,8 +1,9 @@
 # 3x-ui v2.9.4 API discovery
 
-The endpoint candidates below come from the source tagged `v2.9.4`. A capture
-from the installed panel is pending. The panel operator runs the discovery and
-reviews the sanitized fixtures before driver implementation continues.
+The route map below comes from the source tagged `v2.9.4`. The Windows host
+received HTTP 200 for the status and inbound list with the existing panel
+session. The sanitized responses are recorded under
+`backend/tests/fixtures/xui_2_9_4/`.
 
 ## Run from Windows
 
@@ -76,3 +77,62 @@ Review the generated files, then share the capture folder name and the panel
 version shown in the UI. Keep the session cookie and panel URL on your computer.
 The `target_version` in the manifest is the source tag used for discovery. The
 server status reports the Xray version separately.
+
+## Driver endpoints and evidence
+
+The write handlers were verified in the tagged source and exercised on the
+fake 3x-ui server. The recorded fixture responses cover server status and
+the inbound list.
+
+| Method and path relative to the base URL | Driver operation |
+| --- | --- |
+| `POST /login` | Obtain the `3x-ui` session cookie using credentials and optional TOTP. |
+| `GET /panel/api/server/status` | Read Xray health. |
+| `GET /panel/api/inbounds/list` | List inbounds and use `clientStats` for bulk usage. |
+| `GET /panel/api/inbounds/get/{id}` | Read a client's record from the inbound's nested `settings` JSON. |
+| `POST /panel/api/inbounds/addClient` | Add one client with `id` and JSON-encoded `settings.clients`. |
+| `POST /panel/api/inbounds/updateClient/{clientId}` | Apply an absolute patch, extend expiry or increase the traffic limit. |
+| `POST /panel/api/inbounds/{id}/resetClientTraffic/{email}` | Reset one client's counters. |
+| `POST /panel/api/inbounds/{id}/delClient/{clientId}` | Remove a client with a verified identity. |
+
+[Login handler](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/controller/index.go#L36), [Inbound handlers](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/controller/inbound.go#L54), [Inbound read service](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/service/inbound.go#L33).
+
+Managed client writes support UUID-based VLESS and VMess inbounds.
+The `totalGB` wire field carries bytes. `limitIp` controls simultaneous IPs
+as supported by the panel. Expiry values are UTC epoch milliseconds, with
+`0` meaning unlimited and negative values representing a duration from first
+use. Subscription links use a separately configured base URL and the client's
+`subId`. [Client fields](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/database/model/model.go#L123), [Subscription route](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/sub/subController.go#L76).
+
+The driver retries transient reads and refreshes a rejected session once when
+login credentials are configured. It reconciles ambiguous create, update
+and delete responses by reading the client again. A reset with an ambiguous
+response is reported as uncertain. For retryable business flows, persist the
+desired absolute expiry or traffic limit and reapply it with `update_client`.
+Relative additions calculate a new target each time they are invoked.
+Serialize operations against the same service across workers.
+
+## Local configuration and isolated staging
+
+After installing dependencies and running database migrations:
+
+```text
+botctl panel add Example
+botctl panel health Example
+botctl panel inbounds Example
+```
+
+`panel add` stores the panel locally and encrypts its credentials and stable
+identity key using `APP_ENCRYPTION_KEY`. Supply the full management base URL
+including its custom prefix and port, then the optional subscription base URL.
+The command accepts `--ca-file` for a private CA and `--proxy` to prompt for
+an explicit outbound proxy. `--session-cookie` accepts an existing cookie
+and uses it until expiry. On the tagged upstream release, a rejected password
+login can expose credentials in upstream logs. [Login handler](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/controller/index.go#L68)
+
+For a separate disposable 3x-ui instance, set `XUI_STAGING_URL`,
+`XUI_STAGING_USERNAME` and `XUI_STAGING_PASSWORD` in the local `.env`. Set
+`XUI_STAGING_TOTP_SECRET` if that instance uses TOTP. `botctl panel test-create
+<inbound-id>` asks for numeric confirmation, exercises the lifecycle on a
+temporary client, and verifies that it is removed. This command has been tested
+against the fake. The isolated real-panel lifecycle check remains pending.

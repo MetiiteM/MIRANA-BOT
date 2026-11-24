@@ -1,6 +1,8 @@
 import asyncio
+from collections.abc import Awaitable
 from enum import StrEnum
 from pathlib import Path
+from secrets import token_urlsafe
 from typing import NoReturn
 
 import typer
@@ -13,14 +15,21 @@ from pydantic import SecretStr, ValidationError
 from app.core.config import Settings
 from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
 from app.core.doctor import run_doctor
-from app.core.errors import ConfigurationError
+from app.core.errors import AppError, ConfigurationError
 from app.core.logging import configure_logging
+from app.core.security import SecretBox
 from app.core.telegram import check_telegram
+from app.panels.base import PanelError
+from app.panels.xui.config import XuiCredentials, base_url
+from app.panels.xui.staging import XuiStagingSettings, exercise_staging
+from app.services import audit, panels
 from app.services.seed import seed as seed_defaults
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
 config_app = typer.Typer(no_args_is_help=True)
 app.add_typer(config_app, name="config", help="Inspect and edit local environment settings.")
+panel_app = typer.Typer(no_args_is_help=True)
+app.add_typer(panel_app, name="panel", help="Register and inspect VPN panels.")
 
 
 class SettingKey(StrEnum):
@@ -145,6 +154,137 @@ def telegram_test() -> None:
     if not result.ok:
         fail(result.detail)
     typer.echo(result.detail)
+
+
+def _run_panel[T](operation: Awaitable[T], settings: Settings) -> T:
+    async def run() -> T:
+        return await operation
+
+    configure_logging(settings)
+    try:
+        return asyncio.run(run())
+    except AppError as error:
+        fail(str(error))
+    except ValidationError:
+        fail("Invalid panel settings.")
+    except DATABASE_ERRORS as error:
+        fail(f"Panel command failed ({type(error).__name__}).")
+
+
+async def _register_panel(
+    settings: Settings, name: str, url: str, credentials: XuiCredentials
+) -> int:
+    cipher = SecretBox(settings)
+    engine = create_engine(settings, pooled=False)
+    try:
+        async with create_session_factory(engine).begin() as session:
+            return await panels.register_xui(
+                session,
+                name=name,
+                url=url,
+                credentials=credentials,
+                cipher=cipher,
+                actor=audit.SYSTEM,
+            )
+    finally:
+        await engine.dispose()
+
+
+@panel_app.command("add")
+def panel_add(
+    name: str, ca_file: Path | None = None, proxy: bool = False, session_cookie: bool = False
+) -> None:
+    """Store a 3x-ui panel and encrypt its credentials in the local database."""
+    settings = load_settings()
+    url = typer.prompt("Panel base URL", hide_input=True).strip()
+    username = password = cookie = None
+    totp = ""
+    if session_cookie:
+        cookie = SecretStr(typer.prompt("Existing panel cookie value", hide_input=True).strip())
+    else:
+        username = SecretStr(typer.prompt("Panel username", hide_input=True).strip())
+        password = SecretStr(typer.prompt("Panel password", hide_input=True))
+        totp = typer.prompt(
+            "Optional TOTP key", hide_input=True, default="", show_default=False
+        ).strip()
+    sub = typer.prompt(
+        "Optional subscription base URL", hide_input=True, default="", show_default=False
+    ).strip()
+    proxy_url = SecretStr(typer.prompt("Outbound proxy URL", hide_input=True)) if proxy else None
+    try:
+        url = base_url(url)
+        credentials = XuiCredentials(
+            username=username,
+            password=password,
+            session_cookie=cookie,
+            totp_secret=SecretStr(totp) if totp else None,
+            subscription_base_url=sub or None,
+            proxy_url=proxy_url,
+            ca_file=ca_file,
+            identity_key=SecretStr(token_urlsafe(32)),
+        )
+    except (PanelError, ValidationError):
+        fail("Invalid panel URL or credentials configuration.")
+    if typer.prompt("Store this panel in PostgreSQL? 1 yes / 2 no", default="2") != "1":
+        return
+    panel_id = _run_panel(_register_panel(settings, name, url, credentials), settings)
+    typer.echo(f"Registered panel {panel_id}.")
+
+
+async def _inspect_panel(settings: Settings, name: str, *, list_inbounds: bool) -> list[str]:
+    cipher = SecretBox(settings)
+    engine = create_engine(settings, pooled=False)
+    try:
+        async with create_session_factory(engine)() as session:
+            panel = await panels.get_panel(session, name)
+    finally:
+        await engine.dispose()
+    async with panels.driver_for(panel, cipher) as driver:
+        if list_inbounds:
+            return [
+                f"{item.id} {item.protocol} {'enabled' if item.enabled else 'disabled'}"
+                for item in await driver.list_inbounds()
+            ]
+        health = await driver.health()
+        return [f"Xray state {health.state}. Core version {health.core_version or 'unknown'}."]
+
+
+@panel_app.command("health")
+def panel_health(name: str) -> None:
+    """Read a configured panel's current Xray state."""
+    settings = load_settings()
+    for line in _run_panel(_inspect_panel(settings, name, list_inbounds=False), settings):
+        typer.echo(line)
+
+
+@panel_app.command("inbounds")
+def panel_inbounds(name: str) -> None:
+    """List a configured panel's inbound IDs and protocols."""
+    settings = load_settings()
+    lines = _run_panel(_inspect_panel(settings, name, list_inbounds=True), settings)
+    typer.echo("\n".join(lines) or "No inbounds returned.")
+
+
+@panel_app.command("test-create")
+def panel_test_create(inbound_id: str) -> None:
+    """Exercise the client lifecycle on a separately configured staging panel."""
+    settings = load_settings()
+    try:
+        url, credentials = XuiStagingSettings().target()
+    except (PanelError, ValidationError):
+        fail(
+            "Set XUI_STAGING_URL, XUI_STAGING_USERNAME and XUI_STAGING_PASSWORD "
+            "for a separate staging panel."
+        )
+    if (
+        typer.prompt(
+            "Create and remove one client on the isolated staging panel? 1 yes / 2 no", default="2"
+        )
+        != "1"
+    ):
+        return
+    _run_panel(exercise_staging(url, credentials, inbound_id), settings)
+    typer.echo("Staging lifecycle passed and the test client was removed.")
 
 
 if __name__ == "__main__":

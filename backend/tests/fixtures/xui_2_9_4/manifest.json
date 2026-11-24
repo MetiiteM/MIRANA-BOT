@@ -1,0 +1,21 @@
+{
+  "target_version": "v2.9.4",
+  "auth": "session_cookie",
+  "results": [
+    {
+      "method": "GET",
+      "path_template": "/panel/api/server/status",
+      "name": "server_status",
+      "http_status": 200,
+      "fixture": "server_status.json"
+    },
+    {
+      "method": "GET",
+      "path_template": "/panel/api/inbounds/list",
+      "name": "inbound_list",
+      "http_status": 200,
+      "fixture": "inbound_list.json"
+    }
+  ],
+  "subscription_observed": false
+}

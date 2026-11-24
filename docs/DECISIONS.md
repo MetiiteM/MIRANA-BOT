@@ -38,3 +38,17 @@
 - Use the panel operator's existing session and a fixed list of read-only GET
   handlers verified in the `v2.9.4` source. Collect no credentials in files.
   The operator reviews captures before they become driver fixtures.
+
+## Phase 2 driver
+
+- Store a private identity key per panel with its encrypted credentials.
+  Derive independent UUID, email and subscription identifiers from that
+  key and the stable service ID. Preserve the key when changing panel login
+  credentials so provisioning retries keep the same identity.
+- The separately configured subscription base URL supplies the subscription
+  origin and prefix. It can differ from the management interface.
+- Use the tagged cookie API for VLESS and VMess. The fake panel exercises
+  write handlers. Real write tests require a separate staging instance.
+- Apply absolute updates in retryable order flows. Reconcile ambiguous
+  write responses against the selected client and report uncertainty when
+  the observed state is unavailable or inconclusive.
