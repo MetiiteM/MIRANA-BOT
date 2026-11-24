@@ -30,6 +30,7 @@ dependencies = [
     "typer==0.29.2",
     "tzdata==2026.6",
     "uvicorn==0.54.0",
+    "webauthn==3.0.1",
 ]
 
 [project.optional-dependencies]

@@ -215,21 +215,17 @@ def _credentials() -> tuple[str, SecretStr, SecretStr]:
     )
 
 
+@app.command("create-owner")
 @payments_app.command("setup")
 def payments_setup() -> None:
     """Create the first owner with Argon2id, TOTP and a private Telegram ID."""
     settings = load_settings()
     username = typer.prompt("Owner username").strip()
-    telegram_id = typer.prompt("Owner Telegram numeric ID", type=int)
+    telegram_id = typer.prompt("Owner Telegram numeric ID (0 to skip)", type=int, default=0)
     password = SecretStr(
         typer.prompt("New owner password", hide_input=True, confirmation_prompt=True)
     )
-    if (
-        typer.prompt(
-            "Create this owner and enable Telegram receipt review? 1 yes / 2 no", default="2"
-        )
-        != "1"
-    ):
+    if typer.prompt("Create this owner account? 1 yes / 2 no", default="2") != "1":
         return
     secret = SecretStr(pyotp.random_base32())
     typer.echo("Add this one-time setup key to your authenticator.")
@@ -241,16 +237,16 @@ def payments_setup() -> None:
             session,
             username=username,
             password=password,
-            telegram_id=telegram_id,
+            telegram_id=telegram_id or None,
             seed=secret,
             code=code,
             cipher=cipher,
         )
 
     admin_id = _payment_transaction(settings, register)
-    typer.echo(
-        f"Created administrator {admin_id}. Open a private chat with the bot and send /start."
-    )
+    typer.echo(f"Created administrator {admin_id}.")
+    if telegram_id:
+        typer.echo("Open a private chat with the bot and send /start to receive receipt reviews.")
 
 
 @payments_app.command("bind-reviewer")

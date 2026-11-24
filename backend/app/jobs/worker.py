@@ -22,7 +22,14 @@ from app.models import Job
 from app.payments.base import NOTICE_JOB, REVIEW_JOB, VERIFY_JOB
 from app.payments.card_to_card import expire_due
 from app.payments.verification.ocr import Tesseract
-from app.services import ledger, orders, provisioning, receipt_verification, subscriptions
+from app.services import (
+    admin_auth,
+    ledger,
+    orders,
+    provisioning,
+    receipt_verification,
+    subscriptions,
+)
 
 logger = logging.getLogger(__name__)
 Handler = Callable[[AsyncSession, Job], Awaitable[None]]
@@ -121,6 +128,7 @@ async def _serve(settings: Settings) -> None:
             provisioning.SYNC: commerce.sync,
             PAYMENT_EXPIRY: _expire_payments,
             WALLET_RECONCILE: ledger.reconcile,
+            admin_auth.PRUNE: admin_auth.prune_expired,
             VERIFY_JOB: verifier.verify,
             receipt_verification.FALLBACK_JOB: receipt_verification.recover_failed,
         }
@@ -128,6 +136,7 @@ async def _serve(settings: Settings) -> None:
             *provisioning.SCHEDULES,
             PeriodicJob("payment-expiry", PAYMENT_EXPIRY, timedelta(minutes=1)),
             PeriodicJob("wallet-reconcile", WALLET_RECONCILE, timedelta(days=1)),
+            PeriodicJob("admin-prune-auth", admin_auth.PRUNE, timedelta(minutes=10)),
             PeriodicJob(
                 "receipt-verification-fallback",
                 receipt_verification.FALLBACK_JOB,

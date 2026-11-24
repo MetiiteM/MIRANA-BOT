@@ -4,16 +4,28 @@ from uuid import uuid4
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.admin.deps import PREFIX
+from app.api.admin.router import router as admin_router
+from app.api.admin.security import AdminHeaders
 from app.api.telegram import router as telegram_router
 from app.bot.dispatcher import BotRuntime, build_bot
 from app.core.config import Settings
 from app.core.db import create_engine, create_session_factory, database_is_ready
-from app.core.errors import ConfigurationError
+from app.core.errors import (
+    AppError,
+    AuthorizationError,
+    ConfigurationError,
+    IdempotencyConflict,
+    NotFound,
+)
 from app.core.logging import configure_logging, correlation_id
 
 
@@ -46,6 +58,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         runtime = settings if settings is not None else Settings()
         configure_logging(runtime)
         engine = create_engine(runtime) if runtime.database_url else None
+        app.state.settings = runtime
+        app.state.admin_sessions = create_session_factory(engine) if engine is not None else None
         app.state.engine = engine
         app.state.bot_runtime = None
         try:
@@ -73,7 +87,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Mirana Bot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
     app.add_middleware(CorrelationMiddleware)
+    app.add_middleware(AdminHeaders)
     app.include_router(telegram_router)
+    app.include_router(admin_router)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+        if request.url.path.startswith(PREFIX + "/"):
+            return JSONResponse({"detail": "Invalid administrator request."}, status_code=422)
+        return await request_validation_exception_handler(request, error)
+
+    @app.exception_handler(AppError)
+    async def operation_error(request: Request, error: AppError) -> JSONResponse:
+        if not request.url.path.startswith(PREFIX + "/"):
+            raise error
+        if isinstance(error, AuthorizationError):
+            status, message = 403, "Administrator permission required."
+        elif isinstance(error, NotFound):
+            status, message = 404, "Record not found."
+        elif isinstance(error, IdempotencyConflict):
+            status, message = 409, "The operation key is already in use."
+        else:
+            status, message = 400, "The requested operation could not be applied."
+        return JSONResponse({"detail": message}, status_code=status)
+
+    @app.exception_handler(IntegrityError)
+    async def database_conflict(request: Request, error: IntegrityError) -> JSONResponse:
+        if not request.url.path.startswith(PREFIX + "/"):
+            raise error
+        return JSONResponse({"detail": "A conflicting record exists."}, status_code=409)
 
     @app.get("/healthz")
     async def liveness() -> dict[str, str]:

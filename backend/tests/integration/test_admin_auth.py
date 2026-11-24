@@ -1,0 +1,690 @@
+import hashlib
+import json
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import cbor2
+import pyotp
+import pytest
+import pytest_asyncio
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+from sqlalchemy import func, select
+from webauthn.helpers import bytes_to_base64url
+
+from app import main
+from app.api.admin import events
+from app.core.admin_credentials import hash_password
+from app.core.security import SecretBox
+from app.jobs import queue
+from app.models import (
+    Admin,
+    AdminChallenge,
+    AdminPasskey,
+    AdminSession,
+    AuditLog,
+    BankCard,
+    Payment,
+    Role,
+    User,
+    WalletEntry,
+)
+from app.panels.xui.config import parse_credentials
+from app.panels.xui.driver import open_xui
+from app.payments.receipts import sanitize
+from app.services import admin_auth, admin_catalog, checkout
+from app.services.seed import seed
+from tests.integration.test_bot_runtime import settings
+from tests.integration.test_commerce import Sessions
+from tests.integration.test_payments import CHAT, card_number, sample_image
+from tests.panel_fake import BASE_URL, FakeXui
+
+pytestmark = pytest.mark.asyncio
+BASE = "/api/admin"
+ORIGIN = "https://admin.example.test"
+PASSWORD = "synthetic-test-account-only"
+
+
+@dataclass
+class Clock:
+    now: datetime = datetime(2026, 11, 24, 14, 10, tzinfo=UTC)
+
+    async def database_now(self, db: Any) -> datetime:
+        return self.now
+
+
+@dataclass
+class Case:
+    app: FastAPI
+    client: AsyncClient
+    clock: Clock
+    secrets: dict[str, str]
+    cipher: SecretBox
+
+    def code(self, user: str = "owner", *, advance: bool = True) -> str:
+        if advance:
+            self.clock.now += timedelta(seconds=30)
+        return pyotp.TOTP(self.secrets[user]).at(self.clock.now)
+
+    async def start(self, username: str = "owner") -> str:
+        response = await self.client.post(
+            BASE + "/auth/login/start", json={"username": username, "password": PASSWORD}
+        )
+        assert response.status_code == 200
+        return str(response.json()["token"])
+
+    async def login(self, username: str = "owner") -> dict[str, Any]:
+        self.client.cookies.clear()
+        response = await self.client.post(
+            BASE + "/auth/login/finish",
+            json={
+                "token": await self.start(username),
+                "method": "totp",
+                "code": self.code(username),
+            },
+        )
+        assert response.status_code == 200
+        return dict(response.json())
+
+    async def elevate(self, csrf: str, username: str = "owner") -> None:
+        headers = {"X-CSRF-Token": csrf}
+        response = await self.client.post(
+            BASE + "/auth/step-up/start", headers=headers, json={"password": PASSWORD}
+        )
+        assert response.status_code == 200
+        finished = await self.client.post(
+            BASE + "/auth/step-up/finish",
+            headers=headers,
+            json={"token": response.json()["token"], "method": "totp", "code": self.code(username)},
+        )
+        assert finished.status_code == 204
+
+
+@pytest_asyncio.fixture
+async def admin_case(sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Case]:
+    config = settings(admin_origin=ORIGIN, telegram_mode="polling")
+    cipher = SecretBox(config)
+    password_hash = await hash_password(SecretStr(PASSWORD))
+    seeds = {}
+    async with sessions.begin() as db:
+        await seed(db)
+        for name in ("owner", "sales", "viewer", "manager", "support"):
+            role = await db.scalar(select(Role).where(Role.key == name))
+            assert role is not None
+            seeds[name] = pyotp.random_base32()
+            db.add(
+                Admin(
+                    username=name,
+                    role_id=role.id,
+                    password_hash=password_hash,
+                    totp_secret_enc=cipher.encrypt(SecretStr(seeds[name])),
+                )
+            )
+    engine = sessions.kw["bind"]
+    monkeypatch.setattr(main, "create_engine", lambda _: engine)
+    monkeypatch.setattr(main, "create_session_factory", lambda _: sessions)
+    if config.database_url is None:
+        config = config.model_copy(
+            update={"database_url": SecretStr("postgresql+asyncpg://localhost/test")}
+        )
+    clock = Clock()
+    monkeypatch.setattr(admin_auth, "queue", SimpleNamespace(database_now=clock.database_now))
+    app = main.create_app(config)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url=ORIGIN, headers={"Origin": ORIGIN}
+        ) as client:
+            yield Case(app, client, clock, seeds, cipher)
+
+
+async def test_every_private_operation_requires_a_session_and_schema_is_protected(
+    admin_case: Case,
+) -> None:
+    case = admin_case
+    contract = case.app.openapi()
+    admin_paths = {
+        path: operations for path, operations in contract["paths"].items() if path.startswith(BASE)
+    }
+    assert len(admin_paths) >= 50
+    for path, operations in admin_paths.items():
+        if path in {BASE + "/auth/login/start", BASE + "/auth/login/finish"}:
+            continue
+        for method, operation in operations.items():
+            assert operation.get("security"), (method, path)
+            target = re.sub(r"\{([^}]+)\}", lambda m: "fa" if m[1] == "lang" else "1", path)
+            result = await case.client.request(
+                method.upper(), target, json={} if method != "get" else None
+            )
+            assert result.status_code == 401, (method, path, result.status_code)
+    assert (await case.client.get(BASE + "/openapi.json")).status_code == 401
+    assert (await case.client.get("/healthz")).status_code == 200
+    await case.login()
+    response = await case.client.get(BASE + "/openapi.json")
+    assert response.status_code == 200
+    assert response.json()["components"]["securitySchemes"]["AdminSession"]["in"] == "cookie"
+
+
+async def test_password_totp_cookie_csrf_replays_and_expirations(
+    admin_case: Case, sessions: Sessions
+) -> None:
+    case = admin_case
+    token = await case.start()
+    assert not case.client.cookies
+    otp = case.code()
+    body = {"token": token, "method": "totp", "code": otp}
+    response = await case.client.post(BASE + "/auth/login/finish", json=body)
+    assert response.status_code == 200
+    cookie = response.headers["set-cookie"].lower()
+    assert all(word in cookie for word in ("httponly", "secure", "samesite=strict", "path=/"))
+    assert response.headers["cache-control"] == "no-store"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert "max-age" in response.headers["strict-transport-security"]
+    csrf = response.json()["csrf_token"]
+    assert (await case.client.post(BASE + "/auth/logout")).status_code == 403
+    assert (
+        await case.client.post(
+            BASE + "/auth/logout",
+            headers={"Origin": "https://different.test", "X-CSRF-Token": csrf},
+        )
+    ).status_code == 403
+    assert (await case.client.post(BASE + "/auth/login/finish", json=body)).status_code == 401
+    second = {"token": await case.start(), "method": "totp", "code": otp}
+    assert (await case.client.post(BASE + "/auth/login/finish", json=second)).status_code == 401
+    async with sessions() as db:
+        (stored,) = list(await db.scalars(select(AdminSession)))
+        raw = case.client.cookies.get(admin_auth.COOKIE)
+        assert raw and stored.token_hash == admin_auth.digest(raw) and raw != stored.token_hash
+        assert await db.scalar(select(AdminChallenge.token_hash)) is None
+    case.clock.now += admin_auth.IDLE + timedelta(seconds=1)
+    assert (await case.client.get(BASE + "/auth/session")).status_code == 401
+    await case.login()
+    async with sessions.begin() as db:
+        active = await db.get_one(
+            AdminSession, admin_auth.digest(case.client.cookies[admin_auth.COOKIE])
+        )
+        active.expires_at = case.clock.now - timedelta(seconds=1)
+        active.last_seen_at = case.clock.now
+    assert (await case.client.get(BASE + "/auth/session")).status_code == 401
+
+
+async def test_login_lockout_redaction_and_ip_allowlist(admin_case: Case) -> None:
+    case = admin_case
+    denied = {"username": "owner", "password": "invalid-synthetic-password"}
+    for _ in range(8):
+        response = await case.client.post(BASE + "/auth/login/start", json=denied)
+        assert response.status_code == 401
+    response = await case.client.post(
+        BASE + "/auth/login/start", json={"username": "owner", "password": PASSWORD}
+    )
+    assert response.status_code == 429 and "retry-after" in response.headers
+    invalid_password = "redact-this-fixture" * 12
+    response = await case.client.post(
+        BASE + "/auth/login/start", json={"username": "owner", "password": invalid_password}
+    )
+    assert response.status_code == 422 and invalid_password not in response.text
+    case.clock.now += timedelta(minutes=16)
+    assert (await case.login())["role"] == "owner"
+    from ipaddress import ip_network
+
+    case.app.state.settings = case.app.state.settings.model_copy(
+        update={"admin_ip_allowlist": [ip_network("192.0.2.0/24")]},
+    )
+    blocked = await case.client.get(
+        BASE + "/auth/session", headers={"X-Forwarded-For": "192.0.2.1"}
+    )
+    assert blocked.status_code == 403
+
+
+async def test_step_up_recovery_single_use_and_totp_replacement(admin_case: Case) -> None:
+    case = admin_case
+    first = await case.login()
+    older = case.client.cookies[admin_auth.COOKIE]
+    active = await case.login()
+    headers = {"X-CSRF-Token": active["csrf_token"]}
+    assert (await case.client.post(BASE + "/auth/recovery", headers=headers)).status_code == 403
+    await case.elevate(active["csrf_token"])
+    response = await case.client.post(BASE + "/auth/recovery", headers=headers)
+    assert response.status_code == 200
+    codes = response.json()["codes"]
+    assert len(codes) == 10 and len(set(codes)) == 10
+    start = await case.client.post(BASE + "/auth/totp/start", headers=headers)
+    replacement = start.json()["secret"]
+    done = await case.client.post(
+        BASE + "/auth/totp/finish",
+        headers=headers,
+        json={"token": start.json()["token"], "code": pyotp.TOTP(replacement).at(case.clock.now)},
+    )
+    assert done.status_code == 204
+    current = await case.client.get(BASE + "/auth/session")
+    assert current.status_code == 200 and current.json()["step_up"] is False
+    case.client.cookies.clear()
+    case.client.cookies.set(admin_auth.COOKIE, older)
+    assert (await case.client.get(BASE + "/auth/session")).status_code == 401
+    assert first["id"] == active["id"]
+    used = await case.client.post(
+        BASE + "/auth/login/finish",
+        json={
+            "token": await case.start(),
+            "method": "recovery",
+            "code": codes[0],
+        },
+    )
+    assert used.status_code == 200
+    reused = await case.client.post(
+        BASE + "/auth/login/finish",
+        json={
+            "token": await case.start(),
+            "method": "recovery",
+            "code": codes[0],
+        },
+    )
+    assert reused.status_code == 401
+
+
+class Authenticator:
+    def __init__(self) -> None:
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.credential_id = b"synthetic-passkey-credential"
+        self.rp_hash = hashlib.sha256(b"admin.example.test").digest()
+
+    def _common(self) -> dict[str, Any]:
+        identifier = bytes_to_base64url(self.credential_id)
+        return {"id": identifier, "rawId": identifier, "type": "public-key"}
+
+    def _client(self, challenge: str, mode: str, origin: str) -> bytes:
+        return json.dumps(
+            {"type": f"webauthn.{mode}", "challenge": challenge, "origin": origin}
+        ).encode()
+
+    def register(self, challenge: str, *, origin: str = ORIGIN) -> dict[str, Any]:
+        numbers = self.key.public_key().public_numbers()
+        cose = {
+            1: 2,
+            3: -7,
+            -1: 1,
+            -2: numbers.x.to_bytes(32, "big"),
+            -3: numbers.y.to_bytes(32, "big"),
+        }
+        data = (
+            self.rp_hash
+            + b"\x45"
+            + b"\x00" * 20
+            + len(self.credential_id).to_bytes(2, "big")
+            + self.credential_id
+            + cbor2.dumps(cose)
+        )
+        attestation = cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": data})
+        return {
+            **self._common(),
+            "response": {
+                "clientDataJSON": bytes_to_base64url(self._client(challenge, "create", origin)),
+                "attestationObject": bytes_to_base64url(attestation),
+            },
+        }
+
+    def assert_key(self, challenge: str, counter: int, *, flags: bytes = b"\x05") -> dict[str, Any]:
+        client = self._client(challenge, "get", ORIGIN)
+        data = self.rp_hash + flags + counter.to_bytes(4, "big")
+        signature = self.key.sign(data + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256()))
+        return {
+            **self._common(),
+            "response": {
+                "clientDataJSON": bytes_to_base64url(client),
+                "authenticatorData": bytes_to_base64url(data),
+                "signature": bytes_to_base64url(signature),
+            },
+        }
+
+
+async def test_passkey_uses_real_signature_origin_counter_and_user_verification(
+    admin_case: Case, sessions: Sessions
+) -> None:
+    case = admin_case
+    active = await case.login()
+    await case.elevate(active["csrf_token"])
+    csrf = {"X-CSRF-Token": active["csrf_token"]}
+    key = Authenticator()
+
+    async def registration(origin: str) -> dict[str, Any]:
+        challenge = (await case.client.post(BASE + "/auth/passkeys/start", headers=csrf)).json()
+        return {
+            "token": challenge["token"],
+            "label": "Test key",
+            "credential": key.register(challenge["public_key"]["challenge"], origin=origin),
+        }
+
+    assert (
+        await case.client.post(
+            BASE + "/auth/passkeys/finish",
+            headers=csrf,
+            json=await registration("https://different.test"),
+        )
+    ).status_code == 401
+    enrolled = await case.client.post(
+        BASE + "/auth/passkeys/finish", headers=csrf, json=await registration(ORIGIN)
+    )
+    assert enrolled.status_code == 201
+    case.client.cookies.clear()
+
+    async def authenticate_passkey(count: int, flags: bytes = b"\x05") -> int:
+        result = await case.client.post(
+            BASE + "/auth/login/start", json={"username": "owner", "password": PASSWORD}
+        )
+        info = result.json()
+        assert "passkey" in info["factors"]
+        response = await case.client.post(
+            BASE + "/auth/login/finish",
+            json={
+                "token": info["token"],
+                "method": "passkey",
+                "credential": key.assert_key(info["public_key"]["challenge"], count, flags=flags),
+            },
+        )
+        return response.status_code
+
+    assert await authenticate_passkey(1, flags=b"\x01") == 401
+    assert await authenticate_passkey(1) == 200
+    assert await authenticate_passkey(1) == 401
+    async with sessions() as db:
+        passkey = await db.get_one(AdminPasskey, key.credential_id)
+        assert passkey.sign_count == 1
+
+
+async def test_roles_catalog_and_sensitive_writes_follow_permission_matrix(
+    admin_case: Case,
+) -> None:
+    case = admin_case
+    expectations = {
+        "viewer": (
+            {"/dashboard", "/plans", "/orders"},
+            {"/users", "/services", "/payments", "/audit"},
+        ),
+        "support": (
+            {"/users", "/orders", "/services"},
+            {"/dashboard", "/plans", "/payments", "/audit"},
+        ),
+        "sales": (
+            {"/dashboard", "/users", "/orders", "/payments"},
+            {"/plans", "/services", "/settings", "/audit"},
+        ),
+        "manager": (
+            {"/dashboard", "/plans", "/users", "/services", "/menus"},
+            {"/settings", "/audit", "/admins"},
+        ),
+    }
+    for role, (allowed, forbidden) in expectations.items():
+        session = await case.login(role)
+        for path in allowed:
+            assert (await case.client.get(BASE + path)).status_code == 200, (role, path)
+        for path in forbidden:
+            assert (await case.client.get(BASE + path)).status_code == 403, (role, path)
+        card = await case.client.post(
+            BASE + "/cards",
+            headers={"X-CSRF-Token": session["csrf_token"]},
+            json={
+                "label": "Demo",
+                "holder": "Test",
+                "bank": "Example",
+                "number": card_number(0).get_secret_value(),
+            },
+        )
+        assert card.status_code == 403
+
+
+async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
+    admin_case: Case,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = admin_case
+    session = await case.login()
+    headers = {"X-CSRF-Token": session["csrf_token"]}
+    card = {
+        "label": "Example card",
+        "holder": "Synthetic owner",
+        "bank": "Fixture",
+        "number": card_number(0).get_secret_value(),
+        "daily_limit": 5_000_000,
+    }
+    assert (await case.client.post(BASE + "/cards", headers=headers, json=card)).status_code == 403
+    await case.elevate(session["csrf_token"])
+    added = await case.client.post(BASE + "/cards", headers=headers, json=card)
+    assert added.status_code == 201
+    assert card["number"] not in added.text and added.json()["last4"] == str(card["number"])[-4:]
+    card_id = added.json()["id"]
+    assert (
+        await case.client.patch(
+            BASE + f"/cards/{card_id}", headers=headers, json={"daily_limit": None}
+        )
+    ).json()["daily_limit"] is None
+
+    fake = FakeXui()
+
+    @asynccontextmanager
+    async def staged_driver(panel, cipher):
+        creds = parse_credentials(cipher.decrypt(panel.credentials_enc))
+        async with open_xui(BASE_URL, creds, transport=fake.transport()) as driver:
+            yield driver
+
+    monkeypatch.setattr(admin_catalog.panels, "driver_for", staged_driver)
+    created = await case.client.post(
+        BASE + "/panels",
+        headers=headers,
+        json={
+            "name": "Test stage",
+            "base_url": BASE_URL,
+            "username": "fake-user",
+            "password": "fake-password",
+            "subscription_base_url": "https://subscription.example.invalid",
+            "is_staging": True,
+        },
+    )
+    assert (
+        created.status_code == 201
+        and "fake-password" not in created.text
+        and BASE_URL not in created.text
+    )
+    panel_id = created.json()["id"]
+    assert (await case.client.get(BASE + f"/panels/{panel_id}/health")).status_code == 200
+    assert (
+        await case.client.post(BASE + f"/panels/{panel_id}/resync", headers=headers)
+    ).status_code == 200
+    mapped = await case.client.get(BASE + f"/panels/{panel_id}/inbounds")
+    inbound = mapped.json()["items"][0]["id"]
+    region = await case.client.post(
+        BASE + "/locations",
+        headers=headers,
+        json={
+            "name": "Test location",
+            "panel_id": panel_id,
+            "panel_inbound_id": inbound,
+        },
+    )
+    assert region.status_code == 201
+    plan_data = {
+        "name": "Test offer",
+        "duration_days": 30,
+        "price": 500_000,
+        "location_ids": [region.json()["id"]],
+    }
+    plan = await case.client.post(BASE + "/plans", headers=headers, json=plan_data)
+    assert plan.status_code == 201 and plan.json()["location_ids"] == plan_data["location_ids"]
+    assert (
+        await case.client.delete(BASE + f"/plans/{plan.json()['id']}", headers=headers)
+    ).status_code == 204
+    assert (await case.client.get(BASE + "/plans?enabled=false&limit=1")).json()["total"] == 1
+    assert (
+        await case.client.delete(BASE + f"/panels/{panel_id}", headers=headers)
+    ).status_code == 400
+
+    menu = (await case.client.get(BASE + "/menus")).json()
+    root = next(node for node in menu if node["key"] == "main")
+    text = await case.client.put(
+        BASE + "/texts/help_example/fa", headers=headers, json={"value": "Example help"}
+    )
+    assert text.status_code == 200
+    group = {
+        "key": "test_group",
+        "type": "submenu",
+        "parent_id": root["id"],
+        "labels": {"fa": "Fixture"},
+    }
+    node = await case.client.post(BASE + "/menus", headers=headers, json=group)
+    assert node.status_code == 201
+    child = await case.client.post(
+        BASE + "/menus",
+        headers=headers,
+        json={**group, "key": "test_child", "parent_id": node.json()["id"]},
+    )
+    assert child.status_code == 201
+    cyclic = await case.client.put(
+        BASE + f"/menus/{node.json()['id']}",
+        headers=headers,
+        json={**group, "parent_id": child.json()["id"]},
+    )
+    assert cyclic.status_code == 400
+    assert (
+        await case.client.delete(BASE + f"/menus/{root['id']}", headers=headers)
+    ).status_code == 400
+    assert (
+        await case.client.post(
+            BASE + "/menus/reorder",
+            headers=headers,
+            json={"parent_id": node.json()["id"], "child_ids": [child.json()["id"]]},
+        )
+    ).status_code == 204
+
+    role = await case.client.post(
+        BASE + "/roles",
+        headers=headers,
+        json={
+            "key": "catalog-test",
+            "label": "Fixture role",
+            "permissions": ["catalog.read"],
+        },
+    )
+    assert role.status_code == 201 and role.json()["permissions"] == ["catalog.read"]
+    admin = await case.client.post(
+        BASE + "/admins",
+        headers=headers,
+        json={
+            "username": "fixture-admin",
+            "password": PASSWORD,
+            "role_id": role.json()["id"],
+        },
+    )
+    assert admin.status_code == 201 and admin.json()["totp_secret"]
+    roles = (await case.client.get(BASE + "/roles")).json()["items"]
+    owner = next(role for role in roles if role["key"] == "owner")
+    assert (
+        await case.client.delete(BASE + f"/roles/{owner['id']}", headers=headers)
+    ).status_code == 400
+    assert (
+        await case.client.delete(BASE + f"/roles/{role.json()['id']}", headers=headers)
+    ).status_code == 400
+
+    async with sessions() as db:
+        stored = await db.get_one(BankCard, card_id)
+        assert stored.number_enc != card["number"]
+        actions = set(
+            await db.scalars(select(AuditLog.action).where(AuditLog.actor_type == "admin"))
+        )
+        assert {
+            "card.add",
+            "card.configure",
+            "panel.add",
+            "panel.resync",
+            "plan.create",
+            "plan.disable",
+            "menu.reorder",
+            "admin.create",
+            "role.create",
+        } <= actions
+
+
+async def test_receipt_review_streams_privately_and_each_money_change_posts_once(
+    admin_case: Case,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = admin_case
+    image = await sanitize(sample_image("maroon"))
+    async with sessions.begin() as db:
+        user = User(telegram_id=CHAT)
+        db.add(user)
+        await db.flush()
+        now = await queue.database_now(db)
+        payment = Payment(
+            user_id=user.id,
+            provider="card_to_card",
+            kind="wallet_topup",
+            amount=500_000,
+            unique_amount=500_001,
+            status="pending",
+            idempotency_key="admin-review-fixture",
+            expires_at=now + timedelta(minutes=20),
+        )
+        db.add(payment)
+        await db.flush()
+        receipt = await checkout.submit_receipt(db, CHAT, payment.id, image, case.cipher)
+        payment_id, user_id, receipt_id = payment.id, user.id, receipt.id
+    path = BASE + f"/payments/{payment_id}/receipts/{receipt_id}/image"
+    assert (await case.client.get(path)).status_code == 401
+    await case.login("viewer")
+    assert (await case.client.get(path)).status_code == 403
+    staff = await case.login("sales")
+
+    async def no_wait(seconds: int) -> None:
+        return None
+
+    monkeypatch.setattr(events, "asyncio", SimpleNamespace(sleep=no_wait))
+    stream = await case.client.get(BASE + "/events", headers={"Last-Event-ID": "0"})
+    assert stream.status_code == 200 and stream.headers["content-type"].startswith(
+        "text/event-stream"
+    )
+    assert "event: receipt" in stream.text and f'"entity_id": "{payment_id}"' in stream.text
+    jpeg = await case.client.get(path)
+    assert jpeg.status_code == 200 and jpeg.content == image.data
+    assert (
+        jpeg.headers["content-type"] == "image/jpeg" and jpeg.headers["cache-control"] == "no-store"
+    )
+    headers = {"X-CSRF-Token": staff["csrf_token"]}
+    for _ in range(2):
+        reviewed = await case.client.post(
+            BASE + f"/payments/{payment_id}/review", headers=headers, json={"action": "approve"}
+        )
+        assert reviewed.status_code == 200 and reviewed.json()["status"] == "approved"
+    owner = await case.login()
+    headers = {"X-CSRF-Token": owner["csrf_token"]}
+    adjust = BASE + f"/users/{user_id}/wallet"
+    data = {"amount": 40_000, "key": "safe-testing-id", "reason": "Fixture adjustment"}
+    assert (await case.client.post(adjust, headers=headers, json=data)).status_code == 403
+    await case.elevate(owner["csrf_token"])
+    first = await case.client.post(adjust, headers=headers, json=data)
+    second = await case.client.post(adjust, headers=headers, json=data)
+    assert first.status_code == 200 and first.json() == second.json()
+    assert (
+        await case.client.post(adjust, headers=headers, json={**data, "amount": 40_010})
+    ).status_code == 409
+    assert (
+        await case.client.post(
+            adjust, headers=headers, json={**data, "reason": "Different fixture"}
+        )
+    ).status_code == 409
+    async with sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 2
+        assert (
+            await db.scalar(
+                select(func.count()).select_from(AuditLog).where(AuditLog.action == "wallet.adjust")
+            )
+            == 1
+        )
+        assert (await db.get_one(User, user_id)).balance_cached == 540_001

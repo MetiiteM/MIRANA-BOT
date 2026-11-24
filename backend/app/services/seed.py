@@ -33,11 +33,14 @@ async def seed(session: AsyncSession) -> bool:
 async def _seed_roles(session: AsyncSession) -> bool:
     changed = False
     permission_ids: dict[str, int] = {}
+    new_permissions: set[str] = set()
     for key in sorted(defaults.OWNER_PERMISSIONS):
         statement = (
             insert(Permission).values(key=key).on_conflict_do_nothing().returning(Permission.id)
         )
         created = await session.scalar(statement)
+        if created is not None:
+            new_permissions.add(key)
         changed |= created is not None
         permission_ids[key] = (
             created
@@ -57,14 +60,23 @@ async def _seed_roles(session: AsyncSession) -> bool:
         )
         role_id = await session.scalar(statement)
         if role_id is not None:
+            selected = permissions
+            changed = True
+        else:
+            selected = tuple(
+                permission for permission in permissions if permission in new_permissions
+            )
+            if not selected:
+                continue
+            role_id = await session.scalar(select(Role.id).where(Role.key == key))
+        if role_id is not None and selected:
             await session.execute(
-                insert(RolePermission),
+                insert(RolePermission).on_conflict_do_nothing(),
                 [
                     {"role_id": role_id, "permission_id": permission_ids[permission]}
-                    for permission in permissions
+                    for permission in selected
                 ],
             )
-            changed = True
     return changed
 
 

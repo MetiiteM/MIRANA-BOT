@@ -1,0 +1,195 @@
+from secrets import token_urlsafe
+
+from pydantic import SecretStr
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import lock_key
+from app.core.errors import InvalidOperation, NotFound
+from app.core.security import SecretBox
+from app.jobs import queue
+from app.models import Location, Panel, PanelInbound, Plan, PlanLocation, Service
+from app.panels.base import PanelHealth
+from app.panels.xui.config import XuiCredentials
+from app.schemas.admin import LocationValue, PanelValue, PlanValue
+from app.services import audit, panels, provisioning
+
+
+async def save_plan(
+    db: AsyncSession,
+    data: PlanValue,
+    actor: audit.Actor,
+    *,
+    plan_id: int | None = None,
+) -> Plan:
+    ids = sorted(set(data.location_ids))
+    found = list(await db.scalars(select(Location.id).where(Location.id.in_(ids))))
+    if len(found) != len(ids):
+        raise InvalidOperation("A selected location is unavailable.")
+    if data.is_test and data.price != 0:
+        raise InvalidOperation("A trial plan must have zero price.")
+    fields = data.model_dump(exclude={"visibility", "location_ids"})
+    fields["visibility_json"] = data.visibility.model_dump(mode="json")
+    plan = await db.get(Plan, plan_id, with_for_update=True) if plan_id else Plan(**fields)
+    if plan is None:
+        raise NotFound("Plan not found.")
+    if plan_id:
+        for key, value in fields.items():
+            setattr(plan, key, value)
+        await db.execute(delete(PlanLocation).where(PlanLocation.plan_id == plan.id))
+    else:
+        db.add(plan)
+        await db.flush()
+    db.add_all(PlanLocation(plan_id=plan.id, location_id=location_id) for location_id in ids)
+    await audit.log(
+        db,
+        actor=actor,
+        action="plan.update" if plan_id else "plan.create",
+        entity="plan",
+        entity_id=plan.id,
+        after={"enabled": plan.enabled, "location_ids": list(ids)},
+    )
+    return plan
+
+
+async def save_location(
+    db: AsyncSession,
+    data: LocationValue,
+    actor: audit.Actor,
+    *,
+    location_id: int | None = None,
+) -> Location:
+    inbound = await db.get(PanelInbound, data.panel_inbound_id)
+    if inbound is None or inbound.panel_id != data.panel_id:
+        raise InvalidOperation("The inbound does not belong to the chosen panel.")
+    fields = data.model_dump()
+    location = (
+        await db.get(Location, location_id, with_for_update=True)
+        if location_id
+        else Location(**fields)
+    )
+    if location is None:
+        raise NotFound("Location not found.")
+    if location_id:
+        for key, value in fields.items():
+            setattr(location, key, value)
+    else:
+        db.add(location)
+        await db.flush()
+    await audit.log(
+        db,
+        actor=actor,
+        action="location.update" if location_id else "location.create",
+        entity="location",
+        entity_id=location.id,
+        after={"panel_id": location.panel_id},
+    )
+    return location
+
+
+async def disable_catalog(db: AsyncSession, item: Plan | Location, actor: audit.Actor) -> None:
+    if item.enabled:
+        item.enabled = False
+        entity = "plan" if isinstance(item, Plan) else "location"
+        await audit.log(
+            db, actor=actor, action=f"{entity}.disable", entity=entity, entity_id=item.id
+        )
+
+
+async def add_panel(
+    db: AsyncSession, data: PanelValue, cipher: SecretBox, actor: audit.Actor
+) -> Panel:
+    credentials = XuiCredentials(
+        username=data.username,
+        password=data.password,
+        session_cookie=data.session_cookie,
+        totp_secret=data.totp_secret,
+        proxy_url=data.proxy_url,
+        subscription_base_url=data.subscription_base_url.get_secret_value()
+        if data.subscription_base_url
+        else None,
+        identity_key=SecretStr(token_urlsafe(32)),
+    )
+    panel_id = await panels.register_xui(
+        db,
+        name=data.name,
+        url=data.base_url.get_secret_value(),
+        credentials=credentials,
+        cipher=cipher,
+        actor=actor,
+        is_staging=data.is_staging,
+    )
+    return await db.get_one(Panel, panel_id)
+
+
+async def panel_health(panel: Panel, cipher: SecretBox) -> PanelHealth:
+    async with panels.driver_for(panel, cipher) as driver:
+        return await driver.health()
+
+
+async def resync_panel(
+    db: AsyncSession, panel_id: int, cipher: SecretBox, actor: audit.Actor
+) -> Panel:
+    await lock_key(db, "panel-config", str(panel_id))
+    panel = await db.get(Panel, panel_id, with_for_update=True)
+    if panel is None:
+        raise NotFound("Panel not found.")
+    async with panels.driver_for(panel, cipher) as driver:
+        health = await driver.health()
+        inbounds = await driver.list_inbounds()
+        panel.capabilities_json = sorted(item.value for item in driver.capabilities)
+    now = await queue.database_now(db)
+    for inbound in inbounds:
+        statement = insert(PanelInbound).values(
+            panel_id=panel.id,
+            inbound_ref=inbound.id,
+            label=inbound.id,
+            protocol_notes=inbound.protocol,
+            enabled=inbound.enabled,
+        )
+        await db.execute(
+            statement.on_conflict_do_update(
+                index_elements=["panel_id", "inbound_ref"],
+                set_={"protocol_notes": inbound.protocol, "enabled": inbound.enabled},
+            )
+        )
+    previous = await db.scalars(select(PanelInbound).where(PanelInbound.panel_id == panel.id))
+    seen = {inbound.id for inbound in inbounds}
+    for entry in previous:
+        if entry.inbound_ref not in seen:
+            entry.enabled = False
+    panel.status, panel.version, panel.scanned_at = health.state, health.core_version, now
+    await queue.enqueue(
+        db,
+        provisioning.SYNC,
+        {"panel_id": panel.id},
+        dedupe_key=f"admin-panel-resync:{panel.id}:{int(now.timestamp()) // 60}",
+        max_attempts=2,
+    )
+    await audit.log(
+        db,
+        actor=actor,
+        action="panel.resync",
+        entity="panel",
+        entity_id=panel.id,
+        after={"inbound_count": len(inbounds), "status": panel.status},
+    )
+    return panel
+
+
+async def delete_panel(db: AsyncSession, panel_id: int, actor: audit.Actor) -> None:
+    await lock_key(db, "panel-config", str(panel_id))
+    panel = await db.get(Panel, panel_id, with_for_update=True)
+    if panel is None:
+        raise NotFound("Panel not found.")
+    if (
+        await db.scalar(select(Location.id).where(Location.panel_id == panel.id).limit(1))
+        is not None
+    ):
+        raise InvalidOperation("Remove the panel's location references first.")
+    if await db.scalar(select(Service.id).where(Service.panel_id == panel.id).limit(1)) is not None:
+        raise InvalidOperation("A panel with service records cannot be removed.")
+    await db.execute(delete(PanelInbound).where(PanelInbound.panel_id == panel.id))
+    await db.delete(panel)
+    await audit.log(db, actor=actor, action="panel.delete", entity="panel", entity_id=panel_id)

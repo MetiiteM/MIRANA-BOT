@@ -227,6 +227,17 @@ alert chats.
 **Pages:** Dashboard (sales, revenue, active services, pending payments, panel health, errors) · Orders · Payments & receipt review queue · Users (profile, services, wallet, notes, block) · Plans & locations · Panels/servers (add, health, resync) · **Bot builder** (menu tree editor, texts/translations, welcome/rules/guides, preview) · Discounts & referrals · Broadcasts (segments, scheduling, progress) · Tickets · Jobs/queue monitor · Audit log · Settings (business rules, payment policy, cards, notifications, maintenance mode) · Admins & roles · Security (my passkeys, TOTP, sessions, recovery codes) · Backups.
 **Auth:** Argon2id password; mandatory second factor (TOTP and/or Passkey); recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; step-up re-auth for dangerous actions; every sensitive change audited.
 **RBAC:** roles (owner, manager, sales, support, viewer) mapped to fine-grained permissions; deny by default; owner role cannot be removed.
+
+Phase 7 exposes the private REST and OpenAPI contract under `/api/admin`.
+Login starts with password verification, then consumes a PostgreSQL-backed
+challenge for TOTP, a verified WebAuthn assertion, or a one-time recovery
+code. Sessions are revocable, expire after 30 minutes idle or 12 hours
+absolute, use a secure HttpOnly same-site cookie, and require an exact
+origin and CSRF token on writes. Each resource checks the administrator's
+current role grants. Sensitive actions require a five-minute step-up.
+Receipt JPEGs are decrypted only for authorized review requests. An SSE
+channel delivers receipt and alert identifiers to roles permitted to see
+each event type.
 **UX:** RTL Persian first, light/dark, Jalali dates, responsive (usable from phone), live updates (SSE/WebSocket) for new receipts and alerts.
 
 ## 13. Jobs & schedules

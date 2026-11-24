@@ -1,21 +1,17 @@
-import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-import pyotp
-from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
 from pydantic import SecretStr
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
+from app.core.admin_credentials import hash_password, totp_counter, verify_password
 from app.core.db import lock_key
 from app.core.errors import AuthorizationError, InvalidOperation
 from app.core.security import SecretBox
 from app.models import Admin, Permission, Role, RolePermission
 from app.services import audit
 
-_PASSWORDS = PasswordHasher()
 REVIEW = "payments.review"
 CARDS = "cards.write"
 REFUND = "payments.refund"
@@ -47,6 +43,13 @@ async def reviewer(session: AsyncSession, telegram_id: int) -> Admin:
     return result
 
 
+async def reviewer_by_id(session: AsyncSession, admin_id: int) -> Admin:
+    result = await session.scalar(_authorized(REVIEW).where(Admin.id == admin_id))
+    if result is None:
+        raise AuthorizationError("This administrator cannot review payments.")
+    return result
+
+
 async def authorize_step_up(session: AsyncSession, proof: StepUp, permission: str) -> audit.Actor:
     if session.get_transaction() is not proof.transaction or not proof.transaction.is_active:
         raise AuthorizationError("A fresh administrator authentication is required.")
@@ -56,24 +59,12 @@ async def authorize_step_up(session: AsyncSession, proof: StepUp, permission: st
     return audit.Actor("admin", admin.id)
 
 
-def _counter(seed: str, code: str, now: datetime) -> int | None:
-    if len(code) != 6 or not code.isascii() or not code.isdecimal():
-        return None
-    totp = pyotp.TOTP(seed)
-    try:
-        if totp.verify(code, for_time=now, valid_window=0):
-            return int(now.timestamp()) // totp.interval
-    except (ValueError, TypeError):
-        return None
-    return None
-
-
 async def bootstrap_owner(
     session: AsyncSession,
     *,
     username: str,
     password: SecretStr,
-    telegram_id: int,
+    telegram_id: int | None,
     seed: SecretStr,
     code: SecretStr,
     cipher: SecretBox,
@@ -81,13 +72,13 @@ async def bootstrap_owner(
     if (
         not username
         or len(username) > 64
-        or not 1 <= telegram_id < 2**63
+        or (telegram_id is not None and not 1 <= telegram_id < 2**63)
         or not 12 <= len(password.get_secret_value()) <= 128
     ):
         raise InvalidOperation(
             "Use an administrator name, private Telegram ID and password of 12–128 characters."
         )
-    counter = _counter(seed.get_secret_value(), code.get_secret_value(), datetime.now(UTC))
+    counter = totp_counter(seed.get_secret_value(), code.get_secret_value(), datetime.now(UTC))
     if counter is None:
         raise AuthorizationError("Enter a valid authenticator code.")
     await lock_key(session, "admin", "bootstrap")
@@ -98,7 +89,7 @@ async def bootstrap_owner(
         raise InvalidOperation("Seed the default roles first.")
     admin = Admin(
         username=username,
-        password_hash=await asyncio.to_thread(_PASSWORDS.hash, password.get_secret_value()),
+        password_hash=await hash_password(password),
         role_id=role.id,
         telegram_id=telegram_id,
         totp_secret_enc=cipher.encrypt(seed),
@@ -123,12 +114,10 @@ async def authenticate(
     admin = await session.scalar(select(Admin).where(Admin.username == username).with_for_update())
     if admin is None or admin.status != "active" or not admin.totp_secret_enc:
         raise AuthorizationError("Administrator authentication failed.")
-    try:
-        await asyncio.to_thread(_PASSWORDS.verify, admin.password_hash, password.get_secret_value())
-    except VerificationError:
+    if not await verify_password(password, admin.password_hash):
         raise AuthorizationError("Administrator authentication failed.") from None
     seed = cipher.decrypt(admin.totp_secret_enc)
-    counter = _counter(seed.get_secret_value(), code.get_secret_value(), datetime.now(UTC))
+    counter = totp_counter(seed.get_secret_value(), code.get_secret_value(), datetime.now(UTC))
     if (
         counter is None
         or admin.totp_last_counter is not None

@@ -1,5 +1,28 @@
 # Decisions
 
+## Phase 7
+
+- Web authentication uses the same Argon2id credentials and TOTP counter as
+  CLI administrator operations. A one-time, origin-bound WebAuthn challenge
+  additionally verifies the relying party ID, user verification and the
+  signature counter. Recovery codes are high-entropy and stored as digests.
+- Login challenges, session and rate-limit state are in PostgreSQL. Session
+  tokens are stored as digests. A credential or role change that revokes
+  access increments the administrator's security version. Requests check
+  current account status and role permissions.
+- The optional IP allowlist reads the peer address provided by the ASGI
+  server. Production admin requests require a configured HTTPS origin and
+  a trusted HTTPS ASGI scheme. State changes check that origin and CSRF.
+- Plans, locations and cards are deactivated to preserve payment and order
+  history. Panel deletion removes local configuration and is blocked while
+  the panel is referenced. Service deletion uses the existing
+  provisioning queue. Job retry is limited to recoverable sync and
+  notification jobs.
+- SSE reads a permission-filtered event stream from the append-only audit
+  log without holding a database transaction during delivery. The event
+  stream carries identifiers and timestamps. Receipt evidence is fetched
+  through its own authorized API.
+
 ## Phase 6
 
 - Tesseract reads private receipt images locally in a subprocess with a time

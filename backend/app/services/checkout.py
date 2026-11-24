@@ -284,6 +284,17 @@ async def decide(
     rejection: Rejection | None = None,
 ) -> Payment:
     reviewer = await payment_admins.reviewer(session, reviewer_id)
+    return await decide_as(session, reviewer.id, payment_id, rejection=rejection)
+
+
+async def decide_as(
+    session: AsyncSession,
+    admin_id: int,
+    payment_id: int,
+    *,
+    rejection: Rejection | None = None,
+) -> Payment:
+    reviewer = await payment_admins.reviewer_by_id(session, admin_id)
     payment, order = await locked_payment(session, payment_id)
     if payment.status in {"approved", "auto_approved", "rejected"}:
         return payment

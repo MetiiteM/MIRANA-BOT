@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import lock_key
 from app.core.errors import InvalidOperation
 from app.core.logging import correlation_id, redact_text
 from app.models import AuditLog
@@ -56,6 +57,13 @@ async def log(
     ip: str | None = None,
     user_agent: str | None = None,
 ) -> AuditLog:
+    state = after.get("status") if isinstance(after, dict) else None
+    if (
+        action == "wallet.reconcile"
+        or (action == "payment.transition" and state == "receipt_submitted")
+        or (action == "order.transition" and state == "failed")
+    ):
+        await lock_key(session, "admin", "realtime-audit")
     entry = AuditLog(
         actor_type=actor.kind,
         actor_id=actor.id,

@@ -68,8 +68,17 @@ async def request_delete(
     session: AsyncSession, telegram_id: int, service_id: int, key: str
 ) -> None:
     user = await catalog.user_for(session, telegram_id)
+    await request_delete_for_user(session, user.id, service_id, key)
+
+
+async def request_delete_for_user(
+    session: AsyncSession,
+    user_id: int,
+    service_id: int,
+    key: str,
+) -> bool:
     service = await orders.owned_service(
-        session, user.id, service_id, lock=True, include_deleted=True
+        session, user_id, service_id, lock=True, include_deleted=True
     )
     if (
         await session.scalar(
@@ -80,14 +89,15 @@ async def request_delete(
         )
         is not None
     ):
-        return
-    if service.deletion_requested:
-        return
+        return False
+    if service.deletion_requested or service.status == "deleted":
+        return False
     if not service.client_ref_enc or await orders.pending_adjustment(session, service.id):
         raise CommerceError("This service cannot be deleted now.")
     service.deletion_requested = True
     await event(session, service.id, "deletion_requested", key)
     await queue.enqueue(session, DELETE, {"service_id": service.id}, dedupe_key=key)
+    return True
 
 
 async def event(

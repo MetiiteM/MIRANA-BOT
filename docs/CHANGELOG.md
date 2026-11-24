@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added the private administrator REST API, authenticated OpenAPI contract and receipt/alert event stream.
+- Added password and second-factor login, Passkeys, recovery codes, revocable sessions, CSRF and step-up.
+- Added audited resource management, role permissions and migration `0007_admin_api`.
 - Added local Persian and English receipt OCR, confidence gates, duplicate checks and risk-assisted review.
 - Added configurable approval modes and receipt strike limits, labeled evaluation tooling and migration `0006_receipt_risk`.
 - Edit Telegram menu screens in place and retire old photo controls when navigating back.

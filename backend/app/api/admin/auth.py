@@ -1,0 +1,302 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
+from sqlalchemy import func, select
+from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
+
+from app.api.admin.deps import (
+    DB,
+    Active,
+    Client,
+    Cookie,
+    auth_error,
+    require,
+    requirements,
+    signed_in,
+)
+from app.core.errors import AuthorizationError
+from app.models import Admin, AdminPasskey
+from app.services import admin_auth, admin_passkeys, audit
+
+public = APIRouter(
+    prefix="/auth", tags=["admin authentication"], dependencies=[Depends(requirements)]
+)
+private = APIRouter(prefix="/auth", tags=["admin security"], dependencies=[Depends(signed_in)])
+Elevated = Annotated[admin_auth.Current, Depends(require(elevated=True))]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class Password(Input):
+    password: Annotated[SecretStr, Field(min_length=1, max_length=128)]
+
+
+class Login(Password):
+    username: Annotated[str, Field(min_length=1, max_length=64)]
+
+
+class Answer(Input):
+    token: Annotated[str, Field(min_length=43, max_length=43)]
+    method: admin_auth.Factor
+    code: Annotated[SecretStr, Field(max_length=32)] | None = None
+    credential: dict[str, JsonValue] | None = None
+
+
+class ChallengeOut(BaseModel):
+    token: str
+    factors: list[admin_auth.Factor]
+    public_key: dict[str, JsonValue] | None
+
+
+class SessionOut(BaseModel):
+    id: int
+    username: str
+    role: str
+    permissions: list[str]
+    csrf_token: str
+    step_up: bool
+
+
+class PasskeyOut(BaseModel):
+    id: str
+    label: str
+
+
+class PasskeyEnroll(Input):
+    token: Annotated[str, Field(min_length=43, max_length=43)]
+    label: Annotated[str, Field(min_length=1, max_length=80)]
+    credential: dict[str, JsonValue]
+
+
+class TotpEnroll(Input):
+    token: Annotated[str, Field(min_length=43, max_length=43)]
+    code: Annotated[SecretStr, Field(min_length=6, max_length=6)]
+
+
+def _challenge(challenge: admin_auth.Challenge) -> ChallengeOut:
+    return ChallengeOut(
+        token=challenge.token, factors=list(challenge.factors), public_key=challenge.public_key
+    )
+
+
+@public.post("/login/start")
+async def login_start(data: Login, db: DB, client: Client) -> ChallengeOut:
+    try:
+        return _challenge(
+            await admin_auth.begin(
+                db, data.username.strip(), data.password, client.ip, client.rp_id
+            )
+        )
+    except AuthorizationError as error:
+        await db.commit()
+        raise auth_error(error) from None
+
+
+@public.post("/login/finish")
+async def login_finish(data: Answer, response: Response, db: DB, client: Client) -> SessionOut:
+    try:
+        result = await admin_auth.finish(
+            db,
+            data.token,
+            client.ip,
+            data.method,
+            code=data.code,
+            credential=data.credential,
+            cipher=client.cipher,
+            origin=client.origin,
+            rp_id=client.rp_id,
+        )
+    except AuthorizationError as error:
+        await db.commit()
+        raise auth_error(error) from None
+    assert result is not None
+    await db.flush()
+    ctx = await admin_auth.current(db, result.token, touch=False)
+    response.set_cookie(
+        admin_auth.COOKIE,
+        result.token,
+        max_age=int(admin_auth.ABSOLUTE.total_seconds()),
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="strict",
+    )
+    return _session(ctx, result.token)
+
+
+def _session(ctx: admin_auth.Current, token: str | None) -> SessionOut:
+    assert token is not None
+    return SessionOut(
+        id=ctx.admin.id,
+        username=ctx.admin.username,
+        role=ctx.role_key,
+        permissions=sorted(ctx.permissions),
+        csrf_token=admin_auth.csrf_token(token),
+        step_up=ctx.elevated,
+    )
+
+
+@private.get("/session")
+async def session_info(ctx: Active, cookie: Cookie) -> SessionOut:
+    return _session(ctx, cookie)
+
+
+@private.post("/logout", status_code=204)
+async def logout(response: Response, db: DB, ctx: Active) -> None:
+    await db.delete(ctx.session)
+    await audit.log(
+        db, actor=ctx.actor, action="admin.logout", entity="admin", entity_id=ctx.admin.id
+    )
+    response.delete_cookie(
+        admin_auth.COOKIE, path="/", secure=True, httponly=True, samesite="strict"
+    )
+
+
+@private.post("/step-up/start")
+async def step_start(data: Password, db: DB, client: Client, ctx: Active) -> ChallengeOut:
+    try:
+        return _challenge(
+            await admin_auth.begin(
+                db,
+                ctx.admin.username,
+                data.password,
+                client.ip,
+                client.rp_id,
+                active=ctx,
+            )
+        )
+    except AuthorizationError as error:
+        await db.commit()
+        raise auth_error(error) from None
+
+
+@private.post("/step-up/finish", status_code=204)
+async def step_finish(data: Answer, db: DB, client: Client, ctx: Active) -> None:
+    try:
+        await admin_auth.finish(
+            db,
+            data.token,
+            client.ip,
+            data.method,
+            code=data.code,
+            credential=data.credential,
+            cipher=client.cipher,
+            origin=client.origin,
+            rp_id=client.rp_id,
+            active=ctx,
+        )
+    except AuthorizationError as error:
+        await db.commit()
+        raise auth_error(error) from None
+
+
+@private.post("/totp/start")
+async def totp_start(db: DB, client: Client, ctx: Elevated) -> dict[str, str]:
+    token, secret = await admin_auth.begin_totp(db, ctx, client.ip, client.cipher)
+    return {"token": token, "secret": secret}
+
+
+@private.post("/totp/finish", status_code=204)
+async def totp_finish(data: TotpEnroll, db: DB, client: Client, ctx: Elevated) -> None:
+    try:
+        await admin_auth.finish_totp(db, ctx, client.ip, data.token, data.code, client.cipher)
+    except AuthorizationError as error:
+        await db.commit()
+        raise auth_error(error) from None
+
+
+@private.post("/recovery")
+async def recovery(db: DB, ctx: Elevated) -> dict[str, list[str]]:
+    return {"codes": await admin_auth.rotate_recovery(db, ctx)}
+
+
+@private.get("/passkeys")
+async def passkeys(db: DB, ctx: Active) -> list[PasskeyOut]:
+    values = await db.scalars(
+        select(AdminPasskey)
+        .where(AdminPasskey.admin_id == ctx.admin.id)
+        .order_by(AdminPasskey.created_at)
+    )
+    return [
+        PasskeyOut(id=bytes_to_base64url(value.credential_id), label=value.label)
+        for value in values
+    ]
+
+
+@private.post("/passkeys/start")
+async def passkey_start(db: DB, client: Client, ctx: Elevated) -> dict[str, JsonValue]:
+    keys = await admin_passkeys.descriptors(db, ctx.admin.id)
+    token, challenge = await admin_auth.issue(
+        db,
+        ctx.admin,
+        client.ip,
+        "passkey_setup",
+        session_hash=ctx.session.token_hash,
+    )
+    return {
+        "token": token,
+        "public_key": admin_passkeys.registration_options(
+            client.rp_id, challenge.challenge, ctx.admin, keys
+        ),
+    }
+
+
+@private.post("/passkeys/finish", status_code=201)
+async def passkey_finish(data: PasskeyEnroll, db: DB, client: Client, ctx: Elevated) -> PasskeyOut:
+    try:
+        challenge = await admin_auth.consume(
+            db,
+            data.token,
+            client.ip,
+            "passkey_setup",
+            session_hash=ctx.session.token_hash,
+            admin_id=ctx.admin.id,
+        )
+        admin = await db.get_one(Admin, ctx.admin.id, with_for_update=True, populate_existing=True)
+        if admin.security_version != challenge.security_version:
+            raise AuthorizationError("The registration challenge has expired.")
+        key = await admin_passkeys.register(
+            db,
+            ctx.admin.id,
+            data.credential,
+            origin=client.origin,
+            rp_id=client.rp_id,
+            challenge=challenge.challenge,
+            label=data.label,
+        )
+    except AuthorizationError as error:
+        await db.commit()
+        raise auth_error(error) from None
+    await audit.log(
+        db, actor=ctx.actor, action="admin.passkey_added", entity="admin", entity_id=ctx.admin.id
+    )
+    return PasskeyOut(id=bytes_to_base64url(key.credential_id), label=key.label)
+
+
+@private.delete("/passkeys/{credential_id}", status_code=204)
+async def passkey_delete(credential_id: str, db: DB, ctx: Elevated) -> None:
+    if len(credential_id) > 1400:
+        raise HTTPException(404, "Passkey not found.")
+    try:
+        identifier = base64url_to_bytes(credential_id)
+    except (ValueError, TypeError):
+        raise HTTPException(404, "Passkey not found.") from None
+    admin = await db.get_one(Admin, ctx.admin.id, with_for_update=True, populate_existing=True)
+    key = await db.get(AdminPasskey, identifier, with_for_update=True)
+    if key is None or key.admin_id != ctx.admin.id:
+        raise HTTPException(404, "Passkey not found.")
+    count = await db.scalar(
+        select(func.count()).select_from(AdminPasskey).where(AdminPasskey.admin_id == ctx.admin.id)
+    )
+    if admin.totp_secret_enc is None and count == 1:
+        raise HTTPException(409, "Keep an enrolled second factor.")
+    await db.delete(key)
+    admin.security_version += 1
+    ctx.session.security_version = admin.security_version
+    ctx.session.elevated_until = None
+    await audit.log(
+        db, actor=ctx.actor, action="admin.passkey_removed", entity="admin", entity_id=ctx.admin.id
+    )

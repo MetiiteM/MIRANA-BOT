@@ -1,6 +1,6 @@
 import unicodedata
 
-from pydantic import SecretStr
+from pydantic import JsonValue, SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -92,3 +92,53 @@ async def set_active(
             after={"active": enabled},
         )
         card.active = enabled
+
+
+async def configure_card(
+    session: AsyncSession,
+    *,
+    proof: payment_admins.StepUp,
+    card_id: int,
+    active: bool | None,
+    priority: int | None,
+    limit: int | None,
+    change_limit: bool,
+) -> BankCard:
+    actor = await payment_admins.authorize_step_up(session, proof, payment_admins.CARDS)
+    await lock_key(session, "payments", "allocation")
+    card = await session.get(BankCard, card_id, with_for_update=True)
+    if card is None:
+        raise PaymentError("The payment card was not found.")
+    if limit is not None:
+        require_amount(limit)
+        if not limit:
+            raise PaymentError("The daily limit must be positive.")
+    if priority is not None and not -(2**31) <= priority < 2**31:
+        raise PaymentError("The card priority is out of range.")
+    before: dict[str, JsonValue] = {
+        "active": card.active,
+        "daily_limit": card.daily_limit,
+        "priority": card.priority,
+    }
+    if active is not None:
+        card.active = active
+    if priority is not None:
+        card.priority = priority
+    if change_limit:
+        card.daily_limit = limit
+    after: dict[str, JsonValue] = {
+        "active": card.active,
+        "daily_limit": card.daily_limit,
+        "priority": card.priority,
+    }
+    if before != after:
+        await audit.log(
+            session,
+            actor=actor,
+            action="card.configure",
+            entity="bank_card",
+            entity_id=card.id,
+            before=before,
+            after=after,
+        )
+    return card

@@ -200,3 +200,43 @@ Run `python scripts/receipt_eval.py .local/receipt-samples`. The script reports
 aggregate accuracy, false accepts over negative labels and analysis failures.
 It simulates an otherwise eligible account and uses a nonzero approval limit
 for evaluation. Pass `--policy` to evaluate different limits.
+
+## Admin API
+
+Run `botctl migrate` and `botctl seed`. Create the first owner with
+`botctl create-owner` and enroll its authenticator. Wait for a fresh code
+before the first login. An owner created by `botctl payments setup` can use
+the same credentials. Start the API with `python -m app.main`.
+
+The private API is under `/api/admin`. Use `http://localhost:<API_PORT>` as
+the development origin. Set `ADMIN_ORIGIN` to the exact HTTPS origin for
+production. `ADMIN_IP_ALLOWLIST` accepts a JSON list of CIDR ranges. It
+uses the ASGI peer address, so production proxy configuration must specify
+the trusted proxy before forwarding addresses or HTTPS scheme.
+
+1. Send `POST /api/admin/auth/login/start` with `username` and `password`.
+   Include the exact `Origin` header. The response offers the enrolled
+   second factors and returns a short-lived challenge token.
+2. Send `POST /api/admin/auth/login/finish` with that token, `method` and
+   either a one-time `code` or a serialized WebAuthn `credential`.
+   Keep the secure session cookie. Send the response's `csrf_token` as
+   `X-CSRF-Token` on authenticated writes. `GET /api/admin/auth/session`
+   restores the current CSRF token after reload.
+3. Authenticate again through `/api/admin/auth/step-up/start` and
+   `/api/admin/auth/step-up/finish` to enable sensitive changes for five
+   minutes. This includes card changes, refunds, wallet adjustments, role
+   changes and security settings.
+4. Fetch the authenticated contract from `GET /api/admin/openapi.json`.
+   List endpoints accept `offset`, `limit`, `sort=newest|oldest` and the
+   resource-specific filters described in the contract.
+
+Passkey registration requires an enrolled factor and an elevated session.
+Send the options from `/api/admin/auth/passkeys/start` to
+`navigator.credentials.create()`, then submit its response to the
+`/finish` endpoint. Login uses the returned authentication options with
+`navigator.credentials.get()`. [WebAuthn guide](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API)
+
+The API supports authenticated receipt images, review and refund routes,
+catalog and menu updates, role management and private events at
+`/api/admin/events`. Save recovery codes when they are generated. Each
+is consumed once as a second factor after password verification.

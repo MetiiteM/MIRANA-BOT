@@ -4,7 +4,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
-from pydantic import Field, HttpUrl, SecretStr, field_validator
+from pydantic import Field, HttpUrl, IPvAnyNetwork, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -31,9 +31,29 @@ class Settings(BaseSettings):
     telegram_proxy_url: SecretStr | None = None
     telegram_api_base_url: HttpUrl = HttpUrl("https://api.telegram.org")
     api_port: int = Field(default=8000, ge=1, le=65535)
+    admin_origin: HttpUrl | None = None
+    admin_ip_allowlist: list[IPvAnyNetwork] = Field(default_factory=list)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     postgres_bin_dir: Path | None = None
     tesseract_path: Path | None = None
+
+    @field_validator("admin_origin")
+    @classmethod
+    def validate_admin_origin(cls, url: HttpUrl | None) -> HttpUrl | None:
+        if url is None:
+            return None
+        if (
+            url.username is not None
+            or url.password is not None
+            or url.query
+            or url.fragment
+            or url.path not in {"", "/"}
+            or url.scheme != "https"
+            and url.host != "localhost"
+            or (url.scheme == "https" and not url.host)
+        ):
+            raise ValueError("Use a single HTTPS admin origin, or HTTP localhost for development.")
+        return url
 
     @field_validator("database_url")
     @classmethod
