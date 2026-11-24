@@ -1,16 +1,19 @@
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
 from secrets import token_urlsafe
 from typing import NoReturn
 
+import pyotp
 import typer
 from alembic import command
 from alembic.config import Config as AlembicConfig
 from alembic.util.exc import CommandError
 from dotenv import set_key
 from pydantic import SecretStr, ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
@@ -19,10 +22,11 @@ from app.core.errors import AppError, ConfigurationError
 from app.core.logging import configure_logging
 from app.core.security import SecretBox
 from app.core.telegram import check_telegram
+from app.models import BankCard
 from app.panels.base import PanelError
 from app.panels.xui.config import XuiCredentials, base_url
 from app.panels.xui.staging import XuiStagingSettings, exercise_staging
-from app.services import audit, catalog, orders, panels
+from app.services import audit, bank_cards, catalog, orders, panels, payment_admins
 from app.services.seed import seed as seed_defaults
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
@@ -32,6 +36,10 @@ panel_app = typer.Typer(no_args_is_help=True)
 app.add_typer(panel_app, name="panel", help="Register and inspect VPN panels.")
 dev_app = typer.Typer(no_args_is_help=True)
 app.add_typer(dev_app, name="dev", help="Manage simulated orders for an isolated staging panel.")
+payments_app = typer.Typer(no_args_is_help=True)
+app.add_typer(payments_app, name="payments", help="Set up temporary Telegram payment reviewers.")
+cards_app = typer.Typer(no_args_is_help=True)
+app.add_typer(cards_app, name="cards", help="Manage bank cards for card-to-card checkout.")
 
 
 class SettingKey(StrEnum):
@@ -176,9 +184,169 @@ def _run_panel[T](operation: Awaitable[T], settings: Settings) -> T:
     except AppError as error:
         fail(str(error))
     except ValidationError:
-        fail("Invalid panel settings.")
+        fail("Invalid settings for this operation.")
     except DATABASE_ERRORS as error:
-        fail(f"Panel command failed ({type(error).__name__}).")
+        fail(f"Database operation failed ({type(error).__name__}).")
+
+
+def _payment_transaction[T](
+    settings: Settings,
+    operation: Callable[[AsyncSession, SecretBox], Awaitable[T]],
+) -> T:
+    async def run() -> T:
+        cipher = SecretBox(settings)
+        engine = create_engine(settings, pooled=False)
+        try:
+            async with create_session_factory(engine).begin() as session:
+                return await operation(session, cipher)
+        finally:
+            await engine.dispose()
+
+    return _run_panel(run(), settings)
+
+
+def _credentials() -> tuple[str, SecretStr, SecretStr]:
+    return (
+        typer.prompt("Administrator username").strip(),
+        SecretStr(typer.prompt("Administrator password", hide_input=True)),
+        SecretStr(typer.prompt("Fresh authenticator code", hide_input=True).strip()),
+    )
+
+
+@payments_app.command("setup")
+def payments_setup() -> None:
+    """Create the first owner with Argon2id, TOTP and a private Telegram ID."""
+    settings = load_settings()
+    username = typer.prompt("Owner username").strip()
+    telegram_id = typer.prompt("Owner Telegram numeric ID", type=int)
+    password = SecretStr(
+        typer.prompt("New owner password", hide_input=True, confirmation_prompt=True)
+    )
+    if (
+        typer.prompt(
+            "Create this owner and enable Telegram receipt review? 1 yes / 2 no", default="2"
+        )
+        != "1"
+    ):
+        return
+    secret = SecretStr(pyotp.random_base32())
+    typer.echo("Add this one-time setup key to your authenticator.")
+    typer.echo(secret.get_secret_value())
+    code = SecretStr(typer.prompt("Authenticator code", hide_input=True).strip())
+
+    async def register(session: AsyncSession, cipher: SecretBox) -> int:
+        return await payment_admins.bootstrap_owner(
+            session,
+            username=username,
+            password=password,
+            telegram_id=telegram_id,
+            seed=secret,
+            code=code,
+            cipher=cipher,
+        )
+
+    admin_id = _payment_transaction(settings, register)
+    typer.echo(
+        f"Created administrator {admin_id}. Open a private chat with the bot and send /start."
+    )
+
+
+@payments_app.command("bind-reviewer")
+def payments_bind_reviewer(
+    admin_id: int = typer.Argument(min=1, max=2**63 - 1),
+    telegram_id: int = typer.Argument(min=0, max=2**63 - 1),
+) -> None:
+    """Bind an existing administrator to a Telegram ID. Use 0 to revoke the binding."""
+    settings = load_settings()
+    if (
+        typer.prompt(
+            f"Update Telegram binding for administrator {admin_id}? 1 yes / 2 no", default="2"
+        )
+        != "1"
+    ):
+        return
+    username, password, code = _credentials()
+
+    async def bind(session: AsyncSession, cipher: SecretBox) -> None:
+        proof = await payment_admins.authenticate(session, username, password, code, cipher)
+        await payment_admins.bind_reviewer(session, proof, admin_id, telegram_id or None)
+
+    _payment_transaction(settings, bind)
+    typer.echo("Updated the administrator's Telegram binding.")
+
+
+@cards_app.command("add")
+def cards_add(
+    daily_limit: int | None = typer.Option(
+        None, min=1, max=2**63 - 1, help="Daily assigned amount in rials."
+    ),
+    priority: int = typer.Option(0, min=-(2**31), max=2**31 - 1),
+) -> None:
+    """Add an encrypted destination card and enable it for checkout."""
+    settings = load_settings()
+    label = typer.prompt("Card label").strip()
+    bank = typer.prompt("Bank").strip()
+    holder = typer.prompt("Card holder").strip()
+    number = SecretStr(typer.prompt("Card number", hide_input=True))
+    if typer.prompt("Add and enable this payment card? 1 yes / 2 no", default="2") != "1":
+        return
+    username, password, code = _credentials()
+
+    async def add_card(session: AsyncSession, cipher: SecretBox) -> int:
+        proof = await payment_admins.authenticate(session, username, password, code, cipher)
+        return await bank_cards.add(
+            session,
+            proof=proof,
+            cipher=cipher,
+            label=label,
+            bank=bank,
+            holder=holder,
+            number=number,
+            daily_limit=daily_limit,
+            priority=priority,
+        )
+
+    card_id = _payment_transaction(settings, add_card)
+    typer.echo(f"Added payment card {card_id}.")
+
+
+@cards_app.command("list")
+def cards_list() -> None:
+    """List payment card IDs, masked numbers, limits and active status."""
+    settings = load_settings()
+
+    async def cards(session: AsyncSession, cipher: SecretBox) -> list[str]:
+        lines = []
+        for card in await session.scalars(
+            select(BankCard).order_by(BankCard.priority.desc(), BankCard.id)
+        ):
+            mask = cipher.decrypt(card.number_enc).get_secret_value()[-4:]
+            state = "active" if card.active else "inactive"
+            limit = f"{card.daily_limit:,} rial" if card.daily_limit is not None else "unlimited"
+            lines.append(f"{card.id}) {card.label[:28]} · ••••{mask} · {state} · limit {limit}")
+        return lines
+
+    for line in _payment_transaction(settings, cards):
+        typer.echo(line)
+
+
+@cards_app.command("set-active")
+def change_card_status(card_id: int = typer.Argument(min=1, max=2**63 - 1)) -> None:
+    """Enable or disable a card for future payment reservations."""
+    settings = load_settings()
+    choice = typer.prompt(f"Card {card_id} status 1 enable / 2 disable / 0 back", default="0")
+    if choice not in {"1", "2"}:
+        return
+    if typer.prompt("Apply this card status? 1 yes / 2 no", default="2") != "1":
+        return
+    username, password, code = _credentials()
+
+    async def change(session: AsyncSession, cipher: SecretBox) -> None:
+        proof = await payment_admins.authenticate(session, username, password, code, cipher)
+        await bank_cards.set_active(session, proof=proof, card_id=card_id, enabled=choice == "1")
+
+    _payment_transaction(settings, change)
+    typer.echo("Updated the payment card status.")
 
 
 async def _register_panel(

@@ -57,6 +57,8 @@ class Admin(IdentityMixin, CreatedMixin, Base):
     email: Mapped[str | None] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
     totp_secret_enc: Mapped[str | None] = mapped_column(Text)
+    telegram_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    totp_last_counter: Mapped[int | None] = mapped_column(BigInteger)
     role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"), index=True)
     status: Mapped[str] = mapped_column(String(16), server_default="active")
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

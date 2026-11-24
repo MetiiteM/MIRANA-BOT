@@ -2,13 +2,16 @@ import asyncio
 import logging
 import signal
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import timedelta
 from uuid import uuid4
 
 from aiogram import Bot
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot.callbacks import CallbackSigner
 from app.bot.dispatcher import make_session
 from app.bot.notifications import TelegramDelivery
+from app.bot.payment_delivery import PaymentDelivery
 from app.core.config import Settings
 from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
 from app.core.logging import configure_logging, correlation_id
@@ -16,10 +19,18 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.jobs.schedules import PeriodicJob, schedule_due
 from app.models import Job
-from app.services import orders, provisioning, subscriptions
+from app.payments.base import NOTICE_JOB, REVIEW_JOB
+from app.payments.card_to_card import expire_due
+from app.services import ledger, orders, provisioning, subscriptions
 
 logger = logging.getLogger(__name__)
 Handler = Callable[[AsyncSession, Job], Awaitable[None]]
+PAYMENT_EXPIRY = "payments.expire"
+WALLET_RECONCILE = "payments.wallet_reconcile"
+
+
+async def _expire_payments(session: AsyncSession, job: Job) -> None:
+    await expire_due(session, await queue.database_now(session))
 
 
 async def execute_claim(
@@ -106,16 +117,26 @@ async def _serve(settings: Settings) -> None:
             subscriptions.DELETE: commerce.delete,
             provisioning.MAINTAIN: commerce.maintain,
             provisioning.SYNC: commerce.sync,
+            PAYMENT_EXPIRY: _expire_payments,
+            WALLET_RECONCILE: ledger.reconcile,
         }
+        schedules = (
+            *provisioning.SCHEDULES,
+            PeriodicJob("payment-expiry", PAYMENT_EXPIRY, timedelta(minutes=1)),
+            PeriodicJob("wallet-reconcile", WALLET_RECONCILE, timedelta(days=1)),
+        )
         if settings.telegram_bot_token is None:
-            await run(settings, stop, handlers, provisioning.SCHEDULES)
+            await run(settings, stop, handlers, schedules)
         else:
             bot = Bot(
                 settings.telegram_bot_token.get_secret_value(), session=make_session(settings)
             )
             handlers[subscriptions.NOTIFY] = TelegramDelivery(bot, settings, cipher).send
+            payments = PaymentDelivery(bot, CallbackSigner(settings), cipher)
+            handlers[NOTICE_JOB] = payments.notice
+            handlers[REVIEW_JOB] = payments.review
             async with bot.session:
-                await run(settings, stop, handlers, provisioning.SCHEDULES)
+                await run(settings, stop, handlers, schedules)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

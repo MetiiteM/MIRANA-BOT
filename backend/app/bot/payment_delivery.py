@@ -1,0 +1,143 @@
+from aiogram import Bot
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.bot.callbacks import CallbackSigner
+from app.bot.service_media import compact_id, jalali_time
+from app.core.errors import AuthorizationError
+from app.core.money import format_money
+from app.core.security import SecretBox
+from app.models import Admin, BankCard, Job, Payment, Receipt, User
+from app.payments.card_to_card import KEY, REVIEW_STATES
+from app.services import checkout, defaults, payment_admins
+from app.services.bot_content import clip_text, render_text
+from app.services.provisioning import payload_id
+from app.services.settings import SettingsStore
+
+
+async def send_review(
+    session: AsyncSession,
+    bot: Bot,
+    signer: CallbackSigner,
+    cipher: SecretBox,
+    telegram_id: int,
+    payment_id: int,
+) -> bool:
+    await payment_admins.reviewer(session, telegram_id)
+    payment = await session.get(Payment, payment_id)
+    if payment is None or payment.provider != KEY or payment.status not in REVIEW_STATES:
+        return False
+    receipt = await checkout.receipt_for(session, payment.id)
+    image = await session.scalar(select(Receipt.image_enc).where(Receipt.id == receipt.id))
+    if image is None:
+        return False
+    reviewer_user = await session.scalar(select(User).where(User.telegram_id == telegram_id))
+    language: defaults.Language = "en" if reviewer_user and reviewer_user.lang == "en" else "fa"
+    card = await session.get(BankCard, payment.bank_card_id) if payment.bank_card_id else None
+    unit = await render_text(session, "currency_rial", language, html=False)
+    caption = await render_text(
+        session,
+        "payment_review_caption",
+        language,
+        {
+            "id": payment.id,
+            "order": payment.order_id or "—",
+            "amount": format_money(payment.unique_amount or payment.amount, "rial", label=unit),
+            "card": cipher.decrypt(card.number_enc).get_secret_value()[-4:] if card else "—",
+            "deadline": jalali_time(payment.expires_at) if payment.expires_at else "—",
+        },
+        html=False,
+    )
+    rows = []
+    for command, key in (("a", "payment_review_approve"), ("r", "payment_review_reject")):
+        label = await render_text(session, key, language, html=False)
+        signed = signer.sign(
+            "p",
+            f"{command}:{compact_id(payment.id)}",
+            bot_id=bot.id,
+            chat_id=telegram_id,
+            user_id=telegram_id,
+        )
+        rows.append([InlineKeyboardButton(text=clip_text(label, 64), callback_data=signed)])
+    await bot.send_photo(
+        telegram_id,
+        BufferedInputFile(cipher.unseal(image), filename="receipt.jpg"),
+        caption=clip_text(caption, 1024),
+        parse_mode=None,
+        protect_content=True,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    return True
+
+
+class PaymentDelivery:
+    def __init__(self, bot: Bot, signer: CallbackSigner, cipher: SecretBox) -> None:
+        self.bot = bot
+        self.signer = signer
+        self.cipher = cipher
+
+    async def review(self, session: AsyncSession, job: Job) -> None:
+        admin = await session.get(Admin, payload_id(job, "admin_id"))
+        if admin is None or admin.telegram_id is None or admin.status != "active":
+            return
+        try:
+            await send_review(
+                session,
+                self.bot,
+                self.signer,
+                self.cipher,
+                admin.telegram_id,
+                payload_id(job, "payment_id"),
+            )
+        except AuthorizationError:
+            return
+
+    async def notice(self, session: AsyncSession, job: Job) -> None:
+        status = job.payload.get("status")
+        if status == "wallet_mismatch":
+            chat_id = job.payload.get("chat_id")
+            store = SettingsStore()
+            chat_ids = await store.get(session, defaults.ALERT_CHAT_IDS)
+            if type(chat_id) is int and chat_id in chat_ids:
+                alert_language = await store.get(session, defaults.DEFAULT_LANGUAGE)
+                message = await render_text(
+                    session,
+                    "wallet_mismatch_notice",
+                    alert_language,
+                    {"count": payload_id(job, "count")},
+                    html=False,
+                )
+                await self.bot.send_message(chat_id, message, parse_mode=None)
+            return
+        payment = await session.get(Payment, payload_id(job, "payment_id"))
+        if (
+            payment is None
+            or status not in ("approved", "rejected", "expired")
+            or payment.status != status
+        ):
+            return
+        user = await session.get(User, payment.user_id)
+        if user is None or user.status != "active":
+            return
+        language: defaults.Language = "en" if user.lang == "en" else "fa"
+        label = await render_text(session, "currency_rial", language, html=False)
+        reason = payment.decision_reason or "other"
+        if reason not in tuple(checkout.Rejection):
+            reason = "other"
+        message = await render_text(
+            session,
+            f"payment_notice_{status}",
+            language,
+            {
+                "id": payment.id,
+                "amount": format_money(
+                    payment.unique_amount or payment.amount, "rial", label=label
+                ),
+                "reason": await render_text(
+                    session, f"payment_reason_{reason}", language, html=False
+                ),
+            },
+            html=False,
+        )
+        await self.bot.send_message(user.telegram_id, message, parse_mode=None)

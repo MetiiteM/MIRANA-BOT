@@ -6,7 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import lock_key
 from app.core.errors import IdempotencyConflict, InsufficientFunds, InvalidOperation, NotFound
 from app.core.money import require_amount
-from app.models import User, WalletEntry
+from app.jobs import queue
+from app.models import Job, User, WalletEntry
+from app.payments.base import NOTICE_JOB
+from app.services import audit, defaults
+from app.services.settings import SettingsStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +24,34 @@ async def balance(session: AsyncSession, user_id: int) -> int:
         select(func.coalesce(func.sum(WalletEntry.delta), 0)).where(WalletEntry.user_id == user_id)
     )
     return int(value) if value is not None else 0
+
+
+async def reconcile(session: AsyncSession, job: Job) -> None:
+    mismatches = (
+        select(User.id)
+        .outerjoin(WalletEntry, WalletEntry.user_id == User.id)
+        .group_by(User.id)
+        .having(User.balance_cached != func.coalesce(func.sum(WalletEntry.delta), 0))
+    ).subquery()
+    count = await session.scalar(select(func.count()).select_from(mismatches))
+    if not count:
+        return
+    await audit.log(
+        session,
+        actor=audit.SYSTEM,
+        action="wallet.reconcile",
+        entity="wallet_ledger",
+        entity_id=job.id,
+        after={"mismatch_count": count},
+    )
+    chat_ids = await SettingsStore().get(session, defaults.ALERT_CHAT_IDS)
+    for chat_id in set(chat_ids):
+        await queue.enqueue(
+            session,
+            NOTICE_JOB,
+            {"status": "wallet_mismatch", "chat_id": chat_id, "count": count},
+            dedupe_key=f"wallet-reconcile:{job.id}:{chat_id}",
+        )
 
 
 async def credit(

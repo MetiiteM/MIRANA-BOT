@@ -165,3 +165,9 @@ It fetched the delivered subscription URL from the actual listener, replayed
 the order after an interruption following the remote write, and verified
 renewal, traffic and duration additions, and deletion. The temporary panel
 and its Xray process were stopped after validation.
+
+Phase 5 repeated the isolated Windows test using a synthetic card transfer
+and a manually reviewed synthetic receipt. Two approval attempts produced
+one subscription. A separate wallet top-up funded a renewal. The test
+retrieved the subscription from the official listener and verified retry
+after interruption, the entitlement changes and deletion.

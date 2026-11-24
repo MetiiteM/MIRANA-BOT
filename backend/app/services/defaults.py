@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter
 
+from app.services.payment_texts import PAYMENT_TEXTS
 from app.services.settings import Definition
 
 PositiveInteger = Annotated[int, Field(gt=0, le=2**31 - 1)]
@@ -30,6 +31,12 @@ FORCE_JOIN = Definition[list[str]]("force_join_channels", "string_list", [], Typ
 BOT_FEATURE_FLAGS = Definition[list[str]](
     "bot_feature_flags", "string_list", [], TypeAdapter(list[str])
 )
+TOPUP_PRESETS = Definition[list[int]](
+    "wallet_topup_amounts_rial",
+    "integer_list",
+    [500_000, 1_000_000, 2_000_000],
+    TypeAdapter(list[Annotated[int, Field(gt=0, le=2**63 - 1000)]]),
+)
 TRIAL_PLAN_ID = Definition[int | None](
     "trial_plan_id", "integer", None, TypeAdapter(PositiveInteger | None)
 )
@@ -56,6 +63,7 @@ SETTINGS = (
     CURRENCY_DISPLAY,
     FORCE_JOIN,
     BOT_FEATURE_FLAGS,
+    TOPUP_PRESETS,
     TRIAL_PLAN_ID,
     TRIAL_COOLDOWN_HOURS,
     EXPIRY_WARNING_DAYS,
@@ -64,6 +72,7 @@ SETTINGS = (
 )
 
 TEXTS = {
+    **PAYMENT_TEXTS,
     "main_menu": {"fa": "منوی اصلی", "en": "Main menu"},
     "back": {"fa": "بازگشت", "en": "Back"},
     "unavailable": {"fa": "این گزینه در دسترس نیست.", "en": "This option is unavailable."},

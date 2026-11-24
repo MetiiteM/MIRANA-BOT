@@ -193,12 +193,14 @@ class Provisioning:
             .where(
                 Order.status == "awaiting_payment",
                 Order.expires_at <= now,
+                ~orders.review_pending(Order.id),
             )
             .with_for_update(skip_locked=True)
             .limit(100)
         )
         for order in stale:
-            await orders.transition(session, order, "expired", audit.SYSTEM)
+            if not await session.scalar(select(orders.review_pending(order.id))):
+                await orders.transition(session, order, "expired", audit.SYSTEM)
         slot = int(now.timestamp()) // 300
         panel_ids = await session.scalars(
             select(Service.panel_id)

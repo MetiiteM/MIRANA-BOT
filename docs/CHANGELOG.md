@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added card transfer reservations, per-card limits and private receipt review in Telegram.
+- Added wallet top-ups, wallet checkout, ledger history and authenticated failed-order refunds.
+- Added Argon2id and TOTP enrollment for the first owner, masked card management and migration `0005_payments`.
 - Added subscription catalog and quotes, order states, and guarded staging payment simulation.
 - Added retry-safe provisioning, encrypted links, QR delivery, service management and free trials.
 - Added usage synchronization, renewal reminders, dead-letter alerts and migration `0004_commerce`.

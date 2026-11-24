@@ -1,5 +1,30 @@
 # Decisions
 
+## Phase 5
+
+- Payment allocation serializes across destination cards. A PostgreSQL
+  partial unique index also enforces exact-amount uniqueness for active
+  transfer reservations. Cards are chosen by priority then least recent
+  assignment at the same priority. Per-card daily limits count assigned
+  transfers from Tehran midnight, including active reservations and
+  approved payments.
+- A pending bank transfer holds its checkout until expiry or review. This
+  prevents paying the same order from the wallet while its transfer is
+  pending. For an existing service, the same hold protects against racing
+  changes or deletion before a paid adjustment can be applied.
+- Payable amounts are shown in Rial and their Toman equivalent. The wallet
+  credits the entire amount confirmed for top-ups. Failed-order refunds use
+  the exact captured amount. The review queue is bound to individual
+  Telegram accounts linked to the `payments.review` permission.
+- Receipt storage lives in PostgreSQL to commit the private image alongside
+  the review state and notification jobs. Re-encoding and exact duplicate
+  checks precede review. Images are encrypted with the application key and
+  backups of PostgreSQL include the encrypted receipt payloads.
+- Local card changes and refunds require a fresh password and TOTP proof in
+  the same transaction as the change. The first-owner setup is available
+  through the local CLI. Retention duration for receipt images remains an
+  operator decision.
+
 ## Phase 4
 
 - Catalog locations map to a specific panel inbound. Existing locations without

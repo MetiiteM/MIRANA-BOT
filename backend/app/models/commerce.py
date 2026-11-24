@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -132,6 +133,16 @@ class Payment(IdentityMixin, CreatedMixin, Base):
             name="status",
         ),
         UniqueConstraint("provider", "provider_ref"),
+        Index(
+            "uq_payments_reserved_amount",
+            "unique_amount",
+            unique=True,
+            postgresql_where=text(
+                "provider = 'card_to_card' AND bank_card_id IS NOT NULL AND "
+                "status IN ('pending', 'receipt_submitted', 'verifying', 'needs_review')"
+            ),
+        ),
+        Index("ix_payments_card_created", "bank_card_id", "created_at"),
     )
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
@@ -145,6 +156,7 @@ class Payment(IdentityMixin, CreatedMixin, Base):
     provider_ref: Mapped[str | None] = mapped_column(String(190))
     idempotency_key: Mapped[str] = mapped_column(String(190), unique=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("admins.id"))
     decision_reason: Mapped[str | None] = mapped_column(Text)
 
@@ -153,10 +165,17 @@ class Receipt(IdentityMixin, CreatedMixin, Base):
     __tablename__ = "receipts"
     __table_args__ = (
         CheckConstraint("risk_score IS NULL OR risk_score BETWEEN 0 AND 100", name="risk_score"),
+        Index(
+            "uq_receipts_private_sha256",
+            "sha256",
+            unique=True,
+            postgresql_where=text("image_enc IS NOT NULL"),
+        ),
     )
 
     payment_id: Mapped[int] = mapped_column(ForeignKey("payments.id"), index=True)
     file_path: Mapped[str] = mapped_column(Text)
+    image_enc: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     phash: Mapped[str | None] = mapped_column(String(64), index=True)
     extracted_json: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))

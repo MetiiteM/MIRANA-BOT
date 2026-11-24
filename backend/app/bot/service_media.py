@@ -15,6 +15,10 @@ def jalali_date(value: datetime) -> str:
     return str(jdatetime.date.fromgregorian(date=value.astimezone(_TEHRAN).date()).isoformat())
 
 
+def jalali_time(value: datetime) -> str:
+    return f"{jalali_date(value)} {value.astimezone(_TEHRAN):%H:%M}"
+
+
 def gibibytes(value: int) -> str:
     hundredths = value * 100 // (1024**3)
     return f"{hundredths // 100}.{hundredths % 100:02d}".rstrip("0").rstrip(".")

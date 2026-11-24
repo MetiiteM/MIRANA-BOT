@@ -32,3 +32,15 @@ class CommerceError(AppError):
 
 class TrialCooldown(CommerceError):
     """A user has a recent or pending trial."""
+
+
+class PaymentError(AppError):
+    """A checkout or payment transition could not be applied."""
+
+
+class ReceiptError(PaymentError):
+    """The receipt upload is invalid or cannot be accepted."""
+
+
+class AuthorizationError(AppError):
+    """The current identity cannot perform the requested action."""

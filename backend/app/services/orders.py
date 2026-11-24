@@ -3,15 +3,17 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import Exists, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.config import Settings
 from app.core.db import lock_key
 from app.core.errors import CommerceError, IdempotencyConflict, TrialCooldown
 from app.core.money import require_amount
 from app.jobs import queue
-from app.models import Order, Panel, Service
+from app.models import Order, Panel, Payment, Service
+from app.payments.card_to_card import REVIEW_STATES
 from app.services import audit, catalog, defaults
 from app.services.catalog import Offer
 from app.services.settings import SettingsStore
@@ -75,7 +77,24 @@ async def pending_adjustment(
             .where(
                 Order.service_id == service_id,
                 Order.id != except_order,
-                Order.status.in_(ACTIVE_ADJUSTMENT),
+                or_(
+                    Order.status.in_(ACTIVE_ADJUSTMENT),
+                    and_(
+                        Order.status == "awaiting_payment",
+                        select(Payment.id)
+                        .where(
+                            Payment.order_id == Order.id,
+                            or_(
+                                Payment.status.in_(REVIEW_STATES),
+                                and_(
+                                    Payment.status == "pending",
+                                    Payment.expires_at > func.clock_timestamp(),
+                                ),
+                            ),
+                        )
+                        .exists(),
+                    ),
+                ),
             )
             .limit(1)
         )
@@ -98,6 +117,34 @@ async def owned_service(
     if service is None or (service.status == "deleted" and not include_deleted):
         raise CommerceError("No matching service belongs to this user.")
     return service
+
+
+async def checkout_service(session: AsyncSession, order: Order, offer: Offer) -> Service | None:
+    if order.kind == OrderKind.NEW:
+        return None
+    if order.service_id is None:
+        raise CommerceError("The order has no service to adjust.")
+    service = await owned_service(session, order.user_id, order.service_id, lock=True)
+    if (
+        service.deletion_requested
+        or service.status not in {"active", "expired"}
+        or await pending_adjustment(session, service.id, except_order=order.id)
+    ):
+        raise CommerceError("Another operation prevents this service adjustment.")
+    if service.panel_id != offer.panel_id or service.location_id != offer.location_id:
+        raise CommerceError("The order does not match the service location.")
+    return service
+
+
+def review_pending(order_id: int | InstrumentedAttribute[int]) -> Exists:
+    return (
+        select(Payment.id)
+        .where(
+            Payment.order_id == order_id,
+            Payment.status.in_(REVIEW_STATES),
+        )
+        .exists()
+    )
 
 
 async def adjustment_offer(
@@ -228,13 +275,25 @@ async def mark_dev_paid(session: AsyncSession, order_id: int, settings: Settings
         return order.status
     if order.status != "awaiting_payment":
         raise CommerceError("Only an awaiting order can be marked paid.")
+    now = await queue.database_now(session)
+    open_payment = await session.scalar(
+        select(Payment.id)
+        .where(
+            Payment.order_id == order.id,
+            or_(
+                Payment.status.in_(REVIEW_STATES),
+                and_(Payment.status == "pending", Payment.expires_at > now),
+            ),
+        )
+        .limit(1)
+    )
+    if open_payment is not None:
+        raise CommerceError("The order has a regular checkout in progress.")
     offer = intent_for(order).offer
     panel = await session.get(Panel, offer.panel_id)
     if panel is None or not panel.is_staging:
         raise CommerceError("Simulated payment can only provision an isolated staging panel.")
-    await _confirm(
-        session, order, await queue.database_now(session), audit.SYSTEM, staging_only=True
-    )
+    await _confirm(session, order, now, audit.SYSTEM, staging_only=True)
     return order.status
 
 
@@ -245,6 +304,27 @@ def _extend_expiry(start: datetime, days: int) -> datetime:
         raise CommerceError("The duration exceeds the supported calendar range.") from None
 
 
+async def confirm_funded(
+    session: AsyncSession,
+    order: Order,
+    actor: audit.Actor,
+    *,
+    received_at: datetime,
+) -> None:
+    if order.status != "awaiting_payment":
+        raise CommerceError("Only an awaiting order can be paid.")
+    await _confirm(
+        session,
+        order,
+        await queue.database_now(session),
+        actor,
+        staging_only=False,
+        received_at=received_at,
+    )
+    if order.status != "paid":
+        raise CommerceError("The order payment window has expired.")
+
+
 async def _confirm(
     session: AsyncSession,
     order: Order,
@@ -252,14 +332,16 @@ async def _confirm(
     actor: audit.Actor,
     *,
     staging_only: bool,
+    received_at: datetime | None = None,
 ) -> None:
-    if order.expires_at is not None and order.expires_at <= now:
+    if order.expires_at is not None and order.expires_at <= (received_at or now):
         await transition(session, order, "expired", actor)
         return
     snapshot = intent_for(order)
     offer = snapshot.offer
+    service = await checkout_service(session, order, offer)
     expiry: datetime | None
-    if order.kind == OrderKind.NEW:
+    if service is None:
         expiry = _extend_expiry(now, offer.days)
         traffic = offer.traffic_bytes
         service = Service(
@@ -275,17 +357,6 @@ async def _confirm(
         await session.flush()
         order.service_id = service.id
     else:
-        if order.service_id is None:
-            raise CommerceError("The order has no service to adjust.")
-        service = await owned_service(session, order.user_id, order.service_id, lock=True)
-        if (
-            service.deletion_requested
-            or service.status not in {"active", "expired"}
-            or await pending_adjustment(session, service.id, except_order=order.id)
-        ):
-            raise CommerceError("Another operation prevents this service adjustment.")
-        if service.panel_id != offer.panel_id or service.location_id != offer.location_id:
-            raise CommerceError("The order does not match the service location.")
         expiry = service.expires_at
         traffic = service.traffic_total
         if order.kind in {OrderKind.RENEW, OrderKind.ADD_DAYS}:

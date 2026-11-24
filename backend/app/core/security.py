@@ -15,11 +15,20 @@ class SecretBox:
         self._cipher = Fernet(key.get_secret_value())
 
     def encrypt(self, secret: SecretStr) -> str:
-        return self._cipher.encrypt(secret.get_secret_value().encode("utf-8")).decode("ascii")
+        return self.seal(secret.get_secret_value().encode("utf-8")).decode("ascii")
 
     def decrypt(self, ciphertext: str) -> SecretStr:
         try:
-            plaintext = self._cipher.decrypt(ciphertext).decode("utf-8")
-        except (InvalidToken, ValueError):
+            plaintext = self.unseal(ciphertext.encode("ascii")).decode("utf-8")
+        except ValueError:
             raise SecretDecryptionError("Unable to decrypt the stored secret.") from None
         return SecretStr(plaintext)
+
+    def seal(self, data: bytes) -> bytes:
+        return self._cipher.encrypt(data)
+
+    def unseal(self, data: bytes) -> bytes:
+        try:
+            return self._cipher.decrypt(data)
+        except InvalidToken:
+            raise SecretDecryptionError("Unable to decrypt the stored secret.") from None

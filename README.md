@@ -132,3 +132,31 @@ in production. Set the runtime setting `trial_plan_id` to a published,
 zero-price trial plan to show the free trial button. The default cooldown is
 720 hours. Set `bot_alert_chat_ids` to the authorized administrator chat IDs
 to receive dead-letter alerts. Both settings are in the database.
+
+## Test card transfers and the wallet
+
+Install the updated Python dependencies, run `botctl migrate` and
+`botctl seed`, and use the development bot with an isolated panel. For a fresh
+database, `botctl payments setup` enrolls the owner with a password, an
+authenticator and a private Telegram ID. Use `botctl payments bind-reviewer
+<admin-id> <telegram-id>` for an existing admin. The bound administrator needs
+the `payments.review` permission and must start the bot in private chat.
+
+Run `botctl cards add --daily-limit <rials>` to configure a destination card.
+The command prompts for the card number and fresh administrator credentials.
+`botctl cards list` shows masked card numbers and IDs. Use
+`botctl cards set-active <card-id>` to change availability for new payments.
+
+Start `python -m app.bot` and `python -m app.jobs.worker` in separate terminals.
+As a customer, select **Card transfer** from an order quote or **Top up wallet**
+from the wallet. The bot displays the exact payment amount, card details and
+deadline. Sending an image in the same chat attaches it to the selected
+payment. **Pending payments** lets the customer select their payment again.
+The reviewer receives the receipt in private chat and can reopen pending
+receipts with `/reviews`. Approval confirms an order or credits the wallet.
+The order quote also offers direct payment from the wallet.
+
+Use synthetic images and a dedicated test configuration when practicing this
+flow. With real transfers, check the destination account transaction before
+approving the receipt. Receipt images stay encrypted in the database and are
+available through authorized review in the bot.

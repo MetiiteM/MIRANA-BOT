@@ -178,6 +178,20 @@ Card-to-card is provider #1. Crypto and gateways plug in later without touching 
 5. Decision policy (admin-configurable):
    - Mode A **manual** (all go to review), Mode B **assisted** (queue sorted by risk, with extracted data and match results highlighted), Mode C **auto-approve** only if every hard rule passes AND risk below threshold AND user trust/amount limits allow. Default: **Assisted**. Raise automation only after reviewing real accuracy stats in the dashboard.
 6. Approve -> order `paid` -> provisioning job. Reject -> user is told the reason; abuse counters updated.
+
+Phase 5 implements manual review. Active transfer reservations have unique
+exact amounts across destination cards. Unused reservations expire on their
+deadline. A receipt submitted within the deadline reserves the amount until
+review and lets the reviewer approve after that deadline. The bot posts a
+protected receipt preview to a private Telegram account bound to a currently
+authorized administrator. The preview contains only the last four digits of
+the destination card. Approved transfers and wallet purchases commit the
+financial effect together with the payment status and provisioning job.
+
+Receipt images are accepted as JPEG, PNG or WebP, re-encoded as JPEG with
+metadata removed and stored encrypted in PostgreSQL. SHA-256 covers the
+normalized JPEG. Phase 6 adds OCR, metadata-based signals and stronger
+duplicate detection.
 **Honest limitation:** a receipt image can never prove money arrived. Strongest future signal is matching against real bank notifications (see backlog: SMS/notification forwarder). Until then, high-value or low-trust orders stay manual by default.
 **Admin review UI:** receipt image (served through authenticated endpoint), extracted fields side by side with expected values, risk flags with explanations, one-click approve/reject with reason templates, bulk actions, history per user, "mark user as trusted/suspicious".
 
@@ -190,6 +204,16 @@ posted ledger entries. The Phase 1 worker commits database effects with job
 completion and recovers expired leases with backoff. Handlers that call an
 outside system must use that system's idempotency mechanism or a stable
 operation identity.
+
+An approved transfer top-up credits the exact amount received, including
+the unique tail. A wallet purchase debits the quoted order price. The
+failed-order refund service credits the captured amount once and requires
+fresh administrative authentication. All three records reference the
+payment in the append-only ledger.
+
+The daily wallet reconciliation compares the cached balances with the ledger
+and reports discrepancies to the audit log and configured administrator
+alert chats.
 
 ## 12. Web admin panel
 **Pages:** Dashboard (sales, revenue, active services, pending payments, panel health, errors) · Orders · Payments & receipt review queue · Users (profile, services, wallet, notes, block) · Plans & locations · Panels/servers (add, health, resync) · **Bot builder** (menu tree editor, texts/translations, welcome/rules/guides, preview) · Discounts & referrals · Broadcasts (segments, scheduling, progress) · Tickets · Jobs/queue monitor · Audit log · Settings (business rules, payment policy, cards, notifications, maintenance mode) · Admins & roles · Security (my passkeys, TOTP, sessions, recovery codes) · Backups.

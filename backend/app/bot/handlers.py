@@ -2,7 +2,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, Messa
 
 from app.bot.commerce import CommerceView
 from app.bot.middleware import notify, private_message
+from app.bot.payments import PaymentView, ReceiptInput, accept_receipt
 from app.bot.views import BotContext, BotViews
 from app.core.errors import CommerceError, IdempotencyConflict, TrialCooldown
 from app.core.logging import correlation_id
@@ -60,10 +61,8 @@ async def _trial(message: Message, ctx: BotContext, views: BotViews, state: FSMC
 
 
 @action("wallet")
-async def _coming_soon(
-    message: Message, ctx: BotContext, views: BotViews, state: FSMContext
-) -> None:
-    await views.send(message, ctx, "coming_soon")
+async def _wallet(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+    await PaymentView(message, ctx, views, state).callback("h")
 
 
 @action("language")
@@ -107,6 +106,18 @@ def create_router() -> Router:
         if await state.get_state() is not None:
             await state.clear()
         await show_home(message, ctx, views)
+
+    @router.message(Command("reviews"))
+    async def reviews(
+        message: Message, ctx: BotContext, views: BotViews, state: FSMContext
+    ) -> None:
+        await PaymentView(message, ctx, views, state).callback("k:0")
+
+    @router.message(ReceiptInput.waiting, F.photo | F.document)
+    async def receipt(
+        message: Message, ctx: BotContext, views: BotViews, state: FSMContext
+    ) -> None:
+        await accept_receipt(message, ctx, views, state)
 
     @router.callback_query()
     async def callback(
@@ -180,6 +191,10 @@ async def handle_callback(
             await show_home(message, ctx, views)
         else:
             await _commerce_action(CommerceView(message, ctx, views), target.value)
+        return
+    if target.kind == "p":
+        await query.answer()
+        await PaymentView(message, ctx, views, state).callback(target.value)
         return
 
     tree = await views.menu()

@@ -4,6 +4,7 @@ from secrets import token_urlsafe
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from app.bot.payments import payment_button
 from app.bot.service_media import compact_id, gibibytes, jalali_date, qr_photo
 from app.bot.views import BotContext, BotViews
 from app.core.errors import CommerceError
@@ -142,7 +143,21 @@ class CommerceView:
             "status": await self.text(f"order_status_{order.status}"),
         }
         key = f"quote_{order.kind}" if order.kind in {"add_days", "add_traffic"} else "order_quote"
-        await self.send(key, values, [await self.action("back", "h")])
+        rows = []
+        if order.status == "awaiting_payment" and not order.is_trial:
+            ref = compact_id(order.id)
+            for label, command in (
+                ("pay_wallet", f"w:{ref}"),
+                ("pay_card", f"b:{ref}:{token_urlsafe(6)}"),
+            ):
+                if label == "pay_card" and not order.final_amount:
+                    continue
+                button = payment_button(
+                    self.message, self.ctx, self.views, await self.text(label), command
+                )
+                rows.append([button])
+        rows.append(await self.action("back", "h"))
+        await self.send(key, values, rows)
 
     async def services(self, page: int = 0) -> None:
         async with self.views.sessions() as session:
