@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 /docs/telegram.txt
+cookies.txt
 /backend/tests/fixtures/xui_2_9_4/capture-*/
 /.local/
 .venv/

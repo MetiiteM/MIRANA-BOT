@@ -3,7 +3,14 @@ from pathlib import Path
 
 import httpx
 import pytest
-from scripts.discover_xui import DiscoveryError, capture, cookie_header, panel_base_url, probes
+from scripts.discover_xui import (
+    DiscoveryError,
+    capture,
+    cookie_from_file,
+    cookie_header,
+    panel_base_url,
+    probes,
+)
 
 
 @pytest.mark.asyncio
@@ -121,3 +128,34 @@ def test_panel_url_and_dynamic_paths_are_constrained() -> None:
         probes(None, "../other")
     with pytest.raises(DiscoveryError):
         cookie_header("value; extra=unwanted")
+
+
+def test_cookie_file_selects_panel_session_from_a_multiline_export(tmp_path: Path) -> None:
+    export = tmp_path / "cookies.txt"
+    export.write_text(
+        "# Netscape HTTP Cookie File\n"
+        "other.example.invalid\tFALSE\t/\tFALSE\t0\t3x-ui\tunrelated-session\n"
+        "panel.example.invalid\tFALSE\t/\tFALSE\t0\tlang\ten-US\n"
+        "panel.example.invalid\tFALSE\t/\tTRUE\t0\t3x-ui\troot-cookie\n"
+        "panel.example.invalid\tFALSE\t/demo/\tTRUE\t1\t3x-ui\texpired-cookie\n"
+        "#HttpOnly_panel.example.invalid\tFALSE\t/demo/\tTRUE\t0\t3x-ui\tselected-cookie\n",
+        encoding="utf-8-sig",
+    )
+    assert cookie_from_file(
+        export, "https://panel.example.invalid/demo/panel/api/server/status"
+    ) == ("3x-ui=selected-cookie")
+    with pytest.raises(DiscoveryError, match="no current 3x-ui cookie"):
+        cookie_from_file(export, "http://panel.example.invalid/demo/panel/api/server/status")
+
+
+def test_cookie_path_scope_does_not_match_similarly_named_prefix(tmp_path: Path) -> None:
+    export = tmp_path / "cookies.txt"
+    export.write_text(
+        ".example.invalid\tTRUE\t/demo\tFALSE\t0\t3x-ui\tselected-cookie\n", encoding="utf-8"
+    )
+    assert (
+        cookie_from_file(export, "https://panel.example.invalid/demo/api")
+        == "3x-ui=selected-cookie"
+    )
+    with pytest.raises(DiscoveryError, match="no current 3x-ui cookie"):
+        cookie_from_file(export, "https://panel.example.invalid/demo-other/api")

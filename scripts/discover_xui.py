@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 from pathlib import Path
 from tempfile import mkdtemp
+from time import time
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from pydantic import JsonValue
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "backend/tests/fixtures/xui_2_9_4"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_COOKIE_FILE_CHARS = 256 * 1024
 SAMPLE_SIZE = 2
 
 FIELDS = frozenset(
@@ -193,8 +195,59 @@ def panel_base_url(value: str) -> str:
 def cookie_header(value: str) -> str:
     cookie = value.strip().removeprefix("3x-ui=")
     if not re.fullmatch(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]{1,8192}", cookie):
-        raise DiscoveryError("Enter the value of the existing 3x-ui session cookie.")
+        raise DiscoveryError(
+            "Enter one 3x-ui cookie value, or run with --cookie-file for a cookies.txt export."
+        )
     return f"3x-ui={cookie}"
+
+
+def cookie_from_file(path: Path, request_url: str) -> str:
+    try:
+        with path.open(encoding="utf-8-sig") as file:
+            text = file.read(MAX_COOKIE_FILE_CHARS + 1)
+    except (OSError, UnicodeError):
+        raise DiscoveryError("Unable to read the local cookies.txt export.") from None
+    if len(text) > MAX_COOKIE_FILE_CHARS:
+        raise DiscoveryError(
+            "Export only the panel site's cookies into a smaller cookies.txt file."
+        )
+
+    url = urlsplit(request_url)
+    host = url.hostname or ""
+    now = time()
+    matching: list[tuple[int, bool, str]] = []
+    for line in text.splitlines():
+        line = line.removeprefix("#HttpOnly_")
+        if line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 7 or parts[5] != "3x-ui":
+            continue
+        domain, include_subdomains, scope, secure, expiry, _, value = parts
+        domain = domain.lower().lstrip(".")
+        if host != domain and not (include_subdomains == "TRUE" and host.endswith(f".{domain}")):
+            continue
+        if not scope.startswith("/") or (
+            url.path != scope and not url.path.startswith(f"{scope.rstrip('/')}/")
+        ):
+            continue
+        if secure == "TRUE" and url.scheme != "https":
+            continue
+        if expiry not in {"", "0"}:
+            try:
+                if int(expiry) <= now:
+                    continue
+            except ValueError:
+                continue
+        matching.append((len(scope), host == domain, value))
+
+    if not matching:
+        raise DiscoveryError(
+            "The export has no current 3x-ui cookie for this panel address. "
+            "Check the address or export a fresh cookie."
+        )
+    _, _, selected = max(matching, key=lambda item: (item[0], item[1]))
+    return cookie_header(selected)
 
 
 async def fetch(client: httpx.AsyncClient, url: str) -> tuple[int, dict[str, JsonValue]]:
@@ -285,6 +338,11 @@ async def capture(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--cookie-file",
+        type=Path,
+        help="Read the session from a local Netscape cookies.txt export.",
+    )
+    parser.add_argument(
         "--inbound-id", type=int, help="Read one known inbound instead of requesting the full list."
     )
     parser.add_argument(
@@ -311,7 +369,10 @@ async def run(args: argparse.Namespace) -> int:
             else None
         )
         requested = probes(args.inbound_id, email)
-        cookie = cookie_header(getpass.getpass("Existing 3x-ui cookie value (hidden): "))
+        if args.cookie_file is not None:
+            cookie = cookie_from_file(args.cookie_file, f"{base}/{requested[0].path}")
+        else:
+            cookie = cookie_header(getpass.getpass("Existing 3x-ui cookie value (hidden): "))
     tls = ssl.create_default_context(cafile=str(args.ca_file)) if args.ca_file else True
     FIXTURE_ROOT.mkdir(parents=True, exist_ok=True)
     output = Path(mkdtemp(prefix="capture-", dir=FIXTURE_ROOT))

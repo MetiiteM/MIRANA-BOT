@@ -6,8 +6,17 @@ reviews the sanitized fixtures before driver implementation continues.
 
 ## Run from Windows
 
-From the Mirana project root, use an interactive PowerShell window with the
-existing project virtual environment:
+From the Mirana project root, pass the original local `cookies.txt` export to
+an interactive PowerShell window. Replace the example with the file's path:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/discover_xui.py --cookie-file "C:\path\to\cookies.txt"
+```
+
+The script finds the current `3x-ui` cookie for the panel address you enter.
+Keep the export outside the project. Pass the file path to the command, with
+the export contents kept in the file. For a single cookie value from browser
+developer tools, run the script without `--cookie-file`:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/discover_xui.py
@@ -22,8 +31,8 @@ certificate file for a private TLS deployment.
 
 In the browser where the panel is already open and authenticated, find the
 `3x-ui` cookie under developer tools → Application or Storage → Cookies. Paste
-its value into the script's hidden cookie prompt on your computer. Treat the
-cookie like a password. [Session configuration in the tagged source](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/web.go#L194)
+only the value cell into the script's hidden prompt when using this mode.
+Treat the cookie like a password. [Session configuration in the tagged source](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/web.go#L194)
 
 Use `--inbound-id <id>` to sample one known inbound instead of loading the list.
 Use `--client-traffic` only if you already have an existing test client's

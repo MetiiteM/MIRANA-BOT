@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added 3x-ui v2.9.4 read-only API discovery and sanitized fixture capture.
+- Added direct support for local `cookies.txt` exports in the discovery tool.
 
 ## 0.2.0 (2026-11-24)
 
