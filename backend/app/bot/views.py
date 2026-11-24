@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,6 +19,12 @@ from app.services.settings import SettingsStore
 class BotContext:
     user: BotUser
     audience: Audience
+    via_callback: bool = False
+    menu_parent_id: int | None = None
+
+
+def _is_unchanged(error: TelegramBadRequest) -> bool:
+    return "message is not modified" in error.message.casefold()
 
 
 class BotViews:
@@ -54,23 +61,52 @@ class BotViews:
         rows: list[list[InlineKeyboardButton]] | None = None,
     ) -> None:
         text = await self.texts.render(key, ctx.user.language, values)
-        await message.answer(
-            text,
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None,
-        )
+        if rows is None and ctx.via_callback:
+            rows = [await self.back_button(message, ctx)]
+        await self.present(message, ctx, text, rows, parse_mode=ParseMode.HTML)
+
+    async def present(
+        self,
+        message: Message,
+        ctx: BotContext,
+        text: str,
+        rows: list[list[InlineKeyboardButton]] | None,
+        *,
+        parse_mode: ParseMode | None = None,
+    ) -> None:
+        markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+        bot_message = message.bot and message.from_user and message.from_user.id == message.bot.id
+        if ctx.via_callback and bot_message:
+            try:
+                if message.text is not None:
+                    await message.edit_text(text, parse_mode=parse_mode, reply_markup=markup)
+                    return
+                # Removing a media message's controls also claims this transition.
+                # Telegram rejects repeated removal as unchanged.
+                await message.edit_reply_markup(reply_markup=None)
+            except TelegramBadRequest as error:
+                if _is_unchanged(error):
+                    return
+                raise
+        await message.answer(text, parse_mode=parse_mode, reply_markup=markup)
 
     async def back_button(
         self,
         message: Message,
         ctx: BotContext,
-        parent_id: int,
+        parent_id: int | None = None,
     ) -> list[InlineKeyboardButton]:
         label = await self.texts.render("back", ctx.user.language, html=False)
+        parent_id = parent_id if parent_id is not None else ctx.menu_parent_id
+        callback = (
+            self.sign(message, ctx, "m", str(parent_id))
+            if parent_id is not None
+            else self.sign(message, ctx, "c", "h")
+        )
         return [
             InlineKeyboardButton(
                 text=clip_text(label, 64),
-                callback_data=self.sign(message, ctx, "m", str(parent_id)),
+                callback_data=callback,
             )
         ]
 
@@ -111,12 +147,9 @@ class BotViews:
                 )
         if node.parent_id is not None:
             rows.append(await self.back_button(message, ctx, node.parent_id))
-        markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
         if welcome:
             await self.send(message, ctx, "welcome", {"name": ctx.user.name}, rows)
         elif not node.label(ctx.user.language):
             await self.send(message, ctx, "main_menu", rows=rows)
         else:
-            await message.answer(
-                node.label(ctx.user.language), parse_mode=None, reply_markup=markup
-            )
+            await self.present(message, ctx, node.label(ctx.user.language), rows)

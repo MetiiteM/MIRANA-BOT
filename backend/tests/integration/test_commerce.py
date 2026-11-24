@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from aiogram.methods import SendMessage, SendPhoto
+from aiogram.methods import EditMessageText, SendMessage, SendPhoto
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 from pydantic import SecretStr
 from sqlalchemy import func, select, update
@@ -113,14 +113,14 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     cipher = SecretBox(config)
     _, _, _, harness = await configure(sessions, cipher)
     await feed(runtime, command_payload(1))
-    home = stub.sends[-1]
+    home = stub.screens[-1]
     await feed(runtime, callback_payload(2, callback_for(home, "خرید اشتراک")))
-    await feed(runtime, callback_payload(3, first_callback(stub.sends[-1])))
-    location = first_callback(stub.sends[-1])
+    await feed(runtime, callback_payload(3, first_callback(stub.screens[-1])))
+    location = first_callback(stub.screens[-1])
     await feed(runtime, callback_payload(4, location))
     await feed(runtime, callback_payload(5, location))
-    assert stub.sends[-1].text == stub.sends[-2].text
-    assert "در انتظار پرداخت" in stub.sends[-1].text
+    assert stub.screens[-1].text == stub.screens[-2].text
+    assert "در انتظار پرداخت" in stub.screens[-1].text
     async with sessions.begin() as session:
         (order,) = list(await session.scalars(select(Order)))
         assert await orders.mark_dev_paid(session, order.id, config) == "paid"
@@ -142,14 +142,14 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     assert photo.caption and "https://subscription.example.invalid/" in photo.caption
     assert "اسکن" in photo.caption
     await feed(runtime, callback_payload(6, callback_for(home, "سرویس‌های من")))
-    await feed(runtime, callback_payload(7, first_callback(stub.sends[-1])))
-    detail = stub.sends[-1]
+    await feed(runtime, callback_payload(7, first_callback(stub.screens[-1])))
+    detail = stub.screens[-1]
     assert "مصرف" in detail.text and "فعال" in detail.text
     await feed(runtime, callback_payload(8, callback_for(detail, "حذف سرویس")))
     async with sessions() as session:
         service = await session.get(Service, service_id)
         assert service is not None and not service.deletion_requested
-    await feed(runtime, callback_payload(9, callback_for(stub.sends[-1], "تأیید")))
+    await feed(runtime, callback_payload(9, callback_for(stub.screens[-1], "تأیید")))
     await harness.job(subscriptions.DELETE, harness.service.delete)
     assert harness.fake.mutations["delete"] == 1
     async with sessions() as session:
@@ -157,7 +157,7 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
         assert service is not None and service.status == "deleted" and service.sub_url_token is None
 
 
-def first_callback(message: SendMessage) -> str:
+def first_callback(message: SendMessage | EditMessageText) -> str:
     markup = message.reply_markup
     assert isinstance(markup, InlineKeyboardMarkup)
     value = markup.inline_keyboard[0][0].callback_data

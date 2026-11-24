@@ -131,6 +131,7 @@ class PaymentView:
                 await self.action("wallet_topup", "t"),
                 await self.action("wallet_history", "v:0"),
                 await self.action("payment_open", "l:0"),
+                await self.views.back_button(self.message, self.ctx),
             ],
         )
 
@@ -239,7 +240,7 @@ class PaymentView:
                 "amount": await self.currency(info.amount),
                 "toman": await self.currency(info.amount, "toman"),
             },
-            [await self.action("payment_open", "l:0")],
+            [await self.action("back", "l:0")],
         )
 
     async def begin_payment(self, command: str, target: int, key: str) -> None:
@@ -275,7 +276,10 @@ class PaymentView:
                 "order": order.id,
                 "amount": await self.currency(order.final_amount),
             },
-            [await self.action("confirm", f"p:{compact_id(order.id)}")],
+            [
+                await self.action("confirm", f"p:{compact_id(order.id)}"),
+                await self.views.back_button(self.message, self.ctx),
+            ],
         )
 
     async def review_action(self, command: str, payment_id: int, reason: str | None) -> None:
@@ -293,6 +297,7 @@ class PaymentView:
                     "id": payment.id,
                     "status": await self.text(f"payment_state_{payment.status}"),
                 },
+                [await self.action("back", "k:0")],
             )
             return
         async with self.views.sessions() as session:
@@ -308,7 +313,7 @@ class PaymentView:
                     "id": payment_id,
                     "amount": await self.currency(reviewed.unique_amount or reviewed.amount),
                 },
-                [await self.action("confirm", f"y:{ref}")],
+                [await self.action("confirm", f"y:{ref}"), await self.action("back", "k:0")],
             )
         else:
             await self.send(
@@ -316,7 +321,8 @@ class PaymentView:
                 rows=[
                     await self.action(f"payment_reason_{item}", f"n:{ref}:{item}")
                     for item in checkout.Rejection
-                ],
+                ]
+                + [await self.action("back", "k:0")],
             )
 
     async def review_queue(self, page: int = 0) -> None:

@@ -78,6 +78,7 @@ async def _language(message: Message, ctx: BotContext, views: BotViews, state: F
                 )
             ]
         )
+    rows.append(await views.back_button(message, ctx))
     await views.send(message, ctx, "language_select", rows=rows)
 
 
@@ -216,6 +217,6 @@ async def handle_callback(
         )
     elif action_handler is not None:
         await query.answer()
-        await action_handler(message, ctx, views, state)
+        await action_handler(message, replace(ctx, menu_parent_id=node.parent_id), views, state)
     else:
         await _unavailable(query, ctx, views)

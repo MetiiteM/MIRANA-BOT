@@ -143,6 +143,10 @@ user and resolved against the current menu tree. Bot text templates interpolate
 named values as escaped text. Active language selection is saved in PostgreSQL.
 Configure required channels with public `@channel` names or numeric chat IDs.
 The bot needs permission to check membership. Public channels get a join link.
+Menu buttons edit the current bot text message in place. Tapping Back again
+keeps the same message. When a button leads from a photo to a text screen, the
+bot removes the photo's inline keyboard before opening the text screen and
+keeps the photo in the chat. [Telegram message editing](https://core.telegram.org/bots/api#updating-messages)
 
 Phase 4 resolves each catalog location to an enabled inbound. Service details
 show cached usage and the Jalali expiry date in Asia/Tehran. Subscription links

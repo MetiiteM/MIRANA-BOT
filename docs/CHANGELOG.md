@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Edit Telegram menu screens in place and retire old photo controls when navigating back.
 - Added card transfer reservations, per-card limits and private receipt review in Telegram.
 - Added wallet top-ups, wallet checkout, ledger history and authenticated failed-order refunds.
 - Added Argon2id and TOTP enrollment for the first owner, masked card management and migration `0005_payments`.

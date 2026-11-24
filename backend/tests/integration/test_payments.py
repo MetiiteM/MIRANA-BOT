@@ -353,7 +353,7 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
         await feed(runtime, payload)
 
     def button(label: str) -> str:
-        markup = stub.sends[-1].reply_markup
+        markup = stub.screens[-1].reply_markup
         assert isinstance(markup, InlineKeyboardMarkup)
         item = next(item for row in markup.inline_keyboard for item in row if item.text == label)
         assert item.callback_data is not None
@@ -368,7 +368,7 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
             {"file_id": "fixture", "file_unique_id": "fixture", "width": 64, "height": 32},
         ]
         await feed(runtime, message)
-        assert "در انتظار بررسی" in stub.sends[-1].text
+        assert "در انتظار بررسی" in stub.screens[-1].text
 
     async def review_receipt() -> SendPhoto:
         await harness.job(REVIEW_JOB, delivery.review)
@@ -394,24 +394,24 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     buy = button("خرید اشتراک")
     await click(button("کیف پول"))
     await click(button("افزایش موجودی"))
-    charge = first_callback(stub.sends[-1])
+    charge = first_callback(stub.screens[-1])
     await click(charge)
     await click(charge)
-    assert card_number(0).get_secret_value() in stub.sends[-1].text
-    assert "مبلغ دقیق" in stub.sends[-1].text
+    assert card_number(0).get_secret_value() in stub.screens[-1].text
+    assert "مبلغ دقیق" in stub.screens[-1].text
     await send_receipt("red")
     photo = await review_receipt()
     await click(buy)
-    await click(first_callback(stub.sends[-1]))
-    await click(first_callback(stub.sends[-1]))
+    await click(first_callback(stub.screens[-1]))
+    await click(first_callback(stub.screens[-1]))
     await click(button("پرداخت از کیف پول"))
     pay = button("تأیید")
     await click(pay)
     await click(pay)
     await harness.job(orders.PROVISION, harness.service.apply_order)
     await click(buy)
-    await click(first_callback(stub.sends[-1]))
-    await click(first_callback(stub.sends[-1]))
+    await click(first_callback(stub.screens[-1]))
+    await click(first_callback(stub.screens[-1]))
     await click(button("کارت‌به‌کارت"))
     await send_receipt("orange")
     await review_receipt()

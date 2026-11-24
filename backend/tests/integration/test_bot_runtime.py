@@ -8,7 +8,14 @@ from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.storage.base import StorageKey
-from aiogram.methods import AnswerCallbackQuery, GetChatMember, SendMessage, SendPhoto
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    EditMessageReplyMarkup,
+    EditMessageText,
+    GetChatMember,
+    SendMessage,
+    SendPhoto,
+)
 from aiogram.methods.base import TelegramMethod
 from aiogram.types import ChatMemberLeft, ChatMemberMember, InlineKeyboardMarkup, Message, Update
 from aiogram.types import User as TelegramUser
@@ -19,6 +26,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import main
+from app.bot.callbacks import CallbackSigner
 from app.bot.dispatcher import BotRuntime, build_bot
 from app.bot.handlers import LanguageChoice
 from app.bot.middleware import Throttle
@@ -34,6 +42,7 @@ Sessions = async_sessionmaker[AsyncSession]
 pytestmark = pytest.mark.asyncio
 _SENDER = {"id": 75001, "is_bot": False, "first_name": "<Example>", "language_code": "fa"}
 _CHAT = {"id": 75001, "type": "private"}
+_BOT = {"id": 123456, "is_bot": True, "first_name": "Example bot"}
 
 
 class StubTelegram(BaseSession):
@@ -43,12 +52,32 @@ class StubTelegram(BaseSession):
         self.correlation: list[str | None] = []
         self.member = False
         self.fail_send = False
+        self.unchanged = 0
+        self._edits: dict[tuple[int | str | None, int | None], EditMessageText] = {}
+        self._retired: set[tuple[int | str | None, int | None]] = set()
 
     async def make_request(
         self, bot: Bot, method: TelegramMethod[Any], timeout: int | None = None
     ) -> Any:
         self.requests.append(method)
         self.correlation.append(correlation_id.get())
+        if isinstance(method, EditMessageText | EditMessageReplyMarkup):
+            key = (method.chat_id, method.message_id)
+            unchanged = (
+                self._edits.get(key) == method
+                if isinstance(method, EditMessageText)
+                else key in self._retired
+            )
+            if unchanged:
+                self.unchanged += 1
+                raise TelegramBadRequest(
+                    method=method, message="Bad Request: message is not modified"
+                )
+            if isinstance(method, EditMessageText):
+                self._edits[key] = method
+            else:
+                self._retired.add(key)
+            return True
         if isinstance(method, SendMessage | SendPhoto):
             if self.fail_send:
                 self.fail_send = False
@@ -73,6 +102,10 @@ class StubTelegram(BaseSession):
         return [item for item in self.requests if isinstance(item, SendMessage)]
 
     @property
+    def screens(self) -> list[SendMessage | EditMessageText]:
+        return [item for item in self.requests if isinstance(item, SendMessage | EditMessageText)]
+
+    @property
     def answers(self) -> list[AnswerCallbackQuery]:
         return [item for item in self.requests if isinstance(item, AnswerCallbackQuery)]
 
@@ -91,7 +124,14 @@ def command_payload(number: int, text: str = "/start") -> dict[str, Any]:
     }
 
 
-def callback_payload(number: int, data: str) -> dict[str, Any]:
+def callback_payload(number: int, data: str, *, photo: bool = False) -> dict[str, Any]:
+    content = (
+        {
+            "photo": [{"file_id": "image", "file_unique_id": "image", "width": 32, "height": 32}],
+        }
+        if photo
+        else {"text": "Current bot screen"}
+    )
     return {
         "update_id": number,
         "callback_query": {
@@ -99,12 +139,18 @@ def callback_payload(number: int, data: str) -> dict[str, Any]:
             "from": _SENDER,
             "chat_instance": "synthetic",
             "data": data,
-            "message": {"message_id": 100, "date": 1760000000, "chat": _CHAT},
+            "message": {
+                "message_id": 101 if photo else 100,
+                "date": 1760000000,
+                "chat": _CHAT,
+                "from": _BOT,
+                **content,
+            },
         },
     }
 
 
-def callback_for(message: SendMessage, label: str) -> str:
+def callback_for(message: SendMessage | EditMessageText, label: str) -> str:
     assert isinstance(message.reply_markup, InlineKeyboardMarkup)
     button = next(
         button
@@ -179,14 +225,14 @@ async def test_language_choice_survives_dispatcher_restart(sessions: Sessions) -
     await feed(runtime, command_payload(1))
     language_button = callback_for(stub.sends[-1], defaults.MENU[4][2])
     await feed(runtime, callback_payload(2, language_button))
-    english = callback_for(stub.sends[-1], "English")
+    english = callback_for(stub.screens[-1], "English")
     key = StorageKey(bot_id=runtime.bot.id, chat_id=_CHAT["id"], user_id=_SENDER["id"])
     assert await PostgreSQLStorage(sessions).get_state(key) == LanguageChoice.selecting.state
 
     second_stub = StubTelegram()
     restarted = build_bot(config, sessions, session=second_stub)
     await feed(restarted, callback_payload(3, english))
-    assert second_stub.sends[-1].text == "Main menu"
+    assert second_stub.screens[-1].text == "Main menu"
     assert await PostgreSQLStorage(sessions).get_state(key) is None
     async with sessions() as session:
         assert (
@@ -206,7 +252,7 @@ async def test_force_join_then_maintenance_and_block(sessions: Sessions) -> None
     button = callback_for(challenge, defaults.TEXTS["join_check"]["fa"])
     stub.member = True
     await feed(runtime, callback_payload(2, button))
-    assert stub.sends[-1].text == defaults.TEXTS["main_menu"]["fa"]
+    assert stub.screens[-1].text == defaults.TEXTS["main_menu"]["fa"]
 
     async with sessions.begin() as session:
         await store.set(session, defaults.MAINTENANCE_MODE, True, actor=audit.SYSTEM)
@@ -244,12 +290,43 @@ async def test_text_updates_and_html_escaping(sessions: Sessions) -> None:
     assert stub.sends[-1].text == "Edited &lt;script&gt;&lt;Example&gt;&lt;/script&gt;"
     menu = stub.sends[-1]
     await feed(runtime, callback_payload(3, callback_for(menu, defaults.MENU[3][2])))
-    assert "&lt;Example&gt;" in stub.sends[-1].text
+    assert "&lt;Example&gt;" in stub.screens[-1].text
+    callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
     await feed(runtime, callback_payload(4, callback_for(menu, defaults.MENU[5][2])))
-    assert stub.sends[-1].text == defaults.TEXTS["support"]["fa"]
-    back = callback_for(stub.sends[-1], defaults.TEXTS["back"]["fa"])
+    assert stub.screens[-1].text == defaults.TEXTS["support"]["fa"]
+    back = callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
     await feed(runtime, callback_payload(5, back))
-    assert stub.sends[-1].text == defaults.TEXTS["main_menu"]["fa"]
+    assert stub.screens[-1].text == defaults.TEXTS["main_menu"]["fa"]
+
+
+async def test_support_and_repeated_back_edit_one_message(sessions: Sessions) -> None:
+    runtime, stub, _ = await init_bot(sessions)
+    await feed(runtime, command_payload(1))
+    support = callback_for(stub.sends[-1], defaults.MENU[5][2])
+    await feed(runtime, callback_payload(2, support))
+    screen = stub.screens[-1]
+    assert isinstance(screen, EditMessageText) and screen.message_id == 100
+    assert screen.text == defaults.TEXTS["support"]["fa"]
+    back = callback_for(screen, defaults.TEXTS["back"]["fa"])
+    for update_id in (3, 4, 5):
+        await feed(runtime, callback_payload(update_id, back))
+    screen = stub.screens[-1]
+    assert isinstance(screen, EditMessageText) and screen.message_id == 100
+    assert screen.text == defaults.TEXTS["main_menu"]["fa"]
+    assert len(stub.sends) == 1
+    assert stub.unchanged == 2
+    assert all(not answer.show_alert for answer in stub.answers)
+
+
+async def test_back_from_photo_retires_controls_and_opens_one_menu(sessions: Sessions) -> None:
+    runtime, stub, config = await init_bot(sessions)
+    back = CallbackSigner(config).sign("c", "h", bot_id=_BOT["id"], chat_id=75001, user_id=75001)
+    await feed(runtime, callback_payload(1, back, photo=True))
+    await feed(runtime, callback_payload(2, back, photo=True))
+    retired = [item for item in stub.requests if isinstance(item, EditMessageReplyMarkup)]
+    assert len(retired) == 2 and all(item.reply_markup is None for item in retired)
+    assert len(stub.sends) == 1 and stub.unchanged == 1
+    assert stub.sends[0].text == defaults.TEXTS["main_menu"]["fa"]
 
 
 async def test_fsm_data_merges_across_storage_instances(sessions: Sessions) -> None:

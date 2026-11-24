@@ -160,7 +160,11 @@ class BotGate(BaseMiddleware):
             flags = await self._settings.get(session, defaults.BOT_FEATURE_FLAGS)
             channels = await self._settings.get(session, defaults.FORCE_JOIN)
 
-        ctx = BotContext(user, Audience(user.trust, frozenset(flags)))
+        ctx = BotContext(
+            user,
+            Audience(user.trust, frozenset(flags)),
+            via_callback=isinstance(event, CallbackQuery),
+        )
         self._throttle.remember_language(sender.id, user.language)
         data["ctx"] = ctx
         if user.blocked or maintenance:
