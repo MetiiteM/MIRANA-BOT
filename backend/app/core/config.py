@@ -1,0 +1,83 @@
+import re
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, HttpUrl, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
+TOKEN_PATTERN = re.compile(r"[0-9]{5,16}:[A-Za-z0-9_-]{25,}")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
+
+    database_url: SecretStr | None = None
+    telegram_bot_token: SecretStr | None = None
+    telegram_proxy_url: SecretStr | None = None
+    telegram_api_base_url: HttpUrl = HttpUrl("https://api.telegram.org")
+    api_port: int = Field(default=8000, ge=1, le=65535)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    postgres_bin_dir: Path | None = None
+    tesseract_path: Path | None = None
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+
+        try:
+            url = make_url(value.get_secret_value())
+        except (ArgumentError, ValueError):
+            raise ValueError("Use a postgresql+asyncpg database URL") from None
+        if url.drivername != "postgresql+asyncpg" or not url.database:
+            raise ValueError("Use a postgresql+asyncpg URL with a database name")
+        if url.port is not None and not 1 <= url.port <= 65535:
+            raise ValueError("Use a database port from 1 to 65535")
+        return value
+
+    @field_validator("telegram_bot_token")
+    @classmethod
+    def validate_token(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not TOKEN_PATTERN.fullmatch(value.get_secret_value()):
+            raise ValueError("Use a Telegram Bot API token")
+        return value
+
+    @field_validator("telegram_proxy_url")
+    @classmethod
+    def validate_proxy(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+
+        from urllib.parse import urlsplit
+
+        try:
+            url = urlsplit(value.get_secret_value())
+            valid = (
+                url.scheme in {"http", "https", "socks5", "socks5h"}
+                and url.hostname is not None
+                and (url.port is None or 1 <= url.port <= 65535)
+                and url.path in {"", "/"}
+                and not url.query
+                and not url.fragment
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("Use an HTTP(S) or SOCKS5 proxy URL")
+        return value
+
+    @field_validator("telegram_api_base_url")
+    @classmethod
+    def validate_telegram_base_url(cls, url: HttpUrl) -> HttpUrl:
+        if url.username is not None or url.password is not None or url.query or url.fragment:
+            raise ValueError("Use an API base URL without credentials, a query, or a fragment")
+        return url

@@ -1,0 +1,241 @@
+# SPEC: VPN Sales Bot + Web Admin Panel
+
+Status: v1 draft. Source of truth for *what* we build and *why*. Order of work lives in `ROADMAP.md`.
+
+---
+
+## 1. Goals
+1. Fully automatic VPN selling through a Telegram bot: browse plans, pay, receive config, manage services.
+2. A complete **web admin panel** that manages everything about the bot (plans, prices, users, orders, payments, menus, button layouts, texts, servers/panels, settings, broadcasts, audit), so nothing requires editing code or fiddling with settings inside Telegram.
+3. Strong payment safety: card-to-card payments with **receipt scanning and fraud checks**.
+4. Panel-agnostic: drivers per VPN panel; first driver is **3x-ui v2.9.4**.
+5. Security by default, even though the first user is the owner. Ready for 1-2 extra trusted admins/resellers later.
+
+## 2. Confirmed decisions
+| Topic | Decision |
+|---|---|
+| Audience | Owner first; maybe 1-2 other people later. Single-tenant, but roles/permissions and no hardcoded personal data |
+| Platform | Telegram only now. Messenger layer kept separate for future platforms |
+| Users | Mostly Iranian users; bot hosted on a foreign server |
+| Hosts | **Dev:** Windows Server in Iran, native (no Docker). **Prod:** foreign Linux server, Docker Compose. Code is cross-platform. No Redis |
+| Distribution | Private project. **One self-extracting bundle file** + one command to install, update or move. No GitHub dependency |
+| Terminal tool | `botctl` CLI + compact **fully numeric** terminal panel (TUI): choose by number, type only when unavoidable (domain, token, names). Also the break-glass recovery path |
+| Production OS | Ubuntu (22.04/24.04 LTS) |
+| Telegram access | Dev host reaches Telegram directly; proxy support stays optional and off by default |
+| Language | Python backend; React/TypeScript web panel |
+| Panel | 3x-ui (MHSanaei) v2.9.4 first, via a driver layer |
+| Web panel auth | Password + TOTP or Passkey (WebAuthn), mandatory |
+| Payments | Phase 1: card-to-card with receipt verification. Later: crypto, gateways |
+| Mini App | Later phase, after bot + web panel |
+| Domain/TLS | Added later with one command (`botctl domain set`); Caddy obtains certificates automatically |
+
+## 3. Non-goals (for now)
+Multi-tenant SaaS, other messengers, Mini App, automatic bank-API reconciliation, mobile app, support for panels other than 3x-ui. They stay in the backlog (section 18), and the architecture must not block them.
+
+## 4. Architecture
+```
+ Telegram  <->  Caddy (HTTPS) --> FastAPI app ----------------------+
+                                    |  /tg/webhook   (aiogram)      |
+                                    |  /api/*        (admin API)    |
+                                    |  /             (web panel SPA)|
+                                    v                               |
+                             Services layer  <----> PostgreSQL <----+
+                              |      |      \          ^
+                              |      |       \         | job queue (SKIP LOCKED)
+                      Panel drivers  Payments  Jobs/workers (provisioning, OCR, notify, reconcile)
+                      (3x-ui, ...)   (card, crypto...)
+```
+- One Python package, run as 2 processes: **web** (FastAPI + bot webhook) and **worker** (jobs/schedules). In production both are containers (Docker Compose); in dev they are plain processes.
+- All state in PostgreSQL. No in-memory-only state that matters.
+
+## 5. Tech notes
+- Bot: aiogram 3, webhook with secret token in prod. FSM storage in PostgreSQL (custom storage) so restarts don't lose flows.
+- DB: SQLAlchemy 2 async + asyncpg + Alembic. Money as integers (Rial). UTC timestamps.
+- Queue: table `jobs` (id, type, payload, run_at, attempts, max_attempts, status, locked_by, locked_until, last_error). Workers claim with `FOR UPDATE SKIP LOCKED`, exponential backoff, dead-letter state, admin visibility in web panel.
+- Locks: PostgreSQL advisory locks for per-user and per-order critical sections.
+- OCR: `OcrProvider` interface; default Tesseract (fas+eng) with OpenCV preprocessing; optional pluggable provider (e.g. a vision-LLM API) later. Heavy work runs in a thread/process pool.
+- Telegram connectivity: direct by default; optional outbound proxy (SOCKS5/HTTP) and custom API base URL settings, off by default. Bot runs in **polling** mode until a domain/HTTPS is configured, then switches to webhook.
+- i18n: texts keyed by id with `fa` default and `en` optional; editable in the web panel; Jinja-style placeholders; safe HTML escaping.
+
+## 6. Domain model (tables, high level)
+**Identity & access**
+- `users` (telegram_id, username, name, lang, status[active/blocked], balance_cached, trust_level, referred_by, created_at, ...)
+- `admins` (email/username, password_hash, totp_secret_enc, role_id, status, last_login)
+- `admin_passkeys` (credential_id, public_key, sign_count, label)
+- `admin_recovery_codes`, `admin_sessions`, `roles`, `permissions`, `role_permissions`
+- `audit_logs` (actor_type/id, action, entity, before, after, ip, user_agent, at)
+
+**Catalog**
+- `panels` (name, type[xui], base_url, auth_mode, credentials_enc, status, version, capabilities_json, scanned_at)
+- `panel_inbounds_map` (panel_id, inbound_ref, label, protocol_notes, enabled)
+- `locations` (name, flag, panel_id, priority, enabled)
+- `plans` (name, description, duration_days, traffic_bytes[null=unlimited], device_limit, price, location_ids, tags, sort, enabled, is_test, visibility rules)
+- `plan_prices` (optional per-role/reseller price overrides, later)
+
+**Commerce**
+- `orders` (user_id, plan_id, kind[new/renew/add_traffic/add_days], amount, discount, final_amount, status, idempotency_key, service_id, created/expires_at)
+- `services` (user_id, panel_id, remote_ref(stable client id/email), plan_snapshot, sub_url_token, status[provisioning/active/expired/disabled/deleted/failed], expires_at, traffic_total, traffic_used_cached, last_synced_at)
+- `service_events` (timeline of provisioning/renewals/resets)
+- `wallet_ledger` (user_id, delta, balance_after, reason, ref_type/id, idempotency_key, created_at) append-only
+- `payments` (order_id/wallet_topup, provider, amount, unique_amount, status, provider_ref, created/expires_at, decided_by, decision_reason)
+- `receipts` (payment_id, file_path, sha256, phash, extracted_json, risk_score, risk_flags, verdict, reviewed_by)
+- `bank_cards` (label, number_enc, holder, bank, active, daily_limit, priority)
+- `discount_codes`, `discount_redemptions`, `referrals`, `referral_rewards`
+
+**Bot management**
+- `menu_nodes` (id, parent_id, key, type[submenu/action/page/url/webapp], action_ref, payload_json, sort, enabled, visibility_json[roles, trust, flags], icon)
+- `menu_labels` (node_id, lang, label); `texts` (key, lang, value, updated_by)
+- `broadcasts`, `broadcast_targets`, `tickets`, `ticket_messages`
+- `settings` (key, value_json, type, updated_by) for runtime business config
+- `jobs` (see section 5)
+
+## 7. State machines
+**Order:** `created -> awaiting_payment -> paid -> provisioning -> completed` ; side exits: `expired`, `cancelled`, `failed` (provisioning failed after payment: auto-retry, then admin alert, never silently lose paid orders; refund-to-wallet option).
+**Payment (card-to-card):** `pending -> receipt_submitted -> verifying -> (auto_approved | needs_review) -> approved | rejected | expired`. Transitions guarded; each transition is idempotent and audited.
+**Service:** `provisioning -> active -> (expired | disabled) -> deleted`; `failed` terminal until admin action.
+Rule: **paid but not provisioned** orders are retried by the queue until success or explicit admin resolution.
+
+## 8. Panel driver layer
+```python
+class PanelDriver(Protocol):
+    capabilities: set[Capability]
+    async def health(self) -> PanelHealth
+    async def list_inbounds(self) -> list[InboundInfo]
+    async def create_client(self, req: CreateClient) -> ClientRef      # idempotent on stable id/email
+    async def get_client(self, ref: ClientRef) -> ClientState
+    async def update_client(self, ref, patch: ClientPatch) -> None     # expiry, traffic limit, enable/disable, device limit
+    async def renew(self, ref, add_days: int) -> None
+    async def add_traffic(self, ref, add_bytes: int) -> None
+    async def reset_traffic(self, ref) -> None
+    async def delete_client(self, ref) -> None
+    async def get_usage_bulk(self, refs) -> dict[ClientRef, Usage]
+    def build_subscription_url(self, ref) -> str
+```
+Rules:
+- Driver registry keyed by `panels.type`; adding a panel = new package implementing the interface + contract tests.
+- **3x-ui v2.9.4 driver:** supports session-cookie login (and bearer token if the panel offers it), re-login on 401, request timeouts, retries with backoff, TLS options, optional outbound proxy. Endpoints must be **discovered from the real panel and recorded as fixtures**, not assumed.
+- Capability model (`CREATE`, `RENEW`, `ADD_TRAFFIC`, `RESET`, `DEVICE_LIMIT`, `SUB_URL`, `ONLINE_USERS`, ...) so features degrade gracefully per panel.
+- Later phase: **smart scanner** probes the panel, builds a `PanelProfile` (version, auth mode, endpoint map, capabilities), re-scans on startup/daily/on-error and alerts admin on drift. The driver interface above must already be compatible with this.
+- Reconciliation job compares panel state vs DB (orphans on either side), reports in web panel, never auto-deletes.
+
+## 9. Telegram bot
+**Menu engine (DB-driven):** menus, buttons, order, visibility and labels are rows in `menu_nodes`/`menu_labels`, edited in the web panel with live preview and drag-and-drop. Node types: submenu, built-in action (buy, my services, wallet, support, referral, test account...), static content page, URL, (later) Mini App. Built-in actions are registered in code; the panel arranges and renames them but cannot invent new logic.
+**User features (MVP):** start/registration, language, plans & locations, buy, my services (usage, expiry, sub link, QR), renew, add traffic, test account (abuse-limited), wallet & top-up, order/payment history, support/tickets, connection guides per OS, referral link.
+**Safety:** per-user throttling, signed/looked-up callback data, force-join channel option, block list, maintenance mode (bot answers with a notice when panel/DB is down), graceful errors that never expose internals.
+**Notifications:** expiry/traffic warnings with one-tap renew, payment decisions, provisioning results, admin alerts (new receipt, failures, panel down) to admin chat and/or web panel.
+**Admin in bot (minimal):** quick approve/reject of payments, user lookup, panel health; everything else in web panel.
+
+## 10. Payments
+**Provider abstraction:**
+```python
+class PaymentProvider(Protocol):
+    key: str
+    async def create(self, order_or_topup) -> PaymentIntent
+    async def handle_user_submission(self, payment, submission) -> None   # e.g. receipt
+    async def handle_callback(self, request) -> PaymentEvent              # webhooks
+```
+Card-to-card is provider #1. Crypto and gateways plug in later without touching orders/wallet code.
+
+**Card-to-card flow**
+1. Order created -> payment intent with a **unique payable amount** (base price + small unique tail, e.g. a few hundred Rials, reserved while the payment is pending) and an **expiry window** (admin-configurable). A card is chosen from active `bank_cards` (rotation/limits).
+2. Bot shows card details + exact amount + deadline.
+3. User sends receipt (photo/screenshot) and optionally the last 4 digits of their card / tracking number.
+4. Receipt pipeline (worker):
+   - Validate file; compute **sha256** and **perceptual hash**; extract metadata (EXIF/software tags), then strip.
+   - **Duplicate checks:** same file/near-duplicate hash, same tracking/reference number, same amount+time already used by another payment.
+   - **OCR** (Persian+English digits normalized) to extract: amount, date/time (Jalali or Gregorian), destination card/last digits/holder name, source (masked) card, tracking/reference number, bank/app, status text ("successful").
+   - **Matching rules:** amount == expected unique amount; destination matches our card; timestamp inside the payment window (after intent creation, before expiry); status success; not reused.
+   - **Tamper heuristics:** editing-software metadata, inconsistent fonts/blocks/compression levels (ELA-style), screenshot-of-screenshot, crop/aspect oddities, non-bank-app layout. These add risk points only; they never prove fraud alone.
+   - **Risk score (0-100)** from configurable weighted rules + user trust level (age, past successful payments) + order value.
+5. Decision policy (admin-configurable):
+   - Mode A **manual** (all go to review), Mode B **assisted** (queue sorted by risk, with extracted data and match results highlighted), Mode C **auto-approve** only if every hard rule passes AND risk below threshold AND user trust/amount limits allow. Default: **Assisted**. Raise automation only after reviewing real accuracy stats in the dashboard.
+6. Approve -> order `paid` -> provisioning job. Reject -> user is told the reason; abuse counters updated.
+**Honest limitation:** a receipt image can never prove money arrived. Strongest future signal is matching against real bank notifications (see backlog: SMS/notification forwarder). Until then, high-value or low-trust orders stay manual by default.
+**Admin review UI:** receipt image (served through authenticated endpoint), extracted fields side by side with expected values, risk flags with explanations, one-click approve/reject with reason templates, bulk actions, history per user, "mark user as trusted/suspicious".
+
+## 11. Wallet & ledger
+Append-only `wallet_ledger`; deposits, purchases, refunds, admin adjustments (step-up auth + reason + audit), referral rewards. `balance_cached` verified nightly; mismatch raises an alert. All operations idempotent with unique `idempotency_key`.
+
+## 12. Web admin panel
+**Pages:** Dashboard (sales, revenue, active services, pending payments, panel health, errors) · Orders · Payments & receipt review queue · Users (profile, services, wallet, notes, block) · Plans & locations · Panels/servers (add, health, resync) · **Bot builder** (menu tree editor, texts/translations, welcome/rules/guides, preview) · Discounts & referrals · Broadcasts (segments, scheduling, progress) · Tickets · Jobs/queue monitor · Audit log · Settings (business rules, payment policy, cards, notifications, maintenance mode) · Admins & roles · Security (my passkeys, TOTP, sessions, recovery codes) · Backups.
+**Auth:** Argon2id password; mandatory second factor (TOTP and/or Passkey); recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; step-up re-auth for dangerous actions; every sensitive change audited.
+**RBAC:** roles (owner, manager, sales, support, viewer) mapped to fine-grained permissions; deny by default; owner role cannot be removed.
+**UX:** RTL Persian first, light/dark, Jalali dates, responsive (usable from phone), live updates (SSE/WebSocket) for new receipts and alerts.
+
+## 13. Jobs & schedules
+provisioning, renew/add-traffic apply, receipt pipeline, notifications, broadcast sending (respect Telegram rate limits ~30 msg/s overall, ~1 msg/s per chat), usage sync from panels, expiry/traffic warnings, reconciliation (panel vs DB, ledger vs cache), payment/intent expiry, panel health checks + maintenance mode toggle, backups, cleanup of old receipts per retention policy.
+
+## 14. Security summary
+See `AGENTS.md` section 6. Plus: encrypted secrets in DB, per-environment keys, dependency pinning and `pip-audit`/`npm audit` in the check script, security headers (CSP, HSTS, X-Frame-Options) from Caddy/FastAPI, uploads isolated, and a documented incident checklist (rotate bot token, panel credentials, admin sessions).
+
+## 15. Observability & backup
+Structured logs with rotation; `/healthz` and `/readyz`; metrics counters (orders, payments, job failures, panel latency) visible in the dashboard; admin alerts on repeated failures; nightly `pg_dump` + receipts folder backup to a second location (encrypted, retention policy); **restore is tested** via a documented script.
+
+Phase 0 exposes process liveness at `/healthz`. `/readyz` returns `200` when a
+PostgreSQL `SELECT 1` succeeds and `503` when PostgreSQL is unset or unavailable.
+The health responses include a generated `X-Request-ID` for request correlation.
+
+## 16. Deployment & distribution
+**Principle:** simple, compact, one command. No scattered files, no manual steps.
+
+**Build (on the dev host):** `python scripts/build_bundle.py` produces **one file**: `dist/<name>-<version>.run` (+ `.sha256`). It is a self-extracting installer containing the source, prebuilt web UI, migrations, `docker-compose.yml`, `Caddyfile` template, Dockerfile and `install.sh`. Version comes from a `VERSION` file.
+
+**Install on the foreign Linux server (one command):**
+```
+scp dist/<name>-1.0.0.run root@SERVER:/tmp/ && ssh root@SERVER 'bash /tmp/<name>-1.0.0.run'
+```
+(or an optional `botctl deploy user@host` helper that does exactly this after confirmation.) The installer is idempotent and:
+1. checks Ubuntu version/resources, installs Docker + compose plugin if missing, sets firewall (22/80/443 only);
+2. creates `/opt/<name>` with a single `.env` (secrets generated randomly, file mode 600) and named volumes for DB, receipts, backups;
+3. asks only for what cannot be chosen from a list: bot token and (optionally) domain, using numbered choices for everything else (e.g. `1) set domain now  2) later`); flags `--bot-token`, `--domain`, `--non-interactive` exist for scripting; panel URL/credentials can be added later from the terminal panel or web panel;
+4. builds/starts the stack (web, worker, postgres, caddy), runs migrations, health-checks;
+5. creates the first owner and prints a **one-time setup link/code** to enroll password + TOTP/Passkey;
+6. installs the `botctl` command in PATH and prints a short summary.
+
+**Without a domain:** bot runs in polling mode and the web panel listens on `127.0.0.1` only (reach it via SSH tunnel). **With a domain:** `botctl domain set example.com` verifies DNS, configures Caddy (automatic certificates), switches to webhook, opens the panel on HTTPS, verifies.
+
+**Update:** run the newer `.run` file on the server. It does: backup -> load new version -> migrate -> restart -> health check -> **automatic rollback** if unhealthy. Previous version is kept for `botctl rollback`.
+
+**Move to another server:** `botctl export` creates **one encrypted file** (DB dump, receipts, settings, secrets) protected by a passphrase; on the new server run the installer, then `botctl import file`. Nothing else to copy.
+
+**Dev environment:** native on Windows (Python venv, PostgreSQL, Node). Separate dev bot token, separate staging 3x-ui panel. Never test writes on the live panel. `python scripts/doctor.py` checks the dev setup.
+
+**Hardening:** non-root containers, only Caddy publishes ports, DB not exposed, secrets only in `.env`, security headers, log rotation, automatic nightly backups with retention.
+
+## 16b. Terminal tool: `botctl`
+Two layers, one binary:
+- **Commands (scriptable):** `status`, `logs [service] [-f]`, `restart [service]`, `update <bundle>`, `rollback`, `backup`, `restore <file>`, `export`, `import`, `domain set|status`, `config set|get` (bot token, proxy, panel), `doctor`, `maintenance on|off`, `admin create|reset-password|reset-2fa|revoke-sessions|list`, `panel add|list|health`, `payments pending|approve|reject`, `users find|block|unblock|credit`, `jobs list|retry`, `deploy`.
+- **Terminal panel (TUI, `botctl` with no arguments): fully numeric.**
+  - Every screen is a numbered menu; press a number to act. `0` = back/exit. Confirmations: `1` yes / `2` no. Lists paginate by 7 (`8` prev, `9` next).
+  - Typing only when unavoidable (domain, bot token, new name, search term, amount). Everything else is picked from lists or presets (e.g. durations `1) 30d 2) 60d 3) 90d`), with defaults accepted by Enter.
+  - Compact 80x24-friendly layout, consistent header/footer, works over plain SSH.
+  - Main menu: `1) Dashboard  2) Payments review  3) Users  4) Orders  5) Panels/servers  6) Logs  7) Jobs & health  8) Backups & updates  9) Settings & admins  0) Exit`.
+  - **Dashboard:** services up/down, version, uptime, today's orders/revenue, pending receipts, queue depth, panel health.
+  - **Payments review:** pending list -> choose one -> extracted data vs expected + risk flags -> `1) approve  2) reject  3) ask for new receipt  4) open in web panel` (image viewing via the web panel link, since terminals can't show it); reject reasons chosen from a numbered list.
+  - **Users:** recent/search results chosen by number -> actions: block/unblock, add credit (preset amounts), view services, extend/add traffic.
+  - **Logs:** `1) live all  2) web  3) worker  4) errors only ...`.
+  - **Backups & updates:** backup now, list/restore, export/import, update from bundle, rollback.
+  - **Settings & admins:** maintenance on/off, domain, tokens, create admin, reset password/2FA, revoke sessions.
+- `botctl` is also the **break-glass path**: shell access to the server is the trust boundary, so lost password/2FA is recoverable here without weakening the web login.
+- Every mutating command writes the same audit log as the web panel.
+
+## 17. Settings catalog (DB-editable)
+Payment window minutes · unique-amount tail range · auto-approve mode/thresholds/limits · risk rule weights · trial plan rules · warning thresholds (days/GB) · force-join channels · support contacts · maintenance mode · referral rewards · broadcast limits · receipt retention days · allowed admin IPs · default language · currency display.
+
+## 18. Backlog (designed for, built later)
+**Payments:** crypto (USDT TRC20/BEP20, provider-abstracted), online gateways, bank SMS/notification forwarder for true confirmation, partial payments, installment/credit for trusted users.
+**Panels:** Marzban, Remnawave, Hiddify, PasarGuard drivers; smart API scanner/sync with capability profiles.
+**Growth:** reseller/agent accounts with min/max price rules, multi-level referrals, loyalty tiers and points, gift subscriptions, family/shared plans, A/B tests for prices and texts, segmented campaigns.
+**Network:** auto node/link switching on block or slowness, per-location live quality display, in-bot speed test, smart location assignment.
+**Intelligence:** usage-pattern plan suggestions, churn prediction and targeted offers, abuse/sharing detection, AI-assisted support replies.
+**Experience:** personal branded subscription page, Mini App storefront, more languages, additional messengers via the messenger abstraction.
+**Business:** analytics (LTV, renewal rate, per-location revenue), cost vs revenue alerts.
+
+## 19. Open questions (answer before the relevant phase)
+1. Exact 3x-ui 2.9.4 API surface and auth mode (token vs cookie): resolved in Phase 2 by read-only discovery.
+2. Which inbound(s)/protocols to sell and how plans map to inbounds/locations.
+3. Card details policy: number of cards, per-card daily limit, rotation.
+4. Retention period for receipt images.
+5. Domain name and when to switch webhook to HTTPS domain.
+6. Backup destination (second disk, cloud, another server).
+7. Production provider/specs and whether Docker may be installed there (OS is Ubuntu; dev host reaches Telegram directly: resolved).
