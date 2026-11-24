@@ -37,13 +37,14 @@ class XuiStagingSettings(BaseSettings):
 
 async def exercise_staging(url: str, credentials: XuiCredentials, inbound_id: str) -> None:
     expiry = (datetime.now(UTC) + timedelta(days=1)).replace(microsecond=0)
-    request = CreateClient(randbelow(2**63 - 1) + 1, inbound_id, expiry, 1_048_576, enabled=False)
+    request = CreateClient(randbelow(2**63 - 1) + 1, inbound_id, expiry, 1_048_576)
     async with open_xui(url, credentials) as driver:
         if not any(
-            inbound.id == inbound_id and inbound.enabled for inbound in await driver.list_inbounds()
+            inbound.id == inbound_id and inbound.enabled and inbound.client_count
+            for inbound in await driver.list_inbounds()
         ):
             raise PanelConfigurationError(
-                "Select an enabled inbound on the isolated staging panel."
+                "Select an enabled staging inbound with an existing test client."
             )
         ref = await driver.create_client(request)
         try:
@@ -55,6 +56,7 @@ async def exercise_staging(url: str, credentials: XuiCredentials, inbound_id: st
             if (
                 state.expires_at != expiry + timedelta(days=1)
                 or state.traffic_bytes != 2_097_152
+                or not state.enabled
                 or usage is None
                 or usage.used_bytes != 0
             ):

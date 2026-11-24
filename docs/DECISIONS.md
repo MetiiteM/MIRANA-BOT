@@ -52,3 +52,6 @@
 - Apply absolute updates in retryable order flows. Reconcile ambiguous
   write responses against the selected client and report uncertainty when
   the observed state is unavailable or inconclusive.
+- Respect the tagged panel's one-client minimum. The staging lifecycle runs
+  on an inbound with a synthetic baseline client so the lifecycle client can
+  be removed through the same API used by the driver.

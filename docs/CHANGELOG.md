@@ -6,6 +6,8 @@
 - Added direct support for local `cookies.txt` exports in the discovery tool.
 - Added the 3x-ui driver with encrypted panel configuration and CLI commands.
 - Added recorded read fixtures and fake-server contract tests for client operations.
+- Handle the 3x-ui v2.9.4 restriction on deleting an inbound's last client.
+- Verified the client lifecycle on an isolated instance of the official Linux v2.9.4 release.
 
 ## 0.2.0 (2026-11-24)
 

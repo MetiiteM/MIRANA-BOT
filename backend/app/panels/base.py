@@ -69,6 +69,7 @@ class InboundInfo:
     id: str
     protocol: str
     enabled: bool
+    client_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

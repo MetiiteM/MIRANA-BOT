@@ -109,6 +109,24 @@ async def test_concurrent_creation_and_idempotent_delete(
 
 
 @pytest.mark.asyncio
+async def test_last_client_delete_returns_conflict_without_an_api_write(
+    creds: XuiCredentials,
+    client_request: CreateClient,
+) -> None:
+    fake = FakeXui()
+    inbound, _ = fake.rows(1)
+    inbound["settings"] = json.dumps({"clients": []})
+    inbound["clientStats"] = []
+    async with open_xui(BASE_URL, creds, transport=fake.transport()) as driver:
+        ref = await driver.create_client(client_request)
+        assert (await driver.list_inbounds())[0].client_count == 1
+        with pytest.raises(PanelConflict, match="at least one client"):
+            await driver.delete_client(ref)
+        assert (await driver.get_client(ref)).ref == ref
+        assert fake.requests[f"POST panel/api/inbounds/1/delClient/{ref.client_id}"] == 0
+
+
+@pytest.mark.asyncio
 async def test_update_renew_traffic_reset_and_delete(
     creds: XuiCredentials, client_request: CreateClient
 ) -> None:
@@ -239,3 +257,9 @@ def test_staging_cli_runs_confirmed_lifecycle_on_a_fake_panel(
     confirmed = CliRunner().invoke(app, ["panel", "test-create", "1"], input="1\n")
     assert confirmed.exit_code == 0, confirmed.output
     assert fake.mutations == {"add": 1, "update": 2, "reset": 1, "delete": 1}
+    inbound, _ = fake.rows(1)
+    inbound["settings"] = json.dumps({"clients": []})
+    inbound["clientStats"] = []
+    empty = CliRunner().invoke(app, ["panel", "test-create", "1"], input="1\n")
+    assert empty.exit_code == 1 and "existing test client" in empty.output
+    assert fake.mutations["add"] == 1

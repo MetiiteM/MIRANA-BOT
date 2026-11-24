@@ -101,6 +101,8 @@ class FakeXui:
         elif len(path) == 3 and path[1] in {"delClient", "resetClientTraffic"}:
             inbound, clients = self.rows(int(path[0]))
             if path[1] == "delClient":
+                if len(clients) <= 1:
+                    return self.reply(False)
                 match = next(row for row in clients if row["id"] == path[2])
                 clients.remove(match)
                 inbound["clientStats"] = [

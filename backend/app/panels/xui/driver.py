@@ -91,10 +91,18 @@ class XuiDriver:
         return _rows(await self._api.request("GET", f"{_API}/list"))
 
     async def list_inbounds(self) -> list[InboundInfo]:
-        return [
-            InboundInfo(str(_integer(row, "id")), _string(row, "protocol"), _boolean(row, "enable"))
-            for row in await self._inbounds()
-        ]
+        inbounds = []
+        for row in await self._inbounds():
+            protocol = _string(row, "protocol")
+            count = (
+                len(_clients(row))
+                if protocol in _UUID_PROTOCOLS and row.get("settings") is not None
+                else None
+            )
+            inbounds.append(
+                InboundInfo(str(_integer(row, "id")), protocol, _boolean(row, "enable"), count)
+            )
+        return inbounds
 
     def _new_ref(self, request: CreateClient) -> ClientRef:
         service = str(_bounded_int(request.service_id, minimum=1))
@@ -118,7 +126,7 @@ class XuiDriver:
     async def _read_client(self, ref: ClientRef) -> dict[str, JsonValue] | None:
         inbound = await self._inbound(ref)
         _require_uuid_protocol(inbound)
-        return _matching_client(inbound, ref)
+        return _matching_client(_clients(inbound), ref)
 
     async def _require_client(self, ref: ClientRef) -> dict[str, JsonValue]:
         record = await self._read_client(ref)
@@ -127,14 +135,14 @@ class XuiDriver:
         return record
 
     def _lock(self, ref: ClientRef) -> asyncio.Lock:
-        return self._locks[hash(ref.client_id) % len(self._locks)]
+        return self._locks[hash(ref.inbound_id) % len(self._locks)]
 
     async def create_client(self, request: CreateClient) -> ClientRef:
         ref = self._new_ref(request)
         async with self._lock(ref):
             inbound = await self._inbound(ref)
             protocol = _require_uuid_protocol(inbound)
-            if _matching_client(inbound, ref) is not None:
+            if _matching_client(_clients(inbound), ref) is not None:
                 return ref
             if not _boolean(inbound, "enable"):
                 raise PanelConflict("New clients require an enabled inbound.")
@@ -264,8 +272,15 @@ class XuiDriver:
 
     async def delete_client(self, ref: ClientRef) -> None:
         async with self._lock(ref):
-            if await self._read_client(ref) is None:
+            inbound = await self._inbound(ref)
+            _require_uuid_protocol(inbound)
+            clients = _clients(inbound)
+            if _matching_client(clients, ref) is None:
                 return
+            if len(clients) == 1:
+                raise PanelConflict(
+                    "3x-ui v2.9.4 requires at least one client to remain in an inbound."
+                )
             try:
                 await self._api.request(
                     "POST", f"{_API}/{ref.inbound_id}/delClient/{quote(ref.client_id, safe='')}"
@@ -375,10 +390,12 @@ def _verify_identity(client: dict[str, JsonValue], ref: ClientRef) -> None:
         )
 
 
-def _matching_client(inbound: dict[str, JsonValue], ref: ClientRef) -> dict[str, JsonValue] | None:
+def _matching_client(
+    clients: list[dict[str, JsonValue]], ref: ClientRef
+) -> dict[str, JsonValue] | None:
     matches = [
         client
-        for client in _clients(inbound)
+        for client in clients
         if (
             _string(client, "email").casefold() == ref.email.casefold()
             or (

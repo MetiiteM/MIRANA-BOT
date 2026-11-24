@@ -110,7 +110,12 @@ and delete responses by reading the client again. A reset with an ambiguous
 response is reported as uncertain. For retryable business flows, persist the
 desired absolute expiry or traffic limit and reapply it with `update_client`.
 Relative additions calculate a new target each time they are invoked.
-Serialize operations against the same service across workers.
+Serialize client writes to the same panel and inbound across workers. The
+driver serializes them per inbound within one driver instance because many
+3x-ui operations replace the inbound's stored client list.
+
+Version 2.9.4 requires an inbound to retain one client. The driver returns
+`PanelConflict` when asked to remove its last client. [Upstream deletion rule](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/service/inbound.go#L1023)
 
 ## Local configuration and isolated staging
 
@@ -133,6 +138,21 @@ login can expose credentials in upstream logs. [Login handler](https://github.co
 For a separate disposable 3x-ui instance, set `XUI_STAGING_URL`,
 `XUI_STAGING_USERNAME` and `XUI_STAGING_PASSWORD` in the local `.env`. Set
 `XUI_STAGING_TOTP_SECRET` if that instance uses TOTP. `botctl panel test-create
-<inbound-id>` asks for numeric confirmation, exercises the lifecycle on a
-temporary client, and verifies that it is removed. This command has been tested
-against the fake. The isolated real-panel lifecycle check remains pending.
+<inbound-id>` requires an enabled staging inbound with an existing test client.
+It asks for numeric confirmation, exercises the lifecycle on a new test client,
+and verifies that the new client is removed. The existing test client satisfies
+the panel's one-client minimum.
+
+### Isolated release validation
+
+On 2026-11-24, the driver passed login, Xray health, inbound listing,
+enabled-client creation, renewal, traffic increase, reset, deletion and
+confirmation of absence on the official Linux `v2.9.4` release. The test
+used an isolated VLESS inbound with a disabled synthetic baseline client.
+The driver also rejected an attempt to delete that baseline while it was
+the last client in the inbound.
+
+The temporary panel ran in private network, mount and process namespaces
+with a separate loopback listener and SQLite database. The temporary instance
+and files were removed afterwards. The active panel and Xray process IDs
+and start times matched before and after the test.
