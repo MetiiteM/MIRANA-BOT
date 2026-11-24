@@ -84,6 +84,27 @@ class Owner:
         )
 
 
+async def test_bootstrap_owner_without_telegram_id(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = Owner(monkeypatch)
+    cipher = SecretBox(settings())
+    async with sessions.begin() as session:
+        await seed(session)
+        admin_id = await payment_admins.bootstrap_owner(
+            session,
+            username="fixture-owner",
+            password=_PASSWORD,
+            telegram_id=None,
+            seed=owner.seed,
+            code=owner.code(),
+            cipher=cipher,
+        )
+    async with sessions.begin() as session:
+        assert (await session.get_one(Admin, admin_id)).telegram_id is None
+        assert (await owner.authenticate(session, cipher)).admin_id == admin_id
+
+
 async def setup(
     sessions: Sessions,
     cipher: SecretBox,

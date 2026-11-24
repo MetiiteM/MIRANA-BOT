@@ -291,6 +291,10 @@ scp dist/<name>-1.0.0.run root@SERVER:/tmp/ && ssh root@SERVER 'bash /tmp/<name>
 **Hardening:** non-root containers, only Caddy publishes ports, DB not exposed, secrets only in `.env`, security headers, log rotation, automatic nightly backups with retention.
 
 ## 16b. Terminal tool: `botctl`
+
+`botctl create-owner` validates the username, optional Telegram binding, and
+12–128-character password before issuing the TOTP setup key.
+
 Two layers, one binary:
 - **Commands (scriptable):** `status`, `logs [service] [-f]`, `restart [service]`, `update <bundle>`, `rollback`, `backup`, `restore <file>`, `export`, `import`, `domain set|status`, `config set|get` (bot token, proxy, panel), `doctor`, `maintenance on|off`, `admin create|reset-password|reset-2fa|revoke-sessions|list`, `panel add|list|health`, `payments pending|approve|reject`, `users find|block|unblock|credit`, `jobs list|retry`, `deploy`.
 - **Terminal panel (TUI, `botctl` with no arguments): fully numeric.**

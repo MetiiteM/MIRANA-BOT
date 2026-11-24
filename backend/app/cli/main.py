@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
 from app.core.doctor import run_doctor
-from app.core.errors import AppError, ConfigurationError
+from app.core.errors import AppError, ConfigurationError, InvalidOperation
 from app.core.logging import configure_logging
 from app.core.security import SecretBox
 from app.core.telegram import check_telegram
@@ -218,19 +218,32 @@ def _credentials() -> tuple[str, SecretStr, SecretStr]:
 @app.command("create-owner")
 @payments_app.command("setup")
 def payments_setup() -> None:
-    """Create the first owner with Argon2id, TOTP and a private Telegram ID."""
+    """Create the first owner with Argon2id and TOTP. Telegram binding is optional."""
     settings = load_settings()
     username = typer.prompt("Owner username").strip()
     telegram_id = typer.prompt("Owner Telegram numeric ID (0 to skip)", type=int, default=0)
-    password = SecretStr(
-        typer.prompt("New owner password", hide_input=True, confirmation_prompt=True)
-    )
+    try:
+        payment_admins.validate_owner_identity(username, telegram_id or None)
+    except InvalidOperation as error:
+        fail(str(error))
+    while True:
+        password = SecretStr(
+            typer.prompt(
+                "New owner password (12-128 characters)", hide_input=True, confirmation_prompt=True
+            )
+        )
+        try:
+            payment_admins.validate_owner_password(password)
+        except InvalidOperation as error:
+            typer.echo(str(error), err=True)
+        else:
+            break
     if typer.prompt("Create this owner account? 1 yes / 2 no", default="2") != "1":
         return
     secret = SecretStr(pyotp.random_base32())
-    typer.echo("Add this one-time setup key to your authenticator.")
+    typer.echo("Add this key to your authenticator as a time-based account (TOTP).")
     typer.echo(secret.get_secret_value())
-    code = SecretStr(typer.prompt("Authenticator code", hide_input=True).strip())
+    code = SecretStr(typer.prompt("6-digit code from your authenticator", hide_input=True).strip())
 
     async def register(session: AsyncSession, cipher: SecretBox) -> int:
         return await payment_admins.bootstrap_owner(

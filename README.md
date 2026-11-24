@@ -215,8 +215,11 @@ npm --prefix web run build
 On the development host, open `http://localhost:<API_PORT>/` directly in your
 browser. The default port is `8000`. The address used for sign-in must match
 `ADMIN_ORIGIN` when configured. Use `botctl create-owner` if you need to create
-the first owner. Wait for a new authenticator code after enrollment, then sign
-in. Existing owner credentials work in the panel.
+the first owner. Press Enter at the optional Telegram ID prompt to skip it.
+Choose a password of 12–128 characters. Add the displayed setup key as a
+time-based account in your authenticator and enter its six-digit code. Wait for
+a new code after enrollment, then sign in. Existing owner credentials work in
+the panel.
 
 The panel uses the same origin for the page, fonts, API and receipt images.
 FastAPI serves the Vite build from `web/dist` by default. Set `WEB_DIST_DIR`

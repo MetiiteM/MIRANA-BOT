@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Show owner password requirements before authenticator setup and retry short or long passwords in the terminal.
 - Added the Persian RTL web admin panel, with a self-hosted font, Jalali dates, light and dark themes and role-aware navigation.
 - Added browser workflows for receipt review, catalog and access management, and the Telegram menu and translation editor.
 - Added session management, same-origin static delivery with CSP, generated API types and browser tests with isolated PostgreSQL data.

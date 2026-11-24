@@ -59,6 +59,18 @@ async def authorize_step_up(session: AsyncSession, proof: StepUp, permission: st
     return audit.Actor("admin", admin.id)
 
 
+def validate_owner_identity(username: str, telegram_id: int | None) -> None:
+    if not username or len(username) > 64:
+        raise InvalidOperation("Owner username must be 1-64 characters.")
+    if telegram_id is not None and not 1 <= telegram_id < 2**63:
+        raise InvalidOperation("Use a positive private Telegram ID or enter 0 to skip.")
+
+
+def validate_owner_password(password: SecretStr) -> None:
+    if not 12 <= len(password.get_secret_value()) <= 128:
+        raise InvalidOperation("Owner password must be 12-128 characters.")
+
+
 async def bootstrap_owner(
     session: AsyncSession,
     *,
@@ -69,15 +81,8 @@ async def bootstrap_owner(
     code: SecretStr,
     cipher: SecretBox,
 ) -> int:
-    if (
-        not username
-        or len(username) > 64
-        or (telegram_id is not None and not 1 <= telegram_id < 2**63)
-        or not 12 <= len(password.get_secret_value()) <= 128
-    ):
-        raise InvalidOperation(
-            "Use an administrator name, private Telegram ID and password of 12–128 characters."
-        )
+    validate_owner_identity(username, telegram_id)
+    validate_owner_password(password)
     counter = totp_counter(seed.get_secret_value(), code.get_secret_value(), datetime.now(UTC))
     if counter is None:
         raise AuthorizationError("Enter a valid authenticator code.")
