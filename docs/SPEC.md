@@ -24,7 +24,7 @@ Status: v1 draft. Source of truth for *what* we build and *why*. Order of work l
 | Telegram access | Dev host reaches Telegram directly; proxy support stays optional and off by default |
 | Language | Python backend; React/TypeScript web panel |
 | Panel | 3x-ui (MHSanaei) v2.9.4 first, via a driver layer |
-| Web panel auth | Password + TOTP or Passkey (WebAuthn), mandatory |
+| Web panel auth | Password + TOTP or Passkey (WebAuthn). The unenrolled localhost development owner can sign in with a password. |
 | Payments | Phase 1: card-to-card with receipt verification. Later: crypto, gateways |
 | Mini App | Later phase, after bot + web panel |
 | Domain/TLS | Added later with one command (`botctl domain set`); Caddy obtains certificates automatically |
@@ -225,7 +225,7 @@ alert chats.
 
 ## 12. Web admin panel
 **Pages:** Dashboard (sales, revenue, active services, pending payments, panel health, errors) · Orders · Payments & receipt review queue · Users (profile, services, wallet, notes, block) · Plans & locations · Panels/servers (add, health, resync) · **Bot builder** (menu tree editor, texts/translations, welcome/rules/guides, preview) · Discounts & referrals · Broadcasts (segments, scheduling, progress) · Tickets · Jobs/queue monitor · Audit log · Settings (business rules, payment policy, cards, notifications, maintenance mode) · Admins & roles · Security (my passkeys, TOTP, sessions, recovery codes) · Backups.
-**Auth:** Argon2id password; mandatory second factor (TOTP and/or Passkey); recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; step-up re-auth for dangerous actions; every sensitive change audited.
+**Auth:** Argon2id password; second factor (TOTP and/or Passkey) required for enrolled accounts and hosted deployments; recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; step-up re-auth for dangerous actions; every sensitive change audited.
 **RBAC:** roles (owner, manager, sales, support, viewer) mapped to fine-grained permissions; deny by default; owner role cannot be removed.
 
 Phase 7 exposes the private REST and OpenAPI contract under `/api/admin`.
@@ -238,6 +238,11 @@ current role grants. Sensitive actions require a five-minute step-up.
 Receipt JPEGs are decrypted only for authorized review requests. An SSE
 channel delivers receipt and alert identifiers to roles permitted to see
 each event type.
+
+On a loopback request to the localhost development panel, an unenrolled
+owner can sign in and confirm sensitive changes with their password.
+Registering the first factor from Account Security revokes existing
+password-only sessions. Recovery codes are available after a factor is enrolled.
 
 Phase 8 serves the Persian management interface at `/` with the admin API
 and assets on the same origin. The interface links to role-authorized
@@ -292,8 +297,10 @@ scp dist/<name>-1.0.0.run root@SERVER:/tmp/ && ssh root@SERVER 'bash /tmp/<name>
 
 ## 16b. Terminal tool: `botctl`
 
-`botctl create-owner` validates the username, optional Telegram binding, and
-12–128-character password before issuing the TOTP setup key.
+`botctl create-owner` prompts for a username and a 12–128-character password
+on localhost development. For hosted use, it also prompts for an optional
+Telegram binding and enrolls TOTP. `botctl payments setup` enrolls TOTP for
+Telegram receipt review.
 
 Two layers, one binary:
 - **Commands (scriptable):** `status`, `logs [service] [-f]`, `restart [service]`, `update <bundle>`, `rollback`, `backup`, `restore <file>`, `export`, `import`, `domain set|status`, `config set|get` (bot token, proxy, panel), `doctor`, `maintenance on|off`, `admin create|reset-password|reset-2fa|revoke-sessions|list`, `panel add|list|health`, `payments pending|approve|reject`, `users find|block|unblock|credit`, `jobs list|retry`, `deploy`.

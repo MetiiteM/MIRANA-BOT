@@ -27,6 +27,46 @@ async function capture(page: Page, name: string) {
   }
 }
 
+test("local owner signs in with a password and enables two-step verification in the panel", async ({ page }) => {
+  const password = process.env.MIRANA_E2E_PASSWORD
+  if (!password) throw new Error("Run the isolated browser fixture from pytest.")
+  const login = async () => {
+    await page.getByLabel("نام کاربری").fill("browser-bootstrap")
+    await page.getByLabel("رمز عبور", { exact: true }).fill(password)
+    await page.getByRole("button", { name: "ادامهٔ ورود" }).click()
+  }
+  await page.goto("/")
+  await login()
+  await expect(page.getByRole("heading", { name: "نمای کلی", exact: true })).toBeVisible()
+  await page.getByRole("link", { name: "امنیت حساب" }).click()
+  await page.getByRole("button", { name: "فعال‌کردن رمزساز" }).click()
+  await page.getByRole("button", { name: "ساخت کلید رمزساز" }).click()
+  const elevated = page.getByRole("dialog", { name: "تأیید دوبارهٔ هویت" })
+  await elevated.getByLabel("رمز عبور", { exact: true }).fill(password)
+  await elevated.getByRole("button", { name: "ادامه", exact: true }).click()
+  const enrollment = page.getByRole("dialog", { name: "فعال‌کردن برنامهٔ رمزساز" })
+  const secret = (await enrollment.locator(".secret-value").innerText()).trim()
+  const code = enrollment.getByLabel("کد شش‌رقمی", { exact: true })
+  const submit = enrollment.getByRole("button", { name: "ثبت رمزساز" })
+  const wrong = String((Number(totp(secret)) + 1) % 1_000_000).padStart(6, "0")
+  await code.fill(wrong)
+  await submit.click()
+  await expect(enrollment.getByRole("alert")).toBeVisible()
+  const remaining = 30_000 - (Date.now() % 30_000)
+  if (remaining < 2_000) await delay(remaining + 150)
+  const registeredAt = Date.now()
+  await code.fill(totp(secret, registeredAt))
+  await submit.click()
+  await expect(page.getByRole("heading", { name: "ورود به پنل مدیریت" })).toBeVisible()
+  await login()
+  await expect(page.getByRole("heading", { name: "تأیید هویت", exact: true })).toBeVisible()
+  const nextCode = 30_000 * (Math.floor(registeredAt / 30_000) + 1) + 150
+  if (nextCode > Date.now()) await delay(nextCode - Date.now())
+  await page.getByLabel("کد شش‌رقمی", { exact: true }).fill(totp(secret))
+  await page.getByRole("button", { name: "تأیید و ادامه" }).click()
+  await expect(page.getByRole("heading", { name: "امنیت حساب", exact: true })).toBeVisible()
+})
+
 test("admin signs in, reviews a private receipt and edits the bot main menu", async ({ page, context, baseURL }) => {
   const password = process.env.MIRANA_E2E_PASSWORD
   const secret = process.env.MIRANA_E2E_TOTP

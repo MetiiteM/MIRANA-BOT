@@ -71,6 +71,10 @@ function FactorForm({ challenge, finish, back }: { challenge: Challenge; finish:
 export function LoginPage() {
   const [challenge, setChallenge] = useState<Challenge>()
   const query = useQueryClient()
+  function signedIn(session: Session) {
+    rememberSession(session)
+    query.setQueryData(sessionKey, session)
+  }
   return <main className="login-page">
     <div className="login-frame">
       <div className="login-main">
@@ -80,22 +84,22 @@ export function LoginPage() {
           <h1>{challenge ? "تأیید هویت" : "ورود به پنل مدیریت"}</h1>
           <p className="login-description">{challenge ? "روش تأیید هویت خود را انتخاب کنید." : "برای مدیریت ربات و اشتراک‌ها وارد حساب مدیر شوید."}</p>
           {challenge ? <FactorForm challenge={challenge} back={() => setChallenge(undefined)} finish={async body => {
-            const session = await read(api.POST(path("/auth/login/finish"), { body }))
-            rememberSession(session)
-            query.setQueryData(sessionKey, session)
+            signedIn(await read(api.POST(path("/auth/login/finish"), { body })))
           }} /> : <Credentials elevated={false} onSubmit={async (password, username) => {
-            setChallenge(await read(api.POST(path("/auth/login/start"), { body: { password, username } })))
+            const result = await read(api.POST(path("/auth/login/start"), { body: { password, username } }))
+            if ("token" in result) setChallenge(result)
+            else signedIn(result)
           }} />}
         </div>
         <p className="login-help">برای ساخت نخستین حساب مدیر از <code dir="ltr">botctl create-owner</code> استفاده کنید.</p>
       </div>
       <aside className="login-rail">
         <ShieldCheck size={35} strokeWidth={1.5} />
-        <h2>ورود دومرحله‌ای</h2>
-        <p>دسترسی مدیریتی پس از تأیید رمز عبور و یکی از روش‌های امنیتی حساب فعال می‌شود.</p>
+        <h2>امنیت ورود</h2>
+        <p>برای حسابی که تأیید دومرحله‌ای دارد، پس از رمز عبور روش تأیید هویت را انتخاب کنید.</p>
         <ol>
           <li className={!challenge ? "current" : ""}><span>{challenge ? <Check size={19} /> : <KeyRound size={18} />}</span><div><strong>حساب مدیر</strong><small>نام کاربری و رمز عبور</small></div></li>
-          <li className={challenge ? "current" : ""}><span><Fingerprint size={18} /></span><div><strong>تأیید هویت</strong><small>رمزساز، کلید عبور یا کد بازیابی</small></div></li>
+          <li className={challenge ? "current" : ""}><span><Fingerprint size={18} /></span><div><strong>تأیید دومرحله‌ای</strong><small>رمزساز، کلید عبور یا کد بازیابی</small></div></li>
         </ol>
       </aside>
     </div>
@@ -136,7 +140,9 @@ export function SecureProvider({ children }: { children: ReactNode }) {
         await read(api.POST(path("/auth/step-up/finish"), { body }))
         done(true)
       }} /> : <Credentials elevated onSubmit={async password => {
-        setChallenge(await read(api.POST(path("/auth/step-up/start"), { body: { password } })))
+        const result = await read(api.POST(path("/auth/step-up/start"), { body: { password } }))
+        if ("token" in result) setChallenge(result)
+        else done(true)
       }} />}
     </Dialog>}
   </Secure.Provider>

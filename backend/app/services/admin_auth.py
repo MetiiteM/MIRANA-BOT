@@ -18,6 +18,7 @@ from app.jobs import queue
 from app.models import (
     Admin,
     AdminChallenge,
+    AdminPasskey,
     AdminRateLimit,
     AdminRecoveryCode,
     AdminSession,
@@ -57,6 +58,7 @@ class Current:
     role_key: str
     permissions: frozenset[str]
     elevated: bool
+    second_factor_enabled: bool
 
     @property
     def actor(self) -> audit.Actor:
@@ -82,7 +84,22 @@ class SignIn:
     admin_id: int
 
 
-async def current(db: AsyncSession, token: str | None, *, touch: bool = True) -> Current:
+async def has_second_factor(db: AsyncSession, admin: Admin) -> bool:
+    return admin.totp_secret_enc is not None or (
+        await db.scalar(
+            select(AdminPasskey.credential_id).where(AdminPasskey.admin_id == admin.id).limit(1)
+        )
+        is not None
+    )
+
+
+async def current(
+    db: AsyncSession,
+    token: str | None,
+    *,
+    touch: bool = True,
+    allow_local_owner_password: bool = False,
+) -> Current:
     if token is None or not _TOKEN.fullmatch(token):
         raise AuthorizationError("An administrator session is required.")
     key = digest(token)
@@ -102,6 +119,9 @@ async def current(db: AsyncSession, token: str | None, *, touch: bool = True) ->
     admin, role_key = row
     if admin.security_version != active.security_version:
         raise AuthorizationError("The administrator session has been revoked.")
+    second_factor_enabled = await has_second_factor(db, admin)
+    if not second_factor_enabled and not (allow_local_owner_password and role_key == "owner"):
+        raise AuthorizationError("A second factor is required.")
     permissions = await db.scalars(
         select(Permission.key)
         .join(RolePermission, RolePermission.permission_id == Permission.id)
@@ -120,6 +140,7 @@ async def current(db: AsyncSession, token: str | None, *, touch: bool = True) ->
         role_key,
         frozenset(permissions),
         active.elevated_until is not None and active.elevated_until > now,
+        second_factor_enabled,
     )
 
 
@@ -161,7 +182,7 @@ async def issue(
     return token, row
 
 
-async def consume(
+async def _find_challenge(
     db: AsyncSession,
     token: str,
     client_ip: str,
@@ -182,6 +203,21 @@ async def consume(
         or (admin_id is not None and row.admin_id != admin_id)
     ):
         raise AuthorizationError("The authentication challenge is invalid or expired.")
+    return row
+
+
+async def consume(
+    db: AsyncSession,
+    token: str,
+    client_ip: str,
+    purpose: str,
+    *,
+    session_hash: str | None = None,
+    admin_id: int | None = None,
+) -> AdminChallenge:
+    row = await _find_challenge(
+        db, token, client_ip, purpose, session_hash=session_hash, admin_id=admin_id
+    )
     await db.delete(row)
     await db.flush()
     return row
@@ -195,7 +231,8 @@ async def begin(
     rp_id: str,
     *,
     active: Current | None = None,
-) -> Challenge:
+    allow_local_owner_password: bool = False,
+) -> Challenge | SignIn | None:
     purpose = "step_up" if active is not None else "login"
     await _take(db, f"{purpose}:ip:{client_ip}", limit=35, window=timedelta(minutes=5))
     await _take(
@@ -217,13 +254,30 @@ async def begin(
     keys = await admin_passkeys.descriptors(db, admin.id)
     if keys:
         factors.append("passkey")
+    if not factors:
+        if not allow_local_owner_password:
+            raise AuthorizationError("Invalid credentials.")
+        # Recheck under a lock before opening a session or granting step-up. An
+        # authenticator or a passkey may have been registered in another session.
+        password_hash, security_version = admin.password_hash, admin.security_version
+        admin = await db.get(Admin, admin.id, with_for_update=True, populate_existing=True)
+        if (
+            admin is None
+            or admin.status != "active"
+            or admin.password_hash != password_hash
+            or admin.security_version != security_version
+            or await has_second_factor(db, admin)
+            or await db.scalar(select(Role.key).where(Role.id == admin.role_id)) != "owner"
+        ):
+            raise AuthorizationError("Invalid credentials.")
+        return await _complete(
+            db, admin, client_ip, "password", await queue.database_now(db), active
+        )
     codes = await db.scalar(
         select(AdminRecoveryCode.code_hash).where(AdminRecoveryCode.admin_id == admin.id).limit(1)
     )
     if codes is not None:
         factors.append("recovery")
-    if not factors:
-        raise AuthorizationError("Invalid credentials.")
     token, attempt = await issue(
         db,
         admin,
@@ -326,6 +380,18 @@ async def finish(
         )
     ):
         raise AuthorizationError("Invalid authentication response.")
+    return await _complete(db, admin, client_ip, method, now, active)
+
+
+async def _complete(
+    db: AsyncSession,
+    admin: Admin,
+    client_ip: str,
+    method: Factor | Literal["password"],
+    now: datetime,
+    active: Current | None,
+) -> SignIn | None:
+    purpose = "step_up" if active is not None else "login"
     await audit.log(
         db,
         actor=audit.Actor("admin", admin.id),
@@ -354,6 +420,8 @@ async def finish(
 
 
 async def rotate_recovery(db: AsyncSession, active: Current) -> list[str]:
+    if not active.second_factor_enabled:
+        raise AuthorizationError("Enroll a second factor before generating recovery codes.")
     await db.get_one(Admin, active.admin.id, with_for_update=True)
     await db.execute(delete(AdminRecoveryCode).where(AdminRecoveryCode.admin_id == active.admin.id))
     codes = [token_hex(10) for _ in range(10)]
@@ -396,7 +464,8 @@ async def finish_totp(
     code: SecretStr,
     cipher: SecretBox,
 ) -> None:
-    row = await consume(
+    await _take(db, f"totp-setup:{active.admin.id}", limit=8, window=timedelta(minutes=3))
+    row = await _find_challenge(
         db,
         token,
         client_ip,
@@ -412,13 +481,16 @@ async def finish_totp(
     )
     if counter is None:
         raise AuthorizationError("Invalid authenticator code.")
-    admin = await db.get_one(Admin, active.admin.id, with_for_update=True)
+    admin = await db.get_one(Admin, active.admin.id, with_for_update=True, populate_existing=True)
     if admin.security_version != row.security_version:
         raise AuthorizationError("The enrollment challenge has expired.")
+    first_factor = not await has_second_factor(db, admin)
     admin.totp_secret_enc, admin.totp_last_counter = row.setup_secret_enc, counter
     admin.security_version += 1
-    active.session.security_version = admin.security_version
+    if not first_factor:
+        active.session.security_version = admin.security_version
     active.session.elevated_until = None
+    await db.delete(row)
     await audit.log(
         db, actor=active.actor, action="admin.totp_enrolled", entity="admin", entity_id=admin.id
     )

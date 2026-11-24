@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
@@ -60,6 +60,12 @@ class SessionOut(BaseModel):
     permissions: list[str]
     csrf_token: str
     step_up: bool
+    second_factor_enabled: bool
+    totp_enabled: bool
+
+
+class StepUpOut(BaseModel):
+    step_up: Literal[True] = True
 
 
 class PasskeyOut(BaseModel):
@@ -93,16 +99,25 @@ def _challenge(challenge: admin_auth.Challenge) -> ChallengeOut:
 
 
 @public.post("/login/start")
-async def login_start(data: Login, db: DB, client: Client) -> ChallengeOut:
+async def login_start(
+    data: Login, response: Response, db: DB, client: Client
+) -> ChallengeOut | SessionOut:
     try:
-        return _challenge(
-            await admin_auth.begin(
-                db, data.username.strip(), data.password, client.ip, client.rp_id
-            )
+        result = await admin_auth.begin(
+            db,
+            data.username.strip(),
+            data.password,
+            client.ip,
+            client.rp_id,
+            allow_local_owner_password=client.allow_local_owner_password,
         )
     except AuthorizationError as error:
         await db.commit()
         raise auth_error(error) from None
+    if isinstance(result, admin_auth.Challenge):
+        return _challenge(result)
+    assert result is not None
+    return await _sign_in(db, response, result.token, client.allow_local_owner_password)
 
 
 @public.post("/login/finish")
@@ -123,18 +138,26 @@ async def login_finish(data: Answer, response: Response, db: DB, client: Client)
         await db.commit()
         raise auth_error(error) from None
     assert result is not None
+    return await _sign_in(db, response, result.token, client.allow_local_owner_password)
+
+
+async def _sign_in(
+    db: DB, response: Response, token: str, allow_local_owner_password: bool
+) -> SessionOut:
     await db.flush()
-    ctx = await admin_auth.current(db, result.token, touch=False)
+    ctx = await admin_auth.current(
+        db, token, touch=False, allow_local_owner_password=allow_local_owner_password
+    )
     response.set_cookie(
         admin_auth.COOKIE,
-        result.token,
+        token,
         max_age=int(admin_auth.ABSOLUTE.total_seconds()),
         path="/",
         secure=True,
         httponly=True,
         samesite="strict",
     )
-    return _session(ctx, result.token)
+    return _session(ctx, token)
 
 
 def _session(ctx: admin_auth.Current, token: str | None) -> SessionOut:
@@ -146,6 +169,8 @@ def _session(ctx: admin_auth.Current, token: str | None) -> SessionOut:
         permissions=sorted(ctx.permissions),
         csrf_token=admin_auth.csrf_token(token),
         step_up=ctx.elevated,
+        second_factor_enabled=ctx.second_factor_enabled,
+        totp_enabled=ctx.admin.totp_secret_enc is not None,
     )
 
 
@@ -233,21 +258,26 @@ async def logout(response: Response, db: DB, ctx: Active) -> None:
 
 
 @private.post("/step-up/start")
-async def step_start(data: Password, db: DB, client: Client, ctx: Active) -> ChallengeOut:
+async def step_start(
+    data: Password, db: DB, client: Client, ctx: Active
+) -> ChallengeOut | StepUpOut:
     try:
-        return _challenge(
-            await admin_auth.begin(
-                db,
-                ctx.admin.username,
-                data.password,
-                client.ip,
-                client.rp_id,
-                active=ctx,
-            )
+        result = await admin_auth.begin(
+            db,
+            ctx.admin.username,
+            data.password,
+            client.ip,
+            client.rp_id,
+            active=ctx,
+            allow_local_owner_password=client.allow_local_owner_password,
         )
     except AuthorizationError as error:
         await db.commit()
         raise auth_error(error) from None
+    if isinstance(result, admin_auth.Challenge):
+        return _challenge(result)
+    assert result is None
+    return StepUpOut()
 
 
 @private.post("/step-up/finish", status_code=204)
@@ -335,6 +365,7 @@ async def passkey_finish(data: PasskeyEnroll, db: DB, client: Client, ctx: Eleva
         admin = await db.get_one(Admin, ctx.admin.id, with_for_update=True, populate_existing=True)
         if admin.security_version != challenge.security_version:
             raise AuthorizationError("The registration challenge has expired.")
+        first_factor = not await admin_auth.has_second_factor(db, admin)
         key = await admin_passkeys.register(
             db,
             ctx.admin.id,
@@ -347,6 +378,8 @@ async def passkey_finish(data: PasskeyEnroll, db: DB, client: Client, ctx: Eleva
     except AuthorizationError as error:
         await db.commit()
         raise auth_error(error) from None
+    if first_factor:
+        admin.security_version += 1
     await audit.log(
         db, actor=ctx.actor, action="admin.passkey_added", entity="admin", entity_id=ctx.admin.id
     )

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enable password-only sign-in for the unenrolled owner on the localhost development panel and allow two-step verification from Account Security.
+- Preserve a pending authenticator setup when a mistyped code is rejected, within the enrollment attempt limit.
 - Show owner password requirements before authenticator setup and retry short or long passwords in the terminal.
 - Added the Persian RTL web admin panel, with a self-hosted font, Jalali dates, light and dark themes and role-aware navigation.
 - Added browser workflows for receipt review, catalog and access management, and the Telegram menu and translation editor.

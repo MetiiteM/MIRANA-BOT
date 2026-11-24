@@ -11,6 +11,7 @@ import { Button, Check, Details, Dialog, Empty, ErrorNote, Field, Form, Input, L
 export function Security() {
   const cache = useQueryClient()
   const secure = useSecure()
+  const account = useSession()
   const [mode, setMode] = useState<"totp" | "recovery" | "passkey">()
   const [totp, setTotp] = useState<{ token: string; secret: string }>()
   const [codes, setCodes] = useState<string[]>()
@@ -24,9 +25,9 @@ export function Security() {
     <PageHeader title="امنیت حساب" description="روش‌های تأیید هویت، کدهای بازیابی و نشست‌های شما" />
     {success && <p role="status" className="notice">{success}</p>}
     <div className="dashboard-grid">
-      <Section title="تأیید هویت">
-        <div className="security-line"><ShieldCheck size={22} /><div><strong>برنامهٔ رمزساز</strong><p>ساخت کلید جدید برای کدهای یک‌بارمصرف</p></div><Button variant="secondary" onClick={() => setMode("totp")}>تغییر رمزساز</Button></div>
-        <div className="security-line"><KeyRound size={22} /><div><strong>کد بازیابی</strong><p>ورود هنگام دسترسی نداشتن به رمزساز یا کلید عبور</p></div><Button variant="secondary" onClick={() => setMode("recovery")}>ساخت کدهای جدید</Button></div>
+      <Section title="تأیید دومرحله‌ای" actions={<Status value={account.second_factor_enabled ? "active" : "disabled"} />}>
+        <div className="security-line"><ShieldCheck size={22} /><div><strong>برنامهٔ رمزساز</strong><p>ورود با کد شش‌رقمی یک‌بارمصرف</p></div><Button variant="secondary" onClick={() => setMode("totp")}>{account.totp_enabled ? "تغییر رمزساز" : "فعال‌کردن رمزساز"}</Button></div>
+        {account.second_factor_enabled && <div className="security-line"><KeyRound size={22} /><div><strong>کد بازیابی</strong><p>ورود هنگام دسترسی نداشتن به رمزساز یا کلید عبور</p></div><Button variant="secondary" onClick={() => setMode("recovery")}>ساخت کدهای جدید</Button></div>}
       </Section>
       <Section title="کلیدهای عبور" actions={<Button variant="secondary" onClick={() => setMode("passkey")}>افزودن کلید</Button>}>
         <ErrorNote error={keys.error} />{keys.isPending && <Loading />}
@@ -41,7 +42,7 @@ export function Security() {
         <p>آخرین فعالیت {date(item.last_seen_at)} · انقضا {date(item.expires_at)}</p>
       </div>{!item.current && <Button variant="secondary" onClick={() => setRevoke(item)}>پایان نشست</Button>}</div>)}
     </Section>
-    {mode === "totp" && <Dialog title="تغییر برنامهٔ رمزساز" onClose={close}>
+    {mode === "totp" && <Dialog title={account.totp_enabled ? "تغییر برنامهٔ رمزساز" : "فعال‌کردن برنامهٔ رمزساز"} onClose={close}>
       {totp ? <Form action="ثبت رمزساز" cancel={close} onSave={async data => {
         const code = digits(string(data, "code"))
         if (!/^\d{6}$/.test(code)) throw new Error("کد شش‌رقمی را وارد کنید.")
@@ -51,13 +52,14 @@ export function Security() {
         await Promise.all([cache.invalidateQueries({ queryKey: sessionKey }), cache.invalidateQueries({ queryKey: ["security", "sessions"] })])
       }}>
         <p>کلید زیر را به‌صورت دستی در برنامهٔ رمزساز وارد و کد شش‌رقمی آن را ثبت کنید.</p>
+        {!account.second_factor_enabled && <p>پس از فعال‌سازی، برای ورود دوباره از کد شش‌رقمی بعدی استفاده کنید.</p>}
         <code className="secret-value" dir="ltr">{totp.secret}</code>
         <Field label="کد شش‌رقمی"><Input name="code" dir="ltr" inputMode="numeric" autoComplete="one-time-code" required maxLength={6} /></Field>
       </Form> : <Form action="ساخت کلید رمزساز" cancel={close} onSave={async () => {
         const result = await secure(() => read(api.POST(path("/auth/totp/start"))))
         if (!result.token || !result.secret) throw new Error("آماده‌سازی رمزساز ناموفق بود.")
         setTotp({ token: result.token, secret: result.secret })
-      }}><p>پس از ثبت موفق کد، کلید رمزساز قبلی جایگزین می‌شود.</p></Form>}
+      }}><p>{account.totp_enabled ? "با ثبت کد، کلید رمزساز قبلی جایگزین می‌شود." : "پس از ساخت کلید، آن را به‌صورت مبتنی بر زمان به برنامهٔ رمزساز اضافه کنید."}</p></Form>}
     </Dialog>}
     {mode === "recovery" && <Dialog title="کدهای بازیابی" onClose={close}>
       {codes ? <>
@@ -76,10 +78,13 @@ export function Security() {
         const token = result.token
         const credential = await startRegistration({ optionsJSON: result.public_key as PublicKeyCredentialCreationOptionsJSON }).catch(() => { throw new Error("ثبت کلید در دستگاه انجام نشد.") })
         await secure(() => read(api.POST(path("/auth/passkeys/finish"), { body: { token, label: string(data, "label"), credential: credential as unknown as Record<string, unknown> } })))
-        await cache.invalidateQueries({ queryKey: ["security", "passkeys"] })
         setSuccess("کلید عبور ثبت شد.")
         close()
-      }}><Field label="نام کلید"><Input name="label" required maxLength={80} placeholder="مثل لپ‌تاپ کاری" /></Field></Form>
+        await Promise.all([cache.invalidateQueries({ queryKey: ["security", "passkeys"] }), cache.invalidateQueries({ queryKey: sessionKey })])
+      }}>
+        <Field label="نام کلید"><Input name="label" required maxLength={80} placeholder="مثل لپ‌تاپ کاری" /></Field>
+        {!account.second_factor_enabled && <p>پس از ثبت اولین کلید عبور، دوباره وارد پنل شوید.</p>}
+      </Form>
     </Dialog>}
     {revoke && <Dialog title="پایان نشست دیگر" onClose={() => setRevoke(undefined)}>
       <Form action="پایان نشست" danger cancel={() => setRevoke(undefined)} onSave={async () => {

@@ -41,7 +41,7 @@ from app.models import (
 from app.panels.xui.config import parse_credentials
 from app.panels.xui.driver import open_xui
 from app.payments.receipts import sanitize
-from app.services import admin_auth, admin_catalog, checkout
+from app.services import admin_auth, admin_catalog, checkout, payment_admins
 from app.services.seed import seed
 from tests.integration.test_bot_runtime import settings
 from tests.integration.test_commerce import Sessions
@@ -144,6 +144,58 @@ async def admin_case(sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> Asy
             transport=ASGITransport(app=app), base_url=ORIGIN, headers={"Origin": ORIGIN}
         ) as client:
             yield Case(app, client, clock, seeds, cipher)
+
+
+async def test_password_owner_session_is_limited_to_loopback_development(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = "https://localhost"
+    config = settings(app_environment="development", admin_origin=origin, telegram_mode="polling")
+    if config.database_url is None:
+        config = config.model_copy(
+            update={"database_url": SecretStr("postgresql+asyncpg://localhost/test")}
+        )
+    async with sessions.begin() as db:
+        await seed(db)
+        await payment_admins.bootstrap_owner(
+            db,
+            username="local-owner",
+            password=SecretStr(PASSWORD),
+            telegram_id=None,
+            cipher=SecretBox(config),
+        )
+    monkeypatch.setattr(main, "create_engine", lambda _: sessions.kw["bind"])
+    monkeypatch.setattr(main, "create_session_factory", lambda _: sessions)
+    app = main.create_app(config)
+    data = {"username": "local-owner", "password": PASSWORD}
+    login = BASE + "/auth/login/start"
+    current = BASE + "/auth/session"
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url=origin, headers={"Origin": origin}
+        ) as local:
+            result = await local.post(login, json=data)
+            assert result.status_code == 200
+            session = result.json()
+            assert session["second_factor_enabled"] is False and session["step_up"] is False
+            assert (await local.get(current)).status_code == 200
+            csrf = {"X-CSRF-Token": session["csrf_token"]}
+            step_up = await local.post(
+                BASE + "/auth/step-up/start", json={"password": PASSWORD}, headers=csrf
+            )
+            assert step_up.json() == {"step_up": True}
+            assert (await local.post(BASE + "/auth/recovery", headers=csrf)).status_code == 403
+            async with AsyncClient(
+                transport=ASGITransport(app=app, client=("192.0.2.10", 12345)),
+                base_url=origin,
+                headers={"Origin": origin},
+                cookies=local.cookies,
+            ) as nonlocal_client:
+                assert (await nonlocal_client.post(login, json=data)).status_code == 401
+                assert (await nonlocal_client.get(current)).status_code == 401
+            app.state.settings = config.model_copy(update={"app_environment": "production"})
+            assert (await local.post(login, json=data)).status_code == 401
+            assert (await local.get(current)).status_code == 401
 
 
 async def test_every_private_operation_requires_a_session_and_schema_is_protected(

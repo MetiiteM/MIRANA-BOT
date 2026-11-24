@@ -185,3 +185,7 @@
 - Run the browser acceptance test against a temporary PostgreSQL schema
   and a loopback API. Receipt approval and menu writes share the same
   services used by the Telegram bot.
+- Allow enrollment from Account Security for the first local development
+  owner. Password-only authentication is scoped to the configured localhost
+  origin and a loopback peer. Registering the first factor revokes all
+  password-only sessions for that account.

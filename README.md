@@ -215,11 +215,11 @@ npm --prefix web run build
 On the development host, open `http://localhost:<API_PORT>/` directly in your
 browser. The default port is `8000`. The address used for sign-in must match
 `ADMIN_ORIGIN` when configured. Use `botctl create-owner` if you need to create
-the first owner. Press Enter at the optional Telegram ID prompt to skip it.
-Choose a password of 12–128 characters. Add the displayed setup key as a
-time-based account in your authenticator and enter its six-digit code. Wait for
-a new code after enrollment, then sign in. Existing owner credentials work in
-the panel.
+the first owner. Choose a password of 12–128 characters. On the localhost
+development panel, sign in with that username and password and turn on
+two-step verification later from **امنیت حساب** if desired. The first time
+you enable a factor, sign in again using that factor. With a hosted admin
+origin or in production, `create-owner` includes TOTP enrollment.
 
 The panel uses the same origin for the page, fonts, API and receipt images.
 FastAPI serves the Vite build from `web/dist` by default. Set `WEB_DIST_DIR`
@@ -252,9 +252,8 @@ Remove-Item Env:MIRANA_RUN_BROWSER_TESTS
 ## Admin API
 
 Run `botctl migrate` and `botctl seed`. Create the first owner with
-`botctl create-owner` and enroll its authenticator. Wait for a fresh code
-before the first login. An owner created by `botctl payments setup` can use
-the same credentials. Start the API with `python -m app.main`.
+`botctl create-owner`. An owner created by `botctl payments setup` can also
+sign in using the enrolled credentials. Start the API with `python -m app.main`.
 
 The private API is under `/api/admin`. Use `http://localhost:<API_PORT>` as
 the development origin. Set `ADMIN_ORIGIN` to the exact HTTPS origin for
@@ -263,22 +262,24 @@ uses the ASGI peer address, so production proxy configuration must specify
 the trusted proxy before forwarding addresses or HTTPS scheme.
 
 1. Send `POST /api/admin/auth/login/start` with `username` and `password`.
-   Include the exact `Origin` header. The response offers the enrolled
-   second factors and returns a short-lived challenge token.
+   Include the exact `Origin` header. For an enrolled account, the response
+   offers the available second factors and a short-lived challenge token.
+   For an unenrolled owner on loopback development, it returns the session
+   and sets the session cookie.
 2. Send `POST /api/admin/auth/login/finish` with that token, `method` and
    either a one-time `code` or a serialized WebAuthn `credential`.
    Keep the secure session cookie. Send the response's `csrf_token` as
    `X-CSRF-Token` on authenticated writes. `GET /api/admin/auth/session`
    restores the current CSRF token after reload.
-3. Authenticate again through `/api/admin/auth/step-up/start` and
-   `/api/admin/auth/step-up/finish` to enable sensitive changes for five
-   minutes. This includes card changes, refunds, wallet adjustments, role
-   changes and security settings.
+3. Authenticate again through `/api/admin/auth/step-up/start` to enable
+   sensitive changes for five minutes. If the response contains a challenge,
+   complete it with `/api/admin/auth/step-up/finish`. This includes card
+   changes, refunds, wallet adjustments, role changes and security settings.
 4. Fetch the authenticated contract from `GET /api/admin/openapi.json`.
    List endpoints accept `offset`, `limit`, `sort=newest|oldest` and the
    resource-specific filters described in the contract.
 
-Passkey registration requires an enrolled factor and an elevated session.
+Passkey registration requires an elevated session.
 Send the options from `/api/admin/auth/passkeys/start` to
 `navigator.credentials.create()`, then submit its response to the
 `/finish` endpoint. Login uses the returned authentication options with

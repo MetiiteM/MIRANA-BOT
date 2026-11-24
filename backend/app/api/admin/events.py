@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import ColumnElement, and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.admin.deps import DB, Cookie, require, signed_in
+from app.api.admin.deps import DB, Client, Cookie, require, signed_in
 from app.core.errors import AuthorizationError
 from app.core.money import MAX_RIAL
 from app.models import AuditLog
@@ -60,6 +60,7 @@ async def _stream(
     sessions: async_sessionmaker[AsyncSession],
     cookie: str | None,
     cursor: int,
+    allow_local_owner_password: bool,
 ) -> AsyncIterator[str]:
     yield ": connected\n\n"
     for cycle in range(15):
@@ -67,7 +68,9 @@ async def _stream(
             break
         try:
             async with sessions() as db:
-                current = await admin_auth.current(db, cookie, touch=False)
+                current = await admin_auth.current(
+                    db, cookie, touch=False, allow_local_owner_password=allow_local_owner_password
+                )
                 rows = await read_events(db, current, cursor)
                 if not current.permissions.intersection({"payments.review", "jobs.read"}):
                     break
@@ -89,6 +92,7 @@ async def _stream(
 async def events(
     request: Request,
     db: DB,
+    client: Client,
     cookie: Cookie,
     current: EventsRead,
     last_event_id: Annotated[str | None, Header(max_length=19)] = None,
@@ -106,7 +110,7 @@ async def events(
     )
     factory: async_sessionmaker[AsyncSession] = request.app.state.admin_sessions
     return StreamingResponse(
-        _stream(request, factory, cookie, cursor),
+        _stream(request, factory, cookie, cursor, client.allow_local_owner_password),
         media_type="text/event-stream",
         headers={"X-Accel-Buffering": "no"},
     )

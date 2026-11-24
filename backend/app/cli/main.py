@@ -216,14 +216,27 @@ def _credentials() -> tuple[str, SecretStr, SecretStr]:
 
 
 @app.command("create-owner")
+def create_owner() -> None:
+    """Create the first owner. Local development supports enrollment from the web panel."""
+    settings = load_settings()
+    _setup_owner(settings, enroll_totp=not settings.allows_local_owner_password)
+
+
 @payments_app.command("setup")
 def payments_setup() -> None:
-    """Create the first owner with Argon2id and TOTP. Telegram binding is optional."""
-    settings = load_settings()
+    """Create the first owner with TOTP and an optional Telegram binding."""
+    _setup_owner(load_settings(), enroll_totp=True)
+
+
+def _setup_owner(settings: Settings, *, enroll_totp: bool) -> None:
     username = typer.prompt("Owner username").strip()
-    telegram_id = typer.prompt("Owner Telegram numeric ID (0 to skip)", type=int, default=0)
+    telegram_id = (
+        typer.prompt("Owner Telegram numeric ID (0 to skip)", type=int, default=0) or None
+        if enroll_totp
+        else None
+    )
     try:
-        payment_admins.validate_owner_identity(username, telegram_id or None)
+        payment_admins.validate_owner_identity(username, telegram_id)
     except InvalidOperation as error:
         fail(str(error))
     while True:
@@ -240,17 +253,21 @@ def payments_setup() -> None:
             break
     if typer.prompt("Create this owner account? 1 yes / 2 no", default="2") != "1":
         return
-    secret = SecretStr(pyotp.random_base32())
-    typer.echo("Add this key to your authenticator as a time-based account (TOTP).")
-    typer.echo(secret.get_secret_value())
-    code = SecretStr(typer.prompt("6-digit code from your authenticator", hide_input=True).strip())
+    secret, code = None, None
+    if enroll_totp:
+        secret = SecretStr(pyotp.random_base32())
+        typer.echo("Add this key to your authenticator as a time-based account (TOTP).")
+        typer.echo(secret.get_secret_value())
+        code = SecretStr(
+            typer.prompt("6-digit code from your authenticator", hide_input=True).strip()
+        )
 
     async def register(session: AsyncSession, cipher: SecretBox) -> int:
         return await payment_admins.bootstrap_owner(
             session,
             username=username,
             password=password,
-            telegram_id=telegram_id or None,
+            telegram_id=telegram_id,
             seed=secret,
             code=code,
             cipher=cipher,
@@ -258,6 +275,10 @@ def payments_setup() -> None:
 
     admin_id = _payment_transaction(settings, register)
     typer.echo(f"Created administrator {admin_id}.")
+    if not enroll_totp:
+        typer.echo(
+            "Sign in to the local web panel and manage two-step verification in Account Security."
+        )
     if telegram_id:
         typer.echo("Open a private chat with the bot and send /start to receive receipt reviews.")
 

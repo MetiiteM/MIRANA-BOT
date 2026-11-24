@@ -25,6 +25,7 @@ class AdminRequest:
     rp_id: str
     ip: str
     cipher: SecretBox
+    allow_local_owner_password: bool
 
 
 def requirements(request: Request) -> AdminRequest:
@@ -60,7 +61,13 @@ def requirements(request: Request) -> AdminRequest:
         cipher = SecretBox(settings)
     except ConfigurationError:
         raise HTTPException(503, "Administrator security configuration is unavailable.") from None
-    return AdminRequest(origin, host, str(ip) if ip else "", cipher)
+    allow_local = (
+        settings.allows_local_owner_password
+        and ip is not None
+        and ip.is_loopback
+        and request.url.hostname == host
+    )
+    return AdminRequest(origin, host, str(ip) if ip else "", cipher, allow_local)
 
 
 async def session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -84,7 +91,12 @@ def auth_error(error: AuthorizationError) -> HTTPException:
 async def signed_in(request: Request, db: DB, client: Client, cookie: Cookie) -> admin_auth.Current:
     try:
         # The browser reconnects the event stream even without user activity.
-        result = await admin_auth.current(db, cookie, touch=request.url.path != PREFIX + "/events")
+        result = await admin_auth.current(
+            db,
+            cookie,
+            touch=request.url.path != PREFIX + "/events",
+            allow_local_owner_password=client.allow_local_owner_password,
+        )
     except AuthorizationError as error:
         raise auth_error(error) from None
     if request.method not in {"GET", "HEAD", "OPTIONS"}:

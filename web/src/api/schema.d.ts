@@ -1930,6 +1930,10 @@ export interface components {
             csrf_token: string;
             /** Step Up */
             step_up: boolean;
+            /** Second Factor Enabled */
+            second_factor_enabled: boolean;
+            /** Totp Enabled */
+            totp_enabled: boolean;
         };
         /** SettingOut */
         SettingOut: {
@@ -1942,6 +1946,15 @@ export interface components {
         /** SettingValue */
         SettingValue: {
             value: components["schemas"]["JsonValue"];
+        };
+        /** StepUpOut */
+        StepUpOut: {
+            /**
+             * Step Up
+             * @default true
+             * @constant
+             */
+            step_up: true;
         };
         /** TextOut */
         TextOut: {
@@ -2092,7 +2105,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChallengeOut"];
+                    "application/json": components["schemas"]["ChallengeOut"] | components["schemas"]["SessionOut"];
                 };
             };
             /** @description Validation Error */
@@ -2245,7 +2258,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChallengeOut"];
+                    "application/json": components["schemas"]["ChallengeOut"] | components["schemas"]["StepUpOut"];
                 };
             };
             /** @description Validation Error */

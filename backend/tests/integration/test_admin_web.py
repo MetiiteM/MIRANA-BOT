@@ -19,7 +19,7 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Admin, AdminRecoveryCode, BankCard, Payment, Role, User, WalletEntry
 from app.payments.receipts import sanitize
-from app.services import admin_auth, checkout
+from app.services import admin_auth, checkout, payment_admins
 from app.services.bot_content import Audience, load_menu
 from app.services.seed import seed
 from tests.integration.test_bot_runtime import settings
@@ -61,6 +61,13 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
     image = await sanitize(sample_image("maroon"))
     async with sessions.begin() as db:
         await seed(db)
+        await payment_admins.bootstrap_owner(
+            db,
+            username="browser-bootstrap",
+            password=SecretStr(password),
+            telegram_id=None,
+            cipher=cipher,
+        )
         role = await db.scalar(select(Role).where(Role.key == "owner"))
         assert role is not None
         owner = Admin(
@@ -125,7 +132,7 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
                 "MIRANA_E2E_RECEIPT": receipt_path,
             },
         )
-        assert await asyncio.wait_for(proc.wait(), timeout=110) == 0
+        assert await asyncio.wait_for(proc.wait(), timeout=165) == 0
     finally:
         if proc is not None and proc.returncode is None:
             with suppress(ProcessLookupError):

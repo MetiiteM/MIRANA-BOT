@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     postgres_bin_dir: Path | None = None
     tesseract_path: Path | None = None
 
+    @property
+    def allows_local_owner_password(self) -> bool:
+        return self.app_environment == "development" and (
+            self.admin_origin is None or self.admin_origin.host == "localhost"
+        )
+
     @field_validator("admin_origin")
     @classmethod
     def validate_admin_origin(cls, url: HttpUrl | None) -> HttpUrl | None:

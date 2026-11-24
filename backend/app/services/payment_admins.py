@@ -77,15 +77,19 @@ async def bootstrap_owner(
     username: str,
     password: SecretStr,
     telegram_id: int | None,
-    seed: SecretStr,
-    code: SecretStr,
     cipher: SecretBox,
+    seed: SecretStr | None = None,
+    code: SecretStr | None = None,
 ) -> int:
     validate_owner_identity(username, telegram_id)
     validate_owner_password(password)
-    counter = totp_counter(seed.get_secret_value(), code.get_secret_value(), datetime.now(UTC))
-    if counter is None:
-        raise AuthorizationError("Enter a valid authenticator code.")
+    counter = None
+    if seed is not None or code is not None:
+        if seed is None or code is None:
+            raise AuthorizationError("Enter a valid authenticator code.")
+        counter = totp_counter(seed.get_secret_value(), code.get_secret_value(), datetime.now(UTC))
+        if counter is None:
+            raise AuthorizationError("Enter a valid authenticator code.")
     await lock_key(session, "admin", "bootstrap")
     if await session.scalar(select(Admin.id).limit(1)) is not None:
         raise AuthorizationError("An administrator account already exists.")
@@ -97,7 +101,7 @@ async def bootstrap_owner(
         password_hash=await hash_password(password),
         role_id=role.id,
         telegram_id=telegram_id,
-        totp_secret_enc=cipher.encrypt(seed),
+        totp_secret_enc=cipher.encrypt(seed) if seed is not None else None,
         totp_last_counter=counter,
     )
     session.add(admin)
