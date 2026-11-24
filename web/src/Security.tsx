@@ -2,18 +2,33 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser"
 import { Fingerprint, KeyRound, Laptop, ShieldCheck } from "lucide-react"
 import { useState } from "react"
-import { api, path, read, type Model } from "./api/client"
+import { api, ApiError, path, read, type Model } from "./api/client"
 import { can, sessionKey, useSecure, useSession } from "./auth"
 import { date, digits, num, optionalInteger, integer, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { Button, Check, Details, Dialog, Empty, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Status, usePagination } from "./ui"
+
+function AuthenticatorQr({ rows }: { rows: string[] }) {
+  const modules = []
+  for (const [y, row] of rows.entries()) {
+    for (let x = 0; x < row.length; x += 1) {
+      if (row[x] === "1") modules.push(`M${x} ${y}h1v1h-1z`)
+    }
+  }
+  const size = rows.length
+  return <svg className="totp-qr" viewBox={`0 0 ${size} ${size}`} width={size} height={size}
+    role="img" aria-label="QR راه‌اندازی رمزساز" shapeRendering="crispEdges">
+    <rect width={size} height={size} fill="#fff" />
+    <path d={modules.join("")} fill="#000" />
+  </svg>
+}
 
 export function Security() {
   const cache = useQueryClient()
   const secure = useSecure()
   const account = useSession()
   const [mode, setMode] = useState<"totp" | "recovery" | "passkey">()
-  const [totp, setTotp] = useState<{ token: string; secret: string }>()
+  const [totp, setTotp] = useState<Model<"TotpSetupOut">>()
   const [codes, setCodes] = useState<string[]>()
   const [success, setSuccess] = useState("")
   const [revoke, setRevoke] = useState<Model<"DeviceSessionOut">>()
@@ -43,23 +58,36 @@ export function Security() {
       </div>{!item.current && <Button variant="secondary" onClick={() => setRevoke(item)}>پایان نشست</Button>}</div>)}
     </Section>
     {mode === "totp" && <Dialog title={account.totp_enabled ? "تغییر برنامهٔ رمزساز" : "فعال‌کردن برنامهٔ رمزساز"} onClose={close}>
-      {totp ? <Form action="ثبت رمزساز" cancel={close} onSave={async data => {
+      {totp ? <Form key={totp.token} action="ثبت رمزساز" cancel={close} onSave={async data => {
         const code = digits(string(data, "code"))
         if (!/^\d{6}$/.test(code)) throw new Error("کد شش‌رقمی را وارد کنید.")
-        await secure(() => read(api.POST(path("/auth/totp/finish"), { body: { token: totp.token, code } })))
+        try {
+          await secure(() => read(api.POST(path("/auth/totp/finish"), { body: { token: totp.token, code } })))
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 400) {
+            throw new Error("کد با این رمزساز هم‌خوانی ندارد. کد تازهٔ حساب میرانا را وارد کنید.", { cause: error })
+          }
+          if (error instanceof ApiError && error.status === 410) {
+            throw new Error("مهلت راه‌اندازی تمام شد. «ساخت کلید تازه» را بزنید و QR جدید را اسکن کنید.", { cause: error })
+          }
+          throw error
+        }
         close()
         setSuccess("رمزساز جدید فعال شد.")
         await Promise.all([cache.invalidateQueries({ queryKey: sessionKey }), cache.invalidateQueries({ queryKey: ["security", "sessions"] })])
       }}>
-        <p>کلید زیر را به‌صورت دستی در برنامهٔ رمزساز وارد و کد شش‌رقمی آن را ثبت کنید.</p>
+        <p>در برنامهٔ رمزساز گزینهٔ اسکن QR را بزنید و سپس کد شش‌رقمی حساب میرانا را وارد کنید.</p>
+        <AuthenticatorQr rows={totp.qr_rows} />
+        <details>
+          <summary>ورود دستی کلید</summary>
+          <code className="secret-value" dir="ltr">{totp.secret}</code>
+        </details>
         {!account.second_factor_enabled && <p>پس از فعال‌سازی، برای ورود دوباره از کد شش‌رقمی بعدی استفاده کنید.</p>}
-        <code className="secret-value" dir="ltr">{totp.secret}</code>
         <Field label="کد شش‌رقمی"><Input name="code" dir="ltr" inputMode="numeric" autoComplete="one-time-code" required maxLength={6} /></Field>
+        <div><Button variant="ghost" onClick={() => setTotp(undefined)}>ساخت کلید تازه</Button></div>
       </Form> : <Form action="ساخت کلید رمزساز" cancel={close} onSave={async () => {
-        const result = await secure(() => read(api.POST(path("/auth/totp/start"))))
-        if (!result.token || !result.secret) throw new Error("آماده‌سازی رمزساز ناموفق بود.")
-        setTotp({ token: result.token, secret: result.secret })
-      }}><p>{account.totp_enabled ? "با ثبت کد، کلید رمزساز قبلی جایگزین می‌شود." : "پس از ساخت کلید، آن را به‌صورت مبتنی بر زمان به برنامهٔ رمزساز اضافه کنید."}</p></Form>}
+        setTotp(await secure(() => read(api.POST(path("/auth/totp/start")))))
+      }}><p>{account.totp_enabled ? "با ثبت کد، کلید رمزساز قبلی جایگزین می‌شود." : "با ساخت کلید، QR راه‌اندازی در همین پنجره نمایش داده می‌شود."}</p></Form>}
     </Dialog>}
     {mode === "recovery" && <Dialog title="کدهای بازیابی" onClose={close}>
       {codes ? <>

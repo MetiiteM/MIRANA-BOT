@@ -243,6 +243,9 @@ On a loopback request to the localhost development panel, an unenrolled
 owner can sign in and confirm sensitive changes with their password.
 Registering the first factor from Account Security revokes existing
 password-only sessions. Recovery codes are available after a factor is enrolled.
+The panel generates each authenticator setup QR locally from the time-based
+provisioning format and offers manual key entry. A new setup replaces the
+pending setup in that session.
 
 Phase 8 serves the Persian management interface at `/` with the admin API
 and assets on the same origin. The interface links to role-authorized

@@ -189,3 +189,6 @@
   owner. Password-only authentication is scoped to the configured localhost
   origin and a loopback peer. Registering the first factor revokes all
   password-only sessions for that account.
+- Return the authenticator QR modules in the private setup response and render
+  them in the browser. Keep the provisioning secret out of URLs and retain the
+  existing content security policy.

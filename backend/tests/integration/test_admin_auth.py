@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import cbor2
+import cv2
+import numpy as np
 import pyotp
 import pytest
 import pytest_asyncio
@@ -308,8 +310,28 @@ async def test_step_up_recovery_single_use_and_totp_replacement(admin_case: Case
     assert response.status_code == 200
     codes = response.json()["codes"]
     assert len(codes) == 10 and len(set(codes)) == 10
+    old_setup = await case.client.post(BASE + "/auth/totp/start", headers=headers)
+    case.clock.now += timedelta(minutes=3)
+    expired = await case.client.post(
+        BASE + "/auth/totp/finish",
+        headers=headers,
+        json={"token": old_setup.json()["token"], "code": "000000"},
+    )
+    assert expired.status_code == 410
     start = await case.client.post(BASE + "/auth/totp/start", headers=headers)
-    replacement = start.json()["secret"]
+    assert start.status_code == 200 and start.headers["cache-control"] == "no-store"
+    setup_payload = start.json()
+    replacement = setup_payload["secret"]
+    modules = np.array(
+        [[0 if cell == "1" else 255 for cell in row] for row in setup_payload["qr_rows"]],
+        dtype=np.uint8,
+    )
+    pixels = np.repeat(np.repeat(modules, 8, axis=0), 8, axis=1)
+    provisioning_uri, _, _ = cv2.QRCodeDetector().detectAndDecode(pixels)
+    provisioned = pyotp.parse_uri(provisioning_uri)
+    assert isinstance(provisioned, pyotp.TOTP)
+    assert provisioned.secret == replacement
+    assert provisioned.name == "owner" and provisioned.issuer == "Mirana Bot"
     done = await case.client.post(
         BASE + "/auth/totp/finish",
         headers=headers,

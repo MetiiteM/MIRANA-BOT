@@ -1,3 +1,4 @@
+from asyncio import to_thread
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -16,6 +17,7 @@ from app.api.admin.deps import (
     requirements,
     signed_in,
 )
+from app.core.admin_credentials import totp_qr_rows
 from app.core.errors import AuthorizationError
 from app.jobs import queue
 from app.models import Admin, AdminPasskey, AdminSession
@@ -90,6 +92,12 @@ class PasskeyEnroll(Input):
 class TotpEnroll(Input):
     token: Annotated[str, Field(min_length=43, max_length=43)]
     code: Annotated[SecretStr, Field(min_length=6, max_length=6)]
+
+
+class TotpSetupOut(BaseModel):
+    token: str
+    secret: str
+    qr_rows: list[str]
 
 
 def _challenge(challenge: admin_auth.Challenge) -> ChallengeOut:
@@ -301,9 +309,10 @@ async def step_finish(data: Answer, db: DB, client: Client, ctx: Active) -> None
 
 
 @private.post("/totp/start")
-async def totp_start(db: DB, client: Client, ctx: Elevated) -> dict[str, str]:
+async def totp_start(db: DB, client: Client, ctx: Elevated) -> TotpSetupOut:
     token, secret = await admin_auth.begin_totp(db, ctx, client.ip, client.cipher)
-    return {"token": token, "secret": secret}
+    qr_rows = await to_thread(totp_qr_rows, secret, ctx.admin.username)
+    return TotpSetupOut(token=token, secret=secret, qr_rows=qr_rows)
 
 
 @private.post("/totp/finish", status_code=204)
@@ -312,7 +321,11 @@ async def totp_finish(data: TotpEnroll, db: DB, client: Client, ctx: Elevated) -
         await admin_auth.finish_totp(db, ctx, client.ip, data.token, data.code, client.cipher)
     except AuthorizationError as error:
         await db.commit()
-        raise auth_error(error) from None
+        if isinstance(error, admin_auth.InvalidTotpCode):
+            raise HTTPException(400, "Authenticator code did not match.") from None
+        if isinstance(error, admin_auth.Limited):
+            raise auth_error(error) from None
+        raise HTTPException(410, "Authenticator setup expired.") from None
 
 
 @private.post("/recovery")

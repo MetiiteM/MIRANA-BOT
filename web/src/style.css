@@ -237,6 +237,7 @@ td time { display: inline-block; }
 .preview-audience { padding: 0 15px 11px; }
 .text-preview { display: block; min-width: 140px; max-inline-size: 600px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .setting-key { display: block; font-size: .72rem; }
+.totp-qr { display: block; width: min(100%, 236px); height: auto; margin-inline: auto; border: 1px solid var(--line); border-radius: 8px; }
 .secret-value { display: block; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 8px; text-align: center; }
 .recovery-codes, .permission-summary { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; }
 .recovery-codes li, .permission-summary li { padding: 5px 8px; border-radius: 7px; background: var(--surface-soft); }

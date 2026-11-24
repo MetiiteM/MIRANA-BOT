@@ -1980,6 +1980,15 @@ export interface components {
              */
             code: string;
         };
+        /** TotpSetupOut */
+        TotpSetupOut: {
+            /** Token */
+            token: string;
+            /** Secret */
+            secret: string;
+            /** Qr Rows */
+            qr_rows: string[];
+        };
         /** UserOut */
         UserOut: {
             /** Id */
@@ -2318,9 +2327,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["TotpSetupOut"];
                 };
             };
         };

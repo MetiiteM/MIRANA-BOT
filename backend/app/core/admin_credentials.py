@@ -4,6 +4,7 @@ from functools import cache
 from secrets import token_urlsafe
 
 import pyotp
+import qrcode  # type: ignore[import-untyped]
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from pydantic import SecretStr
@@ -30,6 +31,13 @@ async def hash_password(password: SecretStr) -> str:
 
 async def verify_password(password: SecretStr, digest: str | None) -> bool:
     return await asyncio.to_thread(_check_password, password.get_secret_value(), digest)
+
+
+def totp_qr_rows(secret: str, username: str) -> list[str]:
+    uri = pyotp.TOTP(secret).provisioning_uri(name=username, issuer_name="Mirana Bot")
+    qr = qrcode.QRCode(border=4)
+    qr.add_data(uri)
+    return ["".join("1" if module else "0" for module in row) for row in qr.get_matrix()]
 
 
 def totp_counter(seed: str, code: str, now: datetime) -> int | None:

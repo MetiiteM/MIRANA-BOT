@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Show a scannable QR and manual key for authenticator setup. Distinguish an invalid code from an expired setup in the web panel.
 - Enable password-only sign-in for the unenrolled owner on the localhost development panel and allow two-step verification from Account Security.
 - Preserve a pending authenticator setup when a mistyped code is rejected, within the enrollment attempt limit.
 - Show owner password requirements before authenticator setup and retry short or long passwords in the terminal.

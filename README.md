@@ -217,9 +217,11 @@ browser. The default port is `8000`. The address used for sign-in must match
 `ADMIN_ORIGIN` when configured. Use `botctl create-owner` if you need to create
 the first owner. Choose a password of 12–128 characters. On the localhost
 development panel, sign in with that username and password and turn on
-two-step verification later from **امنیت حساب** if desired. The first time
-you enable a factor, sign in again using that factor. With a hosted admin
-origin or in production, `create-owner` includes TOTP enrollment.
+two-step verification later from **امنیت حساب** if desired. Scan the setup QR
+with your authenticator, or open the manual key option, then enter the current
+six-digit code. The first time you enable a factor, sign in again using that
+factor. With a hosted admin origin or in production, `create-owner` includes
+TOTP enrollment.
 
 The panel uses the same origin for the page, fonts, API and receipt images.
 FastAPI serves the Vite build from `web/dist` by default. Set `WEB_DIST_DIR`

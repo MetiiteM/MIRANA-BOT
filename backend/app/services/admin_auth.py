@@ -43,6 +43,10 @@ class Limited(AuthorizationError):
     pass
 
 
+class InvalidTotpCode(AuthorizationError):
+    pass
+
+
 def digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -444,6 +448,12 @@ async def begin_totp(
     client_ip: str,
     cipher: SecretBox,
 ) -> tuple[str, str]:
+    await db.execute(
+        delete(AdminChallenge).where(
+            AdminChallenge.session_hash == active.session.token_hash,
+            AdminChallenge.purpose == "totp_setup",
+        )
+    )
     secret = pyotp.random_base32()
     token, _ = await issue(
         db,
@@ -480,7 +490,7 @@ async def finish_totp(
         seed.get_secret_value(), code.get_secret_value(), await queue.database_now(db)
     )
     if counter is None:
-        raise AuthorizationError("Invalid authenticator code.")
+        raise InvalidTotpCode("Invalid authenticator code.")
     admin = await db.get_one(Admin, active.admin.id, with_for_update=True, populate_existing=True)
     if admin.security_version != row.security_version:
         raise AuthorizationError("The enrollment challenge has expired.")
