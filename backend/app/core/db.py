@@ -1,7 +1,7 @@
 import asyncio
 
 from asyncpg import PostgresError  # type: ignore[import-untyped]
-from sqlalchemy import MetaData, make_url, text
+from sqlalchemy import MetaData, func, make_url, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -49,6 +49,12 @@ def create_engine(settings: Settings, *, pooled: bool = True) -> AsyncEngine:
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def lock_key(session: AsyncSession, namespace: str, key: str) -> None:
+    await session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"{namespace}:{key}", 0)))
+    )
 
 
 async def database_is_ready(engine: AsyncEngine) -> bool:

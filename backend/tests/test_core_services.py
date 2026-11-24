@@ -1,0 +1,48 @@
+import pytest
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
+
+from app.core.config import Settings
+from app.core.errors import ConfigurationError, InvalidOperation, SecretDecryptionError
+from app.core.money import format_money, require_amount
+from app.core.security import SecretBox
+from app.services.audit import sanitize
+
+
+def test_encryption_roundtrip_and_wrong_key() -> None:
+    with pytest.raises(ConfigurationError):
+        SecretBox(Settings())
+    key = SecretStr(Fernet.generate_key().decode("ascii"))
+    box = SecretBox(Settings(app_encryption_key=key))
+    plain = SecretStr("sample text")
+    ciphertext = box.encrypt(plain)
+    assert ciphertext != box.encrypt(plain)
+    assert "sample text" not in ciphertext
+    assert box.decrypt(ciphertext) == plain
+
+    other = SecretBox(Settings(app_encryption_key=SecretStr(Fernet.generate_key().decode("ascii"))))
+    with pytest.raises(SecretDecryptionError):
+        other.decrypt(ciphertext)
+
+
+def test_exact_rial_and_toman_formatting() -> None:
+    assert format_money(123456, "rial", label="IRR") == "123,456 IRR"
+    assert format_money(-123456, "toman") == "-12,345.6"
+    assert format_money(10, "toman") == "1"
+    with pytest.raises(InvalidOperation):
+        require_amount(True)
+    with pytest.raises(InvalidOperation):
+        require_amount(2**63)
+
+
+def test_audit_redaction_applies_recursively() -> None:
+    value = {
+        "name": "Sample",
+        "credentials_enc": "opaque text",
+        "children": [{"card_number": "synthetic"}],
+    }
+    assert sanitize(value) == {
+        "name": "Sample",
+        "credentials_enc": "[REDACTED]",
+        "children": [{"card_number": "[REDACTED]"}],
+    }

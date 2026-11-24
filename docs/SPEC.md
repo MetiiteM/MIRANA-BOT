@@ -156,6 +156,13 @@ Card-to-card is provider #1. Crypto and gateways plug in later without touching 
 ## 11. Wallet & ledger
 Append-only `wallet_ledger`; deposits, purchases, refunds, admin adjustments (step-up auth + reason + audit), referral rewards. `balance_cached` verified nightly; mismatch raises an alert. All operations idempotent with unique `idempotency_key`.
 
+Phase 1 derives the balance from the ledger under a user row lock, then updates
+the cached balance in the same transaction. The database rejects changes to
+posted ledger entries. The Phase 1 worker commits database effects with job
+completion and recovers expired leases with backoff. Handlers that call an
+outside system must use that system's idempotency mechanism or a stable
+operation identity.
+
 ## 12. Web admin panel
 **Pages:** Dashboard (sales, revenue, active services, pending payments, panel health, errors) · Orders · Payments & receipt review queue · Users (profile, services, wallet, notes, block) · Plans & locations · Panels/servers (add, health, resync) · **Bot builder** (menu tree editor, texts/translations, welcome/rules/guides, preview) · Discounts & referrals · Broadcasts (segments, scheduling, progress) · Tickets · Jobs/queue monitor · Audit log · Settings (business rules, payment policy, cards, notifications, maintenance mode) · Admins & roles · Security (my passkeys, TOTP, sessions, recovery codes) · Backups.
 **Auth:** Argon2id password; mandatory second factor (TOTP and/or Passkey); recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; step-up re-auth for dangerous actions; every sensitive change audited.

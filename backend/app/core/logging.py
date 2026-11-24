@@ -20,6 +20,14 @@ _SECRET_FIELD = re.compile(
 _CARD_NUMBER = re.compile(r"(?<!\d)(?:\d[ -]?){15}\d(?!\d)")
 
 
+def redact_text(message: str) -> str:
+    message = TOKEN_PATTERN.sub("[REDACTED]", message)
+    message = _URL_CREDENTIALS.sub(r"\1[REDACTED]@", message)
+    message = _AUTH_HEADER.sub("[REDACTED]", message)
+    message = _SECRET_FIELD.sub(r"\1[REDACTED]", message)
+    return _CARD_NUMBER.sub("[REDACTED]", message)
+
+
 class JsonFormatter(logging.Formatter):
     def __init__(self, settings: Settings) -> None:
         super().__init__()
@@ -31,18 +39,15 @@ class JsonFormatter(logging.Formatter):
                 password = urlsplit(value).password
                 if password:
                     secrets.update((password, unquote(password)))
-        if settings.telegram_bot_token is not None:
-            secrets.add(settings.telegram_bot_token.get_secret_value())
+        for secret in (settings.telegram_bot_token, settings.app_encryption_key):
+            if secret is not None:
+                secrets.add(secret.get_secret_value())
         self.secrets = sorted(secrets, key=len, reverse=True)
 
     def redact(self, message: str) -> str:
         for secret in self.secrets:
             message = message.replace(secret, "[REDACTED]")
-        message = TOKEN_PATTERN.sub("[REDACTED]", message)
-        message = _URL_CREDENTIALS.sub(r"\1[REDACTED]@", message)
-        message = _AUTH_HEADER.sub("[REDACTED]", message)
-        message = _SECRET_FIELD.sub(r"\1[REDACTED]", message)
-        return _CARD_NUMBER.sub("[REDACTED]", message)
+        return redact_text(message)
 
     def format(self, record: logging.LogRecord) -> str:
         payload = {

@@ -11,3 +11,24 @@
 - Direct Python dependencies are pinned in `pyproject.toml`. The check script
   audits the dependencies installed in the active development environment.
   Frontend checks begin when the frontend has a package manifest.
+
+## Phase 1
+
+- Ledger writes acquire a transaction-scoped lock on the idempotency key and
+  a row lock on the user. The transaction calculates balance from the ledger
+  and updates the cache. PostgreSQL guards the ledger and audit tables against
+  direct updates, deletes and truncation.
+- Each settings write gets a new database revision. Readers check the
+  revision before reusing a validated cache entry, so a committed change is
+  visible across processes. Runtime settings contain business options and
+  `APP_ENCRYPTION_KEY` stays in the environment.
+- A job claim has a lease and an opaque token. While an active handler runs,
+  its transaction locks the job row. Database effects and completion commit
+  together. External effects in future handlers need their own idempotency.
+  Expired claims back off, failed jobs stop at their attempt limit, and
+  periodic jobs are deduplicated by schedule key and UTC slot. Schedulers
+  enqueue the current slot after downtime.
+- `botctl seed` inserts missing defaults and retains operator edits. It seeds
+  roles without an admin account. Receipt review defaults to assisted, with a
+  30-minute payment window and an initial 1–999 Rial tail range. Persian and
+  Toman are the starting display defaults.

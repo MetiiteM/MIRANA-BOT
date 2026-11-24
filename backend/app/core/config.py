@@ -1,7 +1,9 @@
 import re
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
+from cryptography.fernet import Fernet
 from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
@@ -20,6 +22,7 @@ class Settings(BaseSettings):
     )
 
     database_url: SecretStr | None = None
+    app_encryption_key: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_proxy_url: SecretStr | None = None
     telegram_api_base_url: HttpUrl = HttpUrl("https://api.telegram.org")
@@ -51,13 +54,21 @@ class Settings(BaseSettings):
             raise ValueError("Use a Telegram Bot API token")
         return value
 
+    @field_validator("app_encryption_key")
+    @classmethod
+    def validate_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            try:
+                Fernet(value.get_secret_value())
+            except ValueError:
+                raise ValueError("Use a valid Fernet key for APP_ENCRYPTION_KEY") from None
+        return value
+
     @field_validator("telegram_proxy_url")
     @classmethod
     def validate_proxy(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None:
             return None
-
-        from urllib.parse import urlsplit
 
         try:
             url = urlsplit(value.get_secret_value())

@@ -11,11 +11,12 @@ from dotenv import set_key
 from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings
-from app.core.db import DATABASE_ERRORS
+from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
 from app.core.doctor import run_doctor
 from app.core.errors import ConfigurationError
 from app.core.logging import configure_logging
 from app.core.telegram import check_telegram
+from app.services.seed import seed as seed_defaults
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
 config_app = typer.Typer(no_args_is_help=True)
@@ -24,6 +25,7 @@ app.add_typer(config_app, name="config", help="Inspect and edit local environmen
 
 class SettingKey(StrEnum):
     DATABASE_URL = "DATABASE_URL"
+    APP_ENCRYPTION_KEY = "APP_ENCRYPTION_KEY"
     TELEGRAM_BOT_TOKEN = "TELEGRAM_BOT_TOKEN"
     TELEGRAM_PROXY_URL = "TELEGRAM_PROXY_URL"
     TELEGRAM_API_BASE_URL = "TELEGRAM_API_BASE_URL"
@@ -69,6 +71,28 @@ def migrate() -> None:
     typer.echo("Database is at the latest migration revision.")
 
 
+async def _seed(settings: Settings) -> bool:
+    engine = create_engine(settings, pooled=False)
+    try:
+        async with create_session_factory(engine).begin() as session:
+            return await seed_defaults(session)
+    finally:
+        await engine.dispose()
+
+
+@app.command()
+def seed() -> None:
+    """Install missing defaults in the migrated database."""
+    settings = load_settings()
+    configure_logging(settings)
+    seed_errors = (ConfigurationError,) + DATABASE_ERRORS
+    try:
+        changed = asyncio.run(_seed(settings))
+    except seed_errors as error:
+        fail(f"Seed failed ({type(error).__name__}). Check PostgreSQL and run botctl migrate.")
+    typer.echo("Installed missing defaults." if changed else "Defaults already present.")
+
+
 @config_app.command("get")
 def get_config(key: SettingKey) -> None:
     """Read one setting. Secret settings only show whether they are set."""
@@ -89,6 +113,7 @@ def set_config(key: SettingKey) -> None:
     field = key.value.lower()
     secret = key in {
         SettingKey.DATABASE_URL,
+        SettingKey.APP_ENCRYPTION_KEY,
         SettingKey.TELEGRAM_BOT_TOKEN,
         SettingKey.TELEGRAM_PROXY_URL,
     }

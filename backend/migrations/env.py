@@ -3,6 +3,7 @@ import asyncio
 from alembic import context
 from sqlalchemy.engine import Connection, make_url
 
+import app.models  # noqa: F401
 from app.core.config import Settings
 from app.core.db import Base, create_engine
 from app.core.errors import ConfigurationError
@@ -37,8 +38,10 @@ async def run_migrations_online(settings: Settings) -> None:
         await engine.dispose()
 
 
-settings = Settings()
-if context.is_offline_mode():
-    run_migrations_offline(settings)
+existing_connection = context.config.attributes.get("connection")
+if isinstance(existing_connection, Connection):
+    run_migrations(existing_connection)
+elif context.is_offline_mode():
+    run_migrations_offline(Settings())
 else:
-    asyncio.run(run_migrations_online(settings))
+    asyncio.run(run_migrations_online(Settings()))

@@ -1,7 +1,7 @@
 # Mirana Bot
 
-Mirana Bot is a Telegram VPN storefront with a web admin panel. Phase 0 provides
-the API and worker entry points, PostgreSQL configuration, and `botctl`.
+Mirana Bot is a Telegram VPN storefront with a web admin panel. Phases 0 and 1
+provide the API, PostgreSQL schema, wallet ledger, worker queue, and `botctl`.
 
 ## Local setup
 
@@ -39,6 +39,7 @@ connects directly by default and uses `TELEGRAM_PROXY_URL` only when configured.
 ```text
 python scripts/doctor.py
 botctl migrate
+botctl seed
 botctl telegram-test
 python -m app.main
 ```
@@ -55,16 +56,23 @@ python -m app.jobs.worker
 python scripts/check.py
 ```
 
-The worker waits for shutdown. Phase 1 adds job processing. The check script
-runs Ruff, strict mypy, tests, and the Python dependency audit. The audit needs
-network access. Frontend checks run once `web/package.json` exists.
+The worker polls PostgreSQL and recovers expired claims. Later phases register
+the handlers for orders, provisioning, notifications, and other business jobs.
+Press Ctrl+C for a graceful stop.
+
+Set `TEST_DATABASE_URL` in `.env` to a separate PostgreSQL database before
+running the integration tests. Its role needs permission to create schemas.
+Each test creates and removes a temporary schema in that database. The check
+script runs Ruff, strict mypy, tests, and the Python dependency audit. The audit
+needs network access. Frontend checks run once `web/package.json` exists.
 
 `botctl config get LOG_LEVEL` shows a non-secret setting. `botctl config get
 TELEGRAM_BOT_TOKEN` reports whether the token is set. `botctl config set
 TELEGRAM_BOT_TOKEN` prompts without echo and writes to `.env`. Start a new API
-or worker process to load changes. To verify the base migration can be reversed,
-run `python -m alembic downgrade base` and then `botctl migrate` on the Phase 0
-development database.
+or worker process to load changes. Set a Fernet key as `APP_ENCRYPTION_KEY`
+before storing encrypted credentials. Keep that key with the environment's
+secrets. The integration suite verifies migration downgrade and upgrade in a
+temporary schema. Downgrading `0002_core` drops the Phase 1 tables and their data.
 
 The doctor also checks Node LTS, Git, and Tesseract with Persian language data.
 Set `POSTGRES_BIN_DIR` or `TESSERACT_PATH` when those tools are outside `PATH`.

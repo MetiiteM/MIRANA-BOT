@@ -1,26 +1,105 @@
 import asyncio
 import logging
+import signal
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from uuid import uuid4
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.logging import configure_logging
+from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
+from app.core.logging import configure_logging, correlation_id
+from app.jobs import queue
+from app.jobs.schedules import PeriodicJob, schedule_due
+from app.models import Job
 
 logger = logging.getLogger(__name__)
+Handler = Callable[[AsyncSession, Job], Awaitable[None]]
 
 
-async def run() -> None:
-    logger.info("Worker started. Job processing is not enabled in Phase 0.")
+async def execute_claim(
+    sessions: async_sessionmaker[AsyncSession],
+    claimed: queue.Claim,
+    handlers: Mapping[str, Handler],
+    *,
+    timeout: float = 25,
+) -> bool:
+    """Run one job and commit its DB changes together with completion.
+
+    Handlers use the supplied transaction and leave commit or rollback to the worker.
+    """
+    context = correlation_id.set(f"job-{claimed.job_id}-{claimed.token}")
     try:
-        await asyncio.Event().wait()
+        try:
+            async with sessions.begin() as session:
+                job = await queue.lock_claim(session, claimed)
+                if job is None:
+                    return False
+                async with asyncio.timeout(timeout):
+                    await handlers[job.type](session, job)
+                queue.complete(job)
+        except Exception as error:
+            code = type(error).__name__
+            async with sessions.begin() as session:
+                recorded = await queue.record_failure(session, claimed, code)
+            if recorded:
+                logger.warning("Job %s failed (%s)", claimed.job_id, code)
+            return False
+        return True
     finally:
+        correlation_id.reset(context)
+
+
+async def run(
+    settings: Settings,
+    stop: asyncio.Event,
+    handlers: Mapping[str, Handler],
+    schedules: Sequence[PeriodicJob] = (),
+) -> None:
+    engine = create_engine(settings)
+    sessions = create_session_factory(engine)
+    worker = str(uuid4())
+    logger.info("Worker started.")
+    try:
+        while not stop.is_set():
+            try:
+                async with sessions.begin() as session:
+                    if schedules:
+                        await schedule_due(session, schedules)
+                    claimed = await queue.claim(session, worker, handlers.keys())
+                if claimed is not None:
+                    await execute_claim(sessions, claimed, handlers)
+                    continue
+            except DATABASE_ERRORS as error:
+                logger.warning("Worker database operation failed (%s)", type(error).__name__)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=1)
+            except TimeoutError:
+                pass
+    finally:
+        await engine.dispose()
         logger.info("Worker stopped.")
 
 
-def main() -> None:
-    configure_logging(Settings())
+async def _serve(settings: Settings) -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def request_stop(_: int, __: object) -> None:
+        loop.call_soon_threadsafe(stop.set)
+
+    previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
-        asyncio.run(run())
-    except KeyboardInterrupt:
-        return
+        await run(settings, stop, handlers={})
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def main() -> None:
+    settings = Settings()
+    configure_logging(settings)
+    asyncio.run(_serve(settings))
 
 
 if __name__ == "__main__":

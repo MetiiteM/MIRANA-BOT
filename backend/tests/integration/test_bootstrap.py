@@ -1,0 +1,78 @@
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import func, inspect, select, update
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.errors import InvalidOperation
+from app.models import Admin, AuditLog, BotText, MenuNode, Role, RolePermission
+from app.services import audit, defaults
+from app.services.seed import seed
+from app.services.settings import SettingsStore
+
+Sessions = async_sessionmaker[AsyncSession]
+ROOT = Path(__file__).resolve().parents[3]
+pytestmark = pytest.mark.asyncio
+
+
+async def test_migration_up_down_up(sessions: Sessions) -> None:
+    def round_trip(connection: Connection) -> None:
+        config = Config(str(ROOT / "alembic.ini"), attributes={"connection": connection})
+        assert inspect(connection).has_table("wallet_ledger")
+        command.downgrade(config, "0001_baseline")
+        assert not inspect(connection).has_table("wallet_ledger")
+        command.upgrade(config, "head")
+        assert inspect(connection).has_table("wallet_ledger")
+
+    async with sessions.begin() as session:
+        connection = await session.connection()
+        await connection.run_sync(round_trip)
+
+
+async def test_seed_idempotent_preserves_operator_edits(sessions: Sessions) -> None:
+    async with sessions.begin() as session:
+        assert await seed(session)
+        assert await session.scalar(select(func.count()).select_from(Role)) == 5
+        assert await session.scalar(select(func.count()).select_from(RolePermission)) > 5
+        assert await session.scalar(select(func.count()).select_from(MenuNode)) > 1
+        assert await session.scalar(select(func.count()).select_from(Admin)) == 0
+        await session.execute(
+            update(BotText)
+            .where(BotText.key == "welcome", BotText.lang == "en")
+            .values(value="Edited")
+        )
+    async with sessions.begin() as session:
+        assert not await seed(session)
+        edited = await session.get_one(BotText, ("welcome", "en"))
+        assert edited.value == "Edited"
+        assert await session.scalar(select(func.count()).select_from(AuditLog)) == 1
+
+
+async def test_typed_settings_cache_observes_commits_and_rollbacks(sessions: Sessions) -> None:
+    store, other = SettingsStore(), SettingsStore()
+    definition = defaults.PAYMENT_WINDOW
+    async with sessions.begin() as session:
+        assert await store.get(session, definition) == definition.default
+        with pytest.raises(InvalidOperation):
+            await store.set(session, definition, "40", actor=audit.SYSTEM)
+        await store.set(session, definition, 40, actor=audit.SYSTEM)
+    async with sessions.begin() as session:
+        assert await other.get(session, definition) == 40
+    async with sessions.begin() as session:
+        await store.set(session, definition, 60, actor=audit.SYSTEM)
+    async with sessions.begin() as session:
+        assert await other.get(session, definition) == 60
+
+    with pytest.raises(RuntimeError, match="rollback"):
+        async with sessions.begin() as session:
+            await store.set(session, definition, 80, actor=audit.SYSTEM)
+            assert await other.get(session, definition) == 80
+            raise RuntimeError("rollback")
+
+    async with sessions.begin() as session:
+        assert await other.get(session, definition) == 60
+        entries = list(await session.scalars(select(AuditLog).order_by(AuditLog.id)))
+        assert [(entry.before, entry.after) for entry in entries] == [(None, 40), (40, 60)]

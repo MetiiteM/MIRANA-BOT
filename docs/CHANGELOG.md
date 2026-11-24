@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (2026-11-24)
+
+- Added the Phase 1 PostgreSQL schema and reversible Alembic migration.
+- Added the append-only wallet ledger, audit service, typed runtime settings, and secret encryption.
+- Added PostgreSQL job leasing, retries, dead-letter state, worker, and periodic scheduling.
+- Added `botctl seed` for settings, texts, the menu tree, and roles.
+- Added PostgreSQL integration tests for migration, concurrency, job recovery, and seeding.
+
 ## 0.1.0 (2026-11-24)
 
 - Added the Phase 0 Python project, environment configuration, and developer checks.
