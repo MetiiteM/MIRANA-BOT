@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added the aiogram bot core with Windows polling and authenticated webhook delivery.
+- Added PostgreSQL conversation state, localized texts, signed menu callbacks and runtime access checks.
+- Added bot integration tests for live menu edits, language restart, membership, throttling and webhook validation.
+
 - Added 3x-ui v2.9.4 read-only API discovery and sanitized fixture capture.
 - Added direct support for local `cookies.txt` exports in the discovery tool.
 - Added the 3x-ui driver with encrypted panel configuration and CLI commands.

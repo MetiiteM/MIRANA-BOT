@@ -1,0 +1,175 @@
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+
+from aiogram import Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, Message
+
+from app.bot.middleware import notify, private_message
+from app.bot.views import BotContext, BotViews
+from app.core.logging import correlation_id
+from app.services import defaults
+from app.services.bot_content import clip_text, default_text
+from app.services.bot_users import set_language
+
+logger = logging.getLogger(__name__)
+type Action = Callable[[Message, BotContext, BotViews, FSMContext], Awaitable[None]]
+_ACTIONS: dict[str, Action] = {}
+
+
+def action(name: str) -> Callable[[Action], Action]:
+    def register(handler: Action) -> Action:
+        if name in _ACTIONS:
+            raise ValueError("Duplicate bot action registration.")
+        _ACTIONS[name] = handler
+        return handler
+
+    return register
+
+
+class LanguageChoice(StatesGroup):
+    selecting = State()
+
+
+@action("profile")
+async def _profile(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+    await views.send(
+        message, ctx, "profile", {"name": ctx.user.name, "telegram_id": ctx.user.telegram_id}
+    )
+
+
+@action("buy")
+@action("my_services")
+@action("wallet")
+async def _coming_soon(
+    message: Message, ctx: BotContext, views: BotViews, state: FSMContext
+) -> None:
+    await views.send(message, ctx, "coming_soon")
+
+
+@action("language")
+async def _language(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+    await state.set_state(LanguageChoice.selecting)
+    rows = []
+    for language in ("fa", "en"):
+        label = await views.texts.render(f"language_{language}", ctx.user.language, html=False)
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=clip_text(label, 64), callback_data=views.sign(message, ctx, "l", language)
+                )
+            ]
+        )
+    await views.send(message, ctx, "language_select", rows=rows)
+
+
+async def show_home(
+    message: Message, ctx: BotContext, views: BotViews, *, welcome: bool = False
+) -> None:
+    tree = await views.menu()
+    root = tree.resolve(tree.root_id, ctx.audience) if tree.root_id is not None else None
+    if root is None:
+        await views.send(message, ctx, "unavailable")
+        return
+    await views.show_submenu(message, ctx, tree, root, frozenset(_ACTIONS), welcome=welcome)
+
+
+def create_router() -> Router:
+    router = Router(name="bot")
+
+    @router.message(CommandStart())
+    async def start(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+        if await state.get_state() is not None:
+            await state.clear()
+        await show_home(message, ctx, views, welcome=True)
+
+    @router.message(Command("menu"))
+    async def menu(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+        if await state.get_state() is not None:
+            await state.clear()
+        await show_home(message, ctx, views)
+
+    @router.callback_query()
+    async def callback(
+        query: CallbackQuery, ctx: BotContext, views: BotViews, state: FSMContext
+    ) -> None:
+        await handle_callback(query, ctx, views, state)
+
+    @router.error()
+    async def update_error(event: ErrorEvent) -> bool:
+        context = correlation_id.set(correlation_id.get() or f"telegram-{event.update.update_id}")
+        try:
+            logger.warning("Bot update failed (%s)", type(event.exception).__name__)
+            source = event.update.callback_query or event.update.message
+            if source is not None and private_message(source) is not None:
+                user = source.from_user
+                language: defaults.Language = "en" if user and user.language_code == "en" else "fa"
+                try:
+                    await notify(source, default_text("maintenance", language))
+                except TelegramAPIError as error:
+                    logger.warning("Bot error notification failed (%s)", type(error).__name__)
+        finally:
+            correlation_id.reset(context)
+        return True
+
+    return router
+
+
+async def _unavailable(query: CallbackQuery, ctx: BotContext, views: BotViews) -> None:
+    await notify(query, await views.texts.render("unavailable", ctx.user.language, html=False))
+
+
+async def handle_callback(
+    query: CallbackQuery, ctx: BotContext, views: BotViews, state: FSMContext
+) -> None:
+    message = private_message(query)
+    if message is None or message.bot is None:
+        return
+    target = views.signer.resolve(
+        query.data, bot_id=message.bot.id, chat_id=message.chat.id, user_id=ctx.user.telegram_id
+    )
+    if target is None:
+        await _unavailable(query, ctx, views)
+        return
+    if target.kind == "l":
+        if await state.get_state() != LanguageChoice.selecting.state:
+            await _unavailable(query, ctx, views)
+            return
+        language: defaults.Language = "en" if target.value == "en" else "fa"
+        async with views.sessions.begin() as session:
+            await set_language(session, ctx.user.telegram_id, language)
+        await state.clear()
+        await notify(query, await views.texts.render("language_saved", language, html=False))
+        await show_home(message, replace(ctx, user=replace(ctx.user, language=language)), views)
+        return
+    if target.kind == "j":
+        await query.answer()
+        await show_home(message, ctx, views)
+        return
+
+    tree = await views.menu()
+    node = tree.resolve(int(target.value), ctx.audience)
+    if node is None:
+        await _unavailable(query, ctx, views)
+        return
+    page = node.page_key() if node.kind == "page" else None
+    action_handler = _ACTIONS.get(node.action or "") if node.kind == "action" else None
+    if node.kind == "submenu":
+        await query.answer()
+        if await state.get_state() is not None:
+            await state.clear()
+        await views.show_submenu(message, ctx, tree, node, frozenset(_ACTIONS))
+    elif page is not None and node.parent_id is not None:
+        await query.answer()
+        await views.send(
+            message, ctx, page, rows=[await views.back_button(message, ctx, node.parent_id)]
+        )
+    elif action_handler is not None:
+        await query.answer()
+        await action_handler(message, ctx, views, state)
+    else:
+        await _unavailable(query, ctx, views)

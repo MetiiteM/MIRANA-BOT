@@ -55,3 +55,24 @@
 - Respect the tagged panel's one-client minimum. The staging lifecycle runs
   on an inbound with a synthetic baseline client so the lifecycle client can
   be removed through the same API used by the driver.
+
+## Phase 3 bot
+
+- Run one dispatcher process per bot. Polling is the development entry point
+  and FastAPI handles webhook delivery when configured. The app validates the
+  Telegram header and limits the update body. Deployment owns webhook registration.
+- Persist FSM state and JSON data per bot, chat, user and conversation context.
+  PostgreSQL merges concurrent data patches. In-process event isolation
+  serializes handlers sharing the same FSM context.
+- Read the latest committed menu and text on use. The text cache retains
+  parsed template segments keyed by their source content. A committed edit
+  takes effect at the next read. Templates are plain text with `{{ name }}`
+  placeholders and all rendered content is HTML-escaped.
+- Callback signatures bind the route to the bot, chat and user. The menu
+  checks the node and its ancestors at click time. `roles` allows any
+  matching application role (`user` in Phase 3), `trust` sets the minimum
+  user trust level, and `flags` requires every listed `bot_feature_flags`
+  entry. Invalid visibility data hides the node.
+- Throttle private bot commands and callbacks per user to a burst of five
+  with one token replenished per second. Maintenance and channel membership
+  settings are read from the runtime settings store.

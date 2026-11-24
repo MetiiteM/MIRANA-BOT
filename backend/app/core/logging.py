@@ -39,7 +39,11 @@ class JsonFormatter(logging.Formatter):
                 password = urlsplit(value).password
                 if password:
                     secrets.update((password, unquote(password)))
-        for secret in (settings.telegram_bot_token, settings.app_encryption_key):
+        for secret in (
+            settings.telegram_bot_token,
+            settings.app_encryption_key,
+            settings.telegram_webhook_secret,
+        ):
             if secret is not None:
                 secrets.add(secret.get_secret_value())
         self.secrets = sorted(secrets, key=len, reverse=True)

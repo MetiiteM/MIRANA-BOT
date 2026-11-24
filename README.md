@@ -1,7 +1,8 @@
 # Mirana Bot
 
-Mirana Bot is a Telegram VPN storefront with a web admin panel. Phases 0 and 1
-provide the API, PostgreSQL schema, wallet ledger, worker queue, and `botctl`.
+Mirana Bot is a Telegram VPN storefront with a web admin panel. The current
+phases provide the API, PostgreSQL schema, wallet ledger, worker queue,
+panel driver and the Telegram bot's database-driven menu.
 
 ## Local setup
 
@@ -78,3 +79,25 @@ The doctor also checks Node LTS, Git, and Tesseract with Persian language data.
 Set `POSTGRES_BIN_DIR` or `TESSERACT_PATH` when those tools are outside `PATH`.
 Tesseract is required for OCR in Phase 6. Its absence is reported by the doctor
 and the Phase 0 API and worker can still run.
+
+## Telegram bot
+
+In `.env`, set the development bot's `TELEGRAM_BOT_TOKEN` and the existing
+`APP_ENCRYPTION_KEY`. Start polling from the project root:
+
+```text
+botctl migrate
+botctl seed
+python -m app.bot
+```
+
+In a private chat with the development bot, send `/start` or `/menu`. The menu
+includes language, profile, support, rules and connection guide. The purchase,
+services and wallet buttons display their placeholder text in Phase 3.
+Press Ctrl+C in the terminal to stop polling.
+
+For the API process in webhook mode, set `TELEGRAM_MODE=webhook` and a random
+`TELEGRAM_WEBHOOK_SECRET`. The API receives updates at `POST /tg/webhook` and
+checks the Telegram secret header before reading the update. Register the URL
+and matching secret on Telegram as part of deployment. The polling entry point
+checks whether a webhook is already registered before starting.

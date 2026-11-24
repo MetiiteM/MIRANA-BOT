@@ -36,6 +36,8 @@ class SettingKey(StrEnum):
     DATABASE_URL = "DATABASE_URL"
     APP_ENCRYPTION_KEY = "APP_ENCRYPTION_KEY"
     TELEGRAM_BOT_TOKEN = "TELEGRAM_BOT_TOKEN"
+    TELEGRAM_MODE = "TELEGRAM_MODE"
+    TELEGRAM_WEBHOOK_SECRET = "TELEGRAM_WEBHOOK_SECRET"
     TELEGRAM_PROXY_URL = "TELEGRAM_PROXY_URL"
     TELEGRAM_API_BASE_URL = "TELEGRAM_API_BASE_URL"
     API_PORT = "API_PORT"
@@ -124,11 +126,13 @@ def set_config(key: SettingKey) -> None:
         SettingKey.DATABASE_URL,
         SettingKey.APP_ENCRYPTION_KEY,
         SettingKey.TELEGRAM_BOT_TOKEN,
+        SettingKey.TELEGRAM_WEBHOOK_SECRET,
         SettingKey.TELEGRAM_PROXY_URL,
     }
     value = typer.prompt(key.value, hide_input=secret, default="", show_default=False).strip()
     optional = key not in {
         SettingKey.TELEGRAM_API_BASE_URL,
+        SettingKey.TELEGRAM_MODE,
         SettingKey.API_PORT,
         SettingKey.LOG_LEVEL,
     }

@@ -1,3 +1,4 @@
+from pydantic import JsonValue
 from sqlalchemy import CheckConstraint, ForeignKey, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -13,6 +14,14 @@ class BotText(Base):
     lang: Mapped[str] = mapped_column(String(12), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("admins.id"))
+
+
+class BotFSM(Base):
+    __tablename__ = "bot_fsm"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    state: Mapped[str | None] = mapped_column(Text)
+    data: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
 
 
 class MenuNode(IdentityMixin, CreatedMixin, Base):

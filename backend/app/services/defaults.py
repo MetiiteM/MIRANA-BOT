@@ -27,6 +27,9 @@ CURRENCY_DISPLAY = Definition[Currency](
     "currency_display", "string", "toman", TypeAdapter(Currency)
 )
 FORCE_JOIN = Definition[list[str]]("force_join_channels", "string_list", [], TypeAdapter(list[str]))
+BOT_FEATURE_FLAGS = Definition[list[str]](
+    "bot_feature_flags", "string_list", [], TypeAdapter(list[str])
+)
 
 SETTINGS = (
     PAYMENT_WINDOW,
@@ -37,9 +40,35 @@ SETTINGS = (
     DEFAULT_LANGUAGE,
     CURRENCY_DISPLAY,
     FORCE_JOIN,
+    BOT_FEATURE_FLAGS,
 )
 
 TEXTS = {
+    "main_menu": {"fa": "منوی اصلی", "en": "Main menu"},
+    "back": {"fa": "بازگشت", "en": "Back"},
+    "unavailable": {"fa": "این گزینه در دسترس نیست.", "en": "This option is unavailable."},
+    "blocked": {
+        "fa": "دسترسی شما به ربات محدود شده است.",
+        "en": "Your access to the bot is restricted.",
+    },
+    "rate_limited": {
+        "fa": "کمی صبر کنید و دوباره تلاش کنید.",
+        "en": "Please wait a moment and try again.",
+    },
+    "language_select": {"fa": "زبان را انتخاب کنید.", "en": "Choose your language."},
+    "language_fa": {"fa": "فارسی", "en": "فارسی"},
+    "language_en": {"fa": "English", "en": "English"},
+    "language_saved": {"fa": "زبان ذخیره شد.", "en": "Language saved."},
+    "profile": {
+        "fa": "پروفایل من\nنام: {{ name }}\nشناسهٔ تلگرام: {{ telegram_id }}",
+        "en": "My profile\nName: {{ name }}\nTelegram ID: {{ telegram_id }}",
+    },
+    "join_required": {
+        "fa": "برای ادامه عضو کانال‌های معرفی‌شده شوید و دوباره بررسی کنید.",
+        "en": "Join the required channels, then check again.",
+    },
+    "join_channel": {"fa": "عضویت در {{ channel }}", "en": "Join {{ channel }}"},
+    "join_check": {"fa": "بررسی عضویت", "en": "Check membership"},
     "welcome": {"fa": "خوش آمدید.", "en": "Welcome."},
     "coming_soon": {"fa": "این بخش به‌زودی فعال می‌شود.", "en": "This feature is coming soon."},
     "maintenance": {"fa": "ربات موقتاً در حال تعمیر است.", "en": "The bot is under maintenance."},

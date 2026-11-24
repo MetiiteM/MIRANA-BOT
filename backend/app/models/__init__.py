@@ -8,7 +8,7 @@ from app.models.commerce import (
     ServiceEvent,
     WalletEntry,
 )
-from app.models.content import BotText, MenuLabel, MenuNode
+from app.models.content import BotFSM, BotText, MenuLabel, MenuNode
 from app.models.identity import Admin, Permission, Role, RolePermission, User
 from app.models.operations import AuditLog, Job, Setting
 
@@ -16,6 +16,7 @@ __all__ = [
     "Admin",
     "AuditLog",
     "BankCard",
+    "BotFSM",
     "BotText",
     "Job",
     "Location",

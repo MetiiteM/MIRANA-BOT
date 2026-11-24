@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     app_encryption_key: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
+    telegram_mode: Literal["polling", "webhook"] = "polling"
+    telegram_webhook_secret: SecretStr | None = None
     telegram_proxy_url: SecretStr | None = None
     telegram_api_base_url: HttpUrl = HttpUrl("https://api.telegram.org")
     api_port: int = Field(default=8000, ge=1, le=65535)
@@ -52,6 +54,15 @@ class Settings(BaseSettings):
     def validate_token(cls, value: SecretStr | None) -> SecretStr | None:
         if value is not None and not TOKEN_PATTERN.fullmatch(value.get_secret_value()):
             raise ValueError("Use a Telegram Bot API token")
+        return value
+
+    @field_validator("telegram_webhook_secret")
+    @classmethod
+    def validate_webhook_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,256}", value.get_secret_value()
+        ):
+            raise ValueError("Use a Telegram-compatible webhook secret")
         return value
 
     @field_validator("app_encryption_key")

@@ -131,6 +131,12 @@ and staging workflow.
 **Notifications:** expiry/traffic warnings with one-tap renew, payment decisions, provisioning results, admin alerts (new receipt, failures, panel down) to admin chat and/or web panel.
 **Admin in bot (minimal):** quick approve/reject of payments, user lookup, panel health; everything else in web panel.
 
+Phase 3 handles private chats. Menu callbacks are signed for the bot, chat and
+user and resolved against the current menu tree. Bot text templates interpolate
+named values as escaped text. Active language selection is saved in PostgreSQL.
+Configure required channels with public `@channel` names or numeric chat IDs.
+The bot needs permission to check membership. Public channels get a join link.
+
 ## 10. Payments
 **Provider abstraction:**
 ```python

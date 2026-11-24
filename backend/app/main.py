@@ -9,8 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.telegram import router as telegram_router
+from app.bot.dispatcher import BotRuntime, build_bot
 from app.core.config import Settings
-from app.core.db import create_engine, database_is_ready
+from app.core.db import create_engine, create_session_factory, database_is_ready
+from app.core.errors import ConfigurationError
 from app.core.logging import configure_logging, correlation_id
 
 
@@ -44,8 +47,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configure_logging(runtime)
         engine = create_engine(runtime) if runtime.database_url else None
         app.state.engine = engine
+        app.state.bot_runtime = None
         try:
-            yield
+            if runtime.telegram_mode == "webhook":
+                if engine is None or runtime.telegram_webhook_secret is None:
+                    raise ConfigurationError(
+                        "Webhook mode requires DATABASE_URL and TELEGRAM_WEBHOOK_SECRET."
+                    )
+                bot: BotRuntime = build_bot(runtime, create_session_factory(engine))
+                app.state.bot_runtime = bot
+                app.state.telegram_webhook_secret = runtime.telegram_webhook_secret
+                async with bot.bot.session:
+                    await bot.dispatcher.emit_startup(bot=bot.bot)
+                    try:
+                        yield
+                    finally:
+                        await bot.dispatcher.emit_shutdown(bot=bot.bot)
+            else:
+                yield
         finally:
             if engine is not None:
                 await engine.dispose()
@@ -54,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Mirana Bot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
     app.add_middleware(CorrelationMiddleware)
+    app.include_router(telegram_router)
 
     @app.get("/healthz")
     async def liveness() -> dict[str, str]:
