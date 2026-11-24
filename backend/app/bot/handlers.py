@@ -9,8 +9,10 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, Message
 
+from app.bot.commerce import CommerceView
 from app.bot.middleware import notify, private_message
 from app.bot.views import BotContext, BotViews
+from app.core.errors import CommerceError, IdempotencyConflict, TrialCooldown
 from app.core.logging import correlation_id
 from app.services import defaults
 from app.services.bot_content import clip_text, default_text
@@ -43,7 +45,20 @@ async def _profile(message: Message, ctx: BotContext, views: BotViews, state: FS
 
 
 @action("buy")
+async def _buy(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+    await _commerce_action(CommerceView(message, ctx, views), "b:0")
+
+
 @action("my_services")
+async def _services(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+    await _commerce_action(CommerceView(message, ctx, views), "v:0")
+
+
+@action("trial")
+async def _trial(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+    await CommerceView(message, ctx, views).trial()
+
+
 @action("wallet")
 async def _coming_soon(
     message: Message, ctx: BotContext, views: BotViews, state: FSMContext
@@ -123,6 +138,15 @@ async def _unavailable(query: CallbackQuery, ctx: BotContext, views: BotViews) -
     await notify(query, await views.texts.render("unavailable", ctx.user.language, html=False))
 
 
+async def _commerce_action(view: CommerceView, value: str) -> None:
+    try:
+        await view.callback(value)
+    except TrialCooldown:
+        await view.send("trial_cooldown", rows=[await view.action("back", "h")])
+    except (CommerceError, IdempotencyConflict, ValueError):
+        await view.send("unavailable", rows=[await view.action("back", "h")])
+
+
 async def handle_callback(
     query: CallbackQuery, ctx: BotContext, views: BotViews, state: FSMContext
 ) -> None:
@@ -149,6 +173,13 @@ async def handle_callback(
     if target.kind == "j":
         await query.answer()
         await show_home(message, ctx, views)
+        return
+    if target.kind == "c":
+        await query.answer()
+        if target.value == "h":
+            await show_home(message, ctx, views)
+        else:
+            await _commerce_action(CommerceView(message, ctx, views), target.value)
         return
 
     tree = await views.menu()

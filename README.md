@@ -92,12 +92,43 @@ python -m app.bot
 ```
 
 In a private chat with the development bot, send `/start` or `/menu`. The menu
-includes language, profile, support, rules and connection guide. The purchase,
-services and wallet buttons display their placeholder text in Phase 3.
-Press Ctrl+C in the terminal to stop polling.
+includes subscription purchase, service management, language, profile, support
+and rules. Press Ctrl+C in the terminal to stop polling.
 
 For the API process in webhook mode, set `TELEGRAM_MODE=webhook` and a random
 `TELEGRAM_WEBHOOK_SECRET`. The API receives updates at `POST /tg/webhook` and
 checks the Telegram secret header before reading the update. Register the URL
 and matching secret on Telegram as part of deployment. The polling entry point
 checks whether a webhook is already registered before starting.
+
+## Test a subscription purchase
+
+Use a dedicated 3x-ui v2.9.4 staging instance with an enabled VLESS or VMess
+inbound. Its subscription listener must be reachable from the client that
+will import the link. Keep a synthetic baseline client in the inbound.
+In the local `.env`, set `APP_ENVIRONMENT=development` and
+`ENABLE_DEV_PAYMENTS=true`. Install the updated dependencies, then run:
+
+```text
+python -m pip install -e ".[dev]"
+botctl migrate
+botctl seed
+botctl panel add Staging --staging
+botctl panel inbounds Staging
+botctl dev seed-catalog Staging <inbound-id>
+```
+
+Supply the subscription base URL when registering the staging panel. Start
+`python -m app.bot` and `python -m app.jobs.worker` in separate terminals. In
+the bot, choose **Buy subscription**, select the demo plan and location, then
+run `botctl dev mark-paid <order-id>` using the order number shown in Telegram.
+The worker provisions the service and delivers the link, QR and connection
+guide. The same command can simulate payment for a renewal, traffic addition
+or duration addition from **My services**.
+
+The development command requires both an enabled simulation flag and a
+selected panel registered with `--staging`. Set `APP_ENVIRONMENT=production`
+in production. Set the runtime setting `trial_plan_id` to a published,
+zero-price trial plan to show the free trial button. The default cooldown is
+720 hours. Set `bot_alert_chat_ids` to the authorized administrator chat IDs
+to receive dead-letter alerts. Both settings are in the database.

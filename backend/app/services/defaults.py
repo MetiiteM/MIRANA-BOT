@@ -30,6 +30,21 @@ FORCE_JOIN = Definition[list[str]]("force_join_channels", "string_list", [], Typ
 BOT_FEATURE_FLAGS = Definition[list[str]](
     "bot_feature_flags", "string_list", [], TypeAdapter(list[str])
 )
+TRIAL_PLAN_ID = Definition[int | None](
+    "trial_plan_id", "integer", None, TypeAdapter(PositiveInteger | None)
+)
+TRIAL_COOLDOWN_HOURS = Definition[int](
+    "trial_cooldown_hours", "integer", 720, TypeAdapter(PositiveInteger)
+)
+EXPIRY_WARNING_DAYS = Definition[int](
+    "expiry_warning_days", "integer", 3, TypeAdapter(Annotated[int, Field(ge=0, le=365)])
+)
+TRAFFIC_WARNING_PERCENT = Definition[int](
+    "traffic_warning_percent", "integer", 90, TypeAdapter(Annotated[int, Field(ge=1, le=100)])
+)
+ALERT_CHAT_IDS = Definition[list[int]](
+    "bot_alert_chat_ids", "integer_list", [], TypeAdapter(list[int])
+)
 
 SETTINGS = (
     PAYMENT_WINDOW,
@@ -41,6 +56,11 @@ SETTINGS = (
     CURRENCY_DISPLAY,
     FORCE_JOIN,
     BOT_FEATURE_FLAGS,
+    TRIAL_PLAN_ID,
+    TRIAL_COOLDOWN_HOURS,
+    EXPIRY_WARNING_DAYS,
+    TRAFFIC_WARNING_PERCENT,
+    ALERT_CHAT_IDS,
 )
 
 TEXTS = {
@@ -84,6 +104,127 @@ TEXTS = {
         "fa": "راهنمای اتصال به‌زودی اضافه می‌شود.",
         "en": "The connection guide will be added soon.",
     },
+    "connection_guide": {
+        "fa": "در برنامهٔ اتصال، افزودن اشتراک را انتخاب کنید. لینک را وارد کنید یا کد QR را "
+        "اسکن کنید و اشتراک را به‌روزرسانی کنید. لینک و کد QR را فقط برای خودتان نگه دارید.",
+        "en": "Add a subscription in your VPN app. Paste the link or scan the QR code, then "
+        "refresh the subscription. Keep your link and QR code private.",
+    },
+    "choose_plan": {"fa": "پلن موردنظرتان را انتخاب کنید.", "en": "Choose a plan."},
+    "no_plans": {
+        "fa": "در حال حاضر پلنی برای خرید موجود نیست.",
+        "en": "There are no plans available right now.",
+    },
+    "plan_choice": {
+        "fa": "{{ name }} · {{ days }} روز · {{ price }}",
+        "en": "{{ name }} · {{ days }} days · {{ price }}",
+    },
+    "choose_location": {
+        "fa": "{{ name }}\n{{ description }}\n\nلوکیشن اشتراک را انتخاب کنید.",
+        "en": "{{ name }}\n{{ description }}\n\nChoose the subscription location.",
+    },
+    "order_quote": {
+        "fa": "سفارش #{{ id }} · {{ operation }}\n{{ plan }} · {{ location }}\n"
+        "{{ days }} روز · {{ quota }}\nمبلغ {{ price }}\nوضعیت {{ status }}",
+        "en": "Order #{{ id }} · {{ operation }}\n{{ plan }} · {{ location }}\n"
+        "{{ days }} days · {{ quota }}\nTotal {{ price }}\n{{ status }}",
+    },
+    "order_status_awaiting_payment": {"fa": "در انتظار پرداخت", "en": "Awaiting payment"},
+    "order_status_paid": {"fa": "پرداخت تأیید شد", "en": "Payment confirmed"},
+    "order_status_provisioning": {"fa": "در حال راه‌اندازی", "en": "Provisioning"},
+    "order_status_completed": {"fa": "انجام شد", "en": "Completed"},
+    "order_status_expired": {"fa": "منقضی", "en": "Expired"},
+    "order_status_failed": {"fa": "انجام سفارش ناموفق بود", "en": "Provisioning failed"},
+    "order_status_cancelled": {"fa": "لغو شده", "en": "Cancelled"},
+    "order_status_created": {"fa": "ثبت شده", "en": "Created"},
+    "operation_new": {"fa": "اشتراک جدید", "en": "New subscription"},
+    "operation_renew": {"fa": "تمدید", "en": "Renew"},
+    "operation_add_days": {"fa": "افزایش مدت", "en": "Add days"},
+    "operation_add_traffic": {"fa": "افزایش حجم", "en": "Add traffic"},
+    "quote_add_days": {
+        "fa": "سفارش #{{ id }} · {{ operation }}\n{{ plan }} · {{ location }}\n"
+        "مدت افزوده {{ days }} روز\nمبلغ {{ price }}\nوضعیت {{ status }}",
+        "en": "Order #{{ id }} · {{ operation }}\n{{ plan }} · {{ location }}\n"
+        "Adds {{ days }} days\nTotal {{ price }}\n{{ status }}",
+    },
+    "quote_add_traffic": {
+        "fa": "سفارش #{{ id }} · {{ operation }}\n{{ plan }} · {{ location }}\n"
+        "حجم افزوده {{ quota }}\nمبلغ {{ price }}\nوضعیت {{ status }}",
+        "en": "Order #{{ id }} · {{ operation }}\n{{ plan }} · {{ location }}\n"
+        "Adds {{ quota }}\nTotal {{ price }}\n{{ status }}",
+    },
+    "quantity_gib": {"fa": "{{ amount }} گیبی‌بایت", "en": "{{ amount }} GiB"},
+    "unlimited": {"fa": "نامحدود", "en": "Unlimited"},
+    "currency_rial": {"fa": "ریال", "en": "IRR"},
+    "currency_toman": {"fa": "تومان", "en": "toman"},
+    "services_list": {"fa": "سرویس‌های من", "en": "My services"},
+    "services_empty": {"fa": "هنوز سرویسی ندارید.", "en": "You have no services yet."},
+    "service_name": {"fa": "#{{ id }} · {{ plan }}", "en": "#{{ id }} · {{ plan }}"},
+    "subscription": {"fa": "اشتراک", "en": "Subscription"},
+    "service_summary": {
+        "fa": "اشتراک #{{ id }} · {{ plan }}\nلوکیشن {{ location }}\n"
+        "وضعیت {{ status }}\nانقضا {{ expires }}\nمصرف {{ used }} از {{ total }}",
+        "en": "Subscription #{{ id }} · {{ plan }}\nLocation {{ location }}\n"
+        "Status {{ status }}\nExpiry {{ expires }}\nUsage {{ used }} of {{ total }}",
+    },
+    "service_status_active": {"fa": "فعال", "en": "Active"},
+    "service_status_expired": {"fa": "منقضی", "en": "Expired"},
+    "service_status_disabled": {"fa": "غیرفعال", "en": "Disabled"},
+    "service_status_deleting": {"fa": "در صف حذف", "en": "Deletion queued"},
+    "service_status_failed": {"fa": "آماده‌سازی ناموفق", "en": "Provisioning failed"},
+    "service_status_provisioning": {"fa": "در حال آماده‌سازی", "en": "Provisioning"},
+    "show_qr": {"fa": "لینک و کد QR", "en": "Link and QR code"},
+    "delete_service": {"fa": "حذف سرویس", "en": "Delete service"},
+    "confirm_delete": {
+        "fa": "اشتراک #{{ id }} حذف شود؟ بعد از حذف، اتصال و لینک این سرویس از کار می‌افتد.",
+        "en": "Delete subscription #{{ id }}? Its connection and link will stop working.",
+    },
+    "confirm": {"fa": "تأیید", "en": "Confirm"},
+    "delete_queued": {
+        "fa": "درخواست حذف اشتراک #{{ id }} ثبت شد.",
+        "en": "Deletion requested for subscription #{{ id }}.",
+    },
+    "confirm_trial": {
+        "fa": "اشتراک آزمایشی رایگان را فعال می‌کنید؟",
+        "en": "Activate a free trial?",
+    },
+    "trial_cooldown": {
+        "fa": "در این دوره قبلاً اشتراک آزمایشی گرفته‌اید.",
+        "en": "You've already claimed a trial in this cooldown period.",
+    },
+    "next_page": {"fa": "صفحهٔ بعد", "en": "Next page"},
+    "previous_page": {"fa": "صفحهٔ قبل", "en": "Previous page"},
+    "notice_ready": {"fa": "اشتراک #{{ id }} آماده است.", "en": "Subscription #{{ id }} is ready."},
+    "notice_adjusted": {
+        "fa": "تغییرات اشتراک #{{ id }} اعمال شد.",
+        "en": "Subscription #{{ id }} was updated.",
+    },
+    "notice_deleted": {
+        "fa": "اشتراک #{{ id }} حذف شد.",
+        "en": "Subscription #{{ id }} was deleted.",
+    },
+    "notice_expiry": {
+        "fa": "اشتراک #{{ id }} در تاریخ {{ expires }} منقضی می‌شود.",
+        "en": "Subscription #{{ id }} expires on {{ expires }}.",
+    },
+    "notice_traffic": {
+        "fa": "مصرف اشتراک #{{ id }} به {{ used }} از {{ total }} رسیده است.",
+        "en": "Subscription #{{ id }} has used {{ used }} of {{ total }}.",
+    },
+    "notice_failed": {
+        "fa": "سفارش #{{ order }} تکمیل نشد. برای پیگیری با پشتیبانی تماس بگیرید.",
+        "en": "Order #{{ order }} could not be completed. Please contact support.",
+    },
+    "notice_delete_failed": {
+        "fa": "حذف اشتراک #{{ id }} تکمیل نشد. می‌توانید دوباره درخواست بدهید.",
+        "en": "Deletion of subscription #{{ id }} failed. You can request it again.",
+    },
+    "notice_admin": {
+        "fa": "عملیات پنل پس از تلاش مجدد متوقف شد. کار #{{ job }}، سفارش #{{ order }}. "
+        "صف و گزارش رسیدگی را بررسی کنید.",
+        "en": "A panel operation exhausted its retries. Job #{{ job }}, order #{{ order }}. "
+        "Check the queue and audit log.",
+    },
 }
 
 # Reserved menu keys refer to the action registry and text keys of the bot phase.
@@ -96,6 +237,7 @@ MENU = (
     ("support", "page", "پشتیبانی", "Support"),
     ("rules", "page", "قوانین", "Rules"),
     ("guide", "page", "راهنمای اتصال", "Connection guide"),
+    ("trial", "action", "اشتراک آزمایشی", "Free trial"),
 )
 
 ROLE_GRANTS = {

@@ -1,0 +1,281 @@
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from secrets import token_urlsafe
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from app.bot.service_media import compact_id, gibibytes, jalali_date, qr_photo
+from app.bot.views import BotContext, BotViews
+from app.core.errors import CommerceError
+from app.core.money import format_money
+from app.models import Order, Service
+from app.services import catalog, defaults, orders, subscriptions
+from app.services.bot_content import clip_text
+from app.services.settings import SettingsStore
+
+_PAGE = 8
+_KINDS = {
+    "r": orders.OrderKind.RENEW,
+    "g": orders.OrderKind.ADD_TRAFFIC,
+    "a": orders.OrderKind.ADD_DAYS,
+}
+
+
+def _id(value: str) -> int:
+    result = int(value, 36)
+    if not 1 <= result < 2**63:
+        raise ValueError("Invalid ID.")
+    return result
+
+
+class CommerceView:
+    def __init__(self, message: Message, ctx: BotContext, views: BotViews) -> None:
+        self.message = message
+        self.ctx = ctx
+        self.views = views
+        self.telegram_id = ctx.user.telegram_id
+
+    async def text(self, key: str, values: Mapping[str, str | int] | None = None) -> str:
+        return await self.views.texts.render(key, self.ctx.user.language, values, html=False)
+
+    def button(self, label: str, command: str) -> InlineKeyboardButton:
+        return InlineKeyboardButton(
+            text=clip_text(label, 64),
+            callback_data=self.views.sign(self.message, self.ctx, "c", command),
+        )
+
+    async def action(self, key: str, command: str) -> list[InlineKeyboardButton]:
+        return [self.button(await self.text(key), command)]
+
+    async def send(
+        self,
+        key: str,
+        values: Mapping[str, str | int] | None = None,
+        rows: list[list[InlineKeyboardButton]] | None = None,
+    ) -> None:
+        await self.views.send(self.message, self.ctx, key, values, rows)
+
+    async def page_rows(
+        self, page: int, more: bool, command: Callable[[int], str]
+    ) -> list[list[InlineKeyboardButton]]:
+        rows = []
+        if page:
+            rows.append(await self.action("previous_page", command(page - 1)))
+        if more:
+            rows.append(await self.action("next_page", command(page + 1)))
+        return rows
+
+    async def price(self, amount: int, currency: defaults.Currency) -> str:
+        return format_money(amount, currency, label=await self.text(f"currency_{currency}"))
+
+    async def quota(self, value: int | None) -> str:
+        return (
+            await self.text("unlimited")
+            if value is None
+            else await self.text(
+                "quantity_gib",
+                {"amount": gibibytes(value)},
+            )
+        )
+
+    async def plans(self, page: int = 0, *, plan_id: int | None = None) -> None:
+        async with self.views.sessions() as session:
+            user = await catalog.user_for(session, self.telegram_id)
+            store = SettingsStore()
+            flags = await store.get(session, defaults.BOT_FEATURE_FLAGS)
+            currency = await store.get(session, defaults.CURRENCY_DISPLAY)
+            offers = await catalog.offers(session, user, flags=frozenset(flags), plan_id=plan_id)
+        if not offers:
+            await self.send("no_plans", rows=[await self.action("back", "h")])
+            return
+        if plan_id is None:
+            plans: dict[int, catalog.Offer] = {}
+            for offer in offers:
+                plans.setdefault(offer.plan_id, offer)
+            items = list(plans.values())[page * _PAGE : (page + 1) * _PAGE + 1]
+            rows = []
+            for offer in items[:_PAGE]:
+                label = await self.text(
+                    "plan_choice",
+                    {
+                        "name": offer.name,
+                        "days": offer.days,
+                        "price": await self.price(offer.price, currency),
+                    },
+                )
+                rows.append([self.button(label, f"p:{compact_id(offer.plan_id)}:0")])
+            rows.extend(await self.page_rows(page, len(items) > _PAGE, lambda index: f"b:{index}"))
+            rows.append(await self.action("back", "h"))
+            await self.send("choose_plan", rows=rows)
+            return
+        items = offers[page * _PAGE : (page + 1) * _PAGE + 1]
+        plan = compact_id(plan_id)
+        rows = [
+            [
+                self.button(
+                    offer.location, f"n:{plan}:{compact_id(offer.location_id)}:{token_urlsafe(6)}"
+                )
+            ]
+            for offer in items[:_PAGE]
+        ]
+        rows.extend(
+            await self.page_rows(page, len(items) > _PAGE, lambda index: f"p:{plan}:{index}")
+        )
+        rows.append(await self.action("back", "b:0"))
+        await self.send(
+            "choose_location",
+            {"name": offers[0].name, "description": offers[0].description or ""},
+            rows,
+        )
+
+    async def quote(self, order: Order, currency: defaults.Currency) -> None:
+        offer = orders.intent_for(order).offer
+        quota = await self.quota(offer.traffic_bytes)
+        values: dict[str, str | int] = {
+            "id": order.id,
+            "plan": offer.name,
+            "location": offer.location,
+            "days": offer.days,
+            "quota": quota,
+            "price": await self.price(order.final_amount, currency),
+            "operation": await self.text(f"operation_{order.kind}"),
+            "status": await self.text(f"order_status_{order.status}"),
+        }
+        key = f"quote_{order.kind}" if order.kind in {"add_days", "add_traffic"} else "order_quote"
+        await self.send(key, values, [await self.action("back", "h")])
+
+    async def services(self, page: int = 0) -> None:
+        async with self.views.sessions() as session:
+            user = await catalog.user_for(session, self.telegram_id)
+            items = await subscriptions.list_owned(session, user.id, offset=page * _PAGE)
+        rows = []
+        for service in items[:_PAGE]:
+            label = await self.text(
+                "service_name", {"id": service.id, "plan": await self.plan_name(service)}
+            )
+            rows.append([self.button(label, f"s:{compact_id(service.id)}")])
+        rows.extend(await self.page_rows(page, len(items) > _PAGE, lambda index: f"v:{index}"))
+        rows.append(await self.action("back", "h"))
+        await self.send("services_list" if items or page else "services_empty", rows=rows)
+
+    async def plan_name(self, service: Service) -> str:
+        name = service.plan_snapshot.get("name")
+        return name if isinstance(name, str) else await self.text("subscription")
+
+    async def show_service(self, service_id: int, command: str) -> None:
+        async with self.views.sessions() as session:
+            user = await catalog.user_for(session, self.telegram_id)
+            service = await orders.owned_service(session, user.id, service_id)
+        ref = compact_id(service_id)
+        url = subscriptions.subscription_url(service, self.views.cipher)
+        if command == "q":
+            if not url:
+                raise CommerceError("The subscription link is unavailable.")
+            await self.message.answer_photo(
+                await qr_photo(url),
+                caption=url,
+                parse_mode=None,
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[await self.action("back", f"s:{ref}")]
+                ),
+            )
+            return
+        if command == "x":
+            if not service.client_ref_enc or service.deletion_requested:
+                raise CommerceError("This service cannot be deleted now.")
+            await self.send(
+                "confirm_delete",
+                {"id": service_id},
+                [
+                    await self.action("confirm", f"d:{ref}:{token_urlsafe(6)}"),
+                    await self.action("back", f"s:{ref}"),
+                ],
+            )
+            return
+        rows = []
+        if url:
+            rows.append(await self.action("show_qr", f"q:{ref}"))
+        expiry = service.expires_at
+        status = service.status
+        if service.deletion_requested:
+            status = "deleting"
+        elif status == "active" and expiry is not None and expiry <= datetime.now(UTC):
+            status = "expired"
+        if status in {"active", "expired"} and service.location_id and expiry:
+            rows.append(await self.action("operation_renew", f"r:{ref}:{token_urlsafe(6)}"))
+            rows.append(await self.action("operation_add_days", f"a:{ref}:{token_urlsafe(6)}"))
+            if service.traffic_total:
+                rows.append(
+                    await self.action("operation_add_traffic", f"g:{ref}:{token_urlsafe(6)}")
+                )
+        if service.client_ref_enc and not service.deletion_requested:
+            rows.append(await self.action("delete_service", f"x:{ref}"))
+        rows.append(await self.action("back", "v:0"))
+        await self.send(
+            "service_summary",
+            {
+                "id": service.id,
+                "plan": await self.plan_name(service),
+                "location": str(service.plan_snapshot.get("location") or "—"),
+                "status": await self.text(f"service_status_{status}"),
+                "expires": jalali_date(expiry) if expiry else await self.text("unlimited"),
+                "used": await self.quota(service.traffic_used_cached),
+                "total": await self.quota(service.traffic_total),
+            },
+            rows,
+        )
+
+    async def trial(self) -> None:
+        async with self.views.sessions() as session:
+            trial = await SettingsStore().get(session, defaults.TRIAL_PLAN_ID)
+        if trial is None:
+            await self.send("unavailable", rows=[await self.action("back", "h")])
+            return
+        await self.send(
+            "confirm_trial",
+            rows=[
+                await self.action("confirm", f"t:{token_urlsafe(6)}"),
+                await self.action("back", "h"),
+            ],
+        )
+
+    async def mutate(self, value: str) -> None:
+        command, *args = value.split(":")
+        key = f"bot:{self.telegram_id}:{value}"
+        async with self.views.sessions.begin() as session:
+            if command == "n" and len(args) == 3:
+                order = await orders.quote_new(
+                    session, self.telegram_id, _id(args[0]), _id(args[1]), key
+                )
+            elif command in _KINDS and len(args) == 2:
+                order = await orders.quote_adjustment(
+                    session, self.telegram_id, _id(args[0]), _KINDS[command], key
+                )
+            elif command == "t" and len(args) == 1:
+                order = await orders.claim_trial(
+                    session, self.telegram_id, key, development=self.views.development
+                )
+            else:
+                raise CommerceError("Invalid order action.")
+            currency = await SettingsStore().get(session, defaults.CURRENCY_DISPLAY)
+        await self.quote(order, currency)
+
+    async def callback(self, value: str) -> None:
+        command, *args = value.split(":")
+        if command == "b" and len(args) == 1:
+            await self.plans(int(args[0]))
+        elif command == "p" and len(args) == 2:
+            await self.plans(int(args[1]), plan_id=_id(args[0]))
+        elif command == "v" and len(args) == 1:
+            await self.services(int(args[0]))
+        elif command in {"s", "q", "x"} and len(args) == 1:
+            await self.show_service(_id(args[0]), command)
+        elif command == "d" and len(args) == 2:
+            service_id = _id(args[0])
+            async with self.views.sessions.begin() as session:
+                await subscriptions.request_delete(
+                    session, self.telegram_id, service_id, f"bot:{self.telegram_id}:{value}"
+                )
+            await self.send("delete_queued", {"id": service_id}, [await self.action("back", "v:0")])
+        else:
+            await self.mutate(value)

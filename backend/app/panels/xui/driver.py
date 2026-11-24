@@ -22,6 +22,7 @@ from app.panels.base import (
     PanelConflict,
     PanelError,
     PanelHealth,
+    PanelLastClient,
     PanelNotFound,
     PanelRejected,
     PanelResponseError,
@@ -278,7 +279,7 @@ class XuiDriver:
             if _matching_client(clients, ref) is None:
                 return
             if len(clients) == 1:
-                raise PanelConflict(
+                raise PanelLastClient(
                     "3x-ui v2.9.4 requires at least one client to remain in an inbound."
                 )
             try:

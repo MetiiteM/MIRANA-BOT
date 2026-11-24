@@ -25,6 +25,7 @@ class Panel(IdentityMixin, CreatedMixin, Base):
     base_url: Mapped[str] = mapped_column(Text)
     auth_mode: Mapped[str] = mapped_column(String(32))
     credentials_enc: Mapped[str] = mapped_column(Text)
+    is_staging: Mapped[bool] = mapped_column(server_default=text("false"))
     status: Mapped[str] = mapped_column(String(24), server_default="unknown")
     version: Mapped[str | None] = mapped_column(String(64))
     capabilities_json: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
@@ -48,6 +49,7 @@ class Location(IdentityMixin, CreatedMixin, Base):
     name: Mapped[str] = mapped_column(String(128), unique=True)
     flag: Mapped[str | None] = mapped_column(String(32))
     panel_id: Mapped[int] = mapped_column(ForeignKey("panels.id"), index=True)
+    panel_inbound_id: Mapped[int | None] = mapped_column(ForeignKey("panel_inbounds_map.id"))
     priority: Mapped[int] = mapped_column(server_default=text("0"))
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
 

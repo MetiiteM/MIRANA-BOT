@@ -63,7 +63,7 @@ def build_bot(
 ) -> BotRuntime:
     if settings.telegram_bot_token is None:
         raise ConfigurationError("Set TELEGRAM_BOT_TOKEN before starting the bot.")
-    views = BotViews(sessions, CallbackSigner(settings))
+    views = BotViews(sessions, CallbackSigner(settings), settings)
     bot = Bot(
         settings.telegram_bot_token.get_secret_value(), session=session or make_session(settings)
     )

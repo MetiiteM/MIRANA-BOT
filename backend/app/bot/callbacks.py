@@ -7,8 +7,10 @@ from typing import Literal
 from app.core.config import Settings
 from app.core.errors import ConfigurationError
 
-type CallbackKind = Literal["m", "l", "j"]
-_DATA = re.compile(r"(?:m\.[1-9][0-9]{0,18}|l\.(?:fa|en)|j\.0)\.[A-Za-z0-9_-]{16}")
+type CallbackKind = Literal["m", "l", "j", "c"]
+_DATA = re.compile(
+    r"(?:m\.[1-9][0-9]{0,18}|l\.(?:fa|en)|j\.0|c\.[A-Za-z0-9_:-]{1,45})\.[A-Za-z0-9_-]{16}"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,4 +49,6 @@ class CallbackSigner:
             return CallbackTarget("m", value)
         if kind == "l":
             return CallbackTarget("l", value)
+        if kind == "c":
+            return CallbackTarget("c", value)
         return CallbackTarget("j", value)

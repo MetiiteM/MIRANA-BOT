@@ -21,6 +21,7 @@ async def register_xui(
     credentials: XuiCredentials,
     cipher: SecretBox,
     actor: audit.Actor,
+    is_staging: bool = False,
 ) -> int:
     name = name.strip()
     if not name or len(name) > 128:
@@ -32,6 +33,7 @@ async def register_xui(
             type="xui",
             base_url=base_url(url),
             auth_mode=credentials.auth_mode,
+            is_staging=is_staging,
             credentials_enc=cipher.encrypt(credentials.plaintext_for_encryption()),
         )
         .on_conflict_do_nothing(index_elements=[Panel.name])
@@ -46,7 +48,11 @@ async def register_xui(
         action="panel.add",
         entity="panel",
         entity_id=panel_id,
-        after={"type": "xui", "auth_mode": credentials.auth_mode},
+        after={
+            "type": "xui",
+            "auth_mode": credentials.auth_mode,
+            **({"is_staging": True} if is_staging else {}),
+        },
     )
     return panel_id
 

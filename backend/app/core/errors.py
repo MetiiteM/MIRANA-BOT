@@ -24,3 +24,11 @@ class InsufficientFunds(AppError):
 
 class SecretDecryptionError(AppError):
     """Stored ciphertext could not be authenticated or decoded."""
+
+
+class CommerceError(AppError):
+    """The requested purchase, trial or service action cannot be applied."""
+
+
+class TrialCooldown(CommerceError):
+    """A user has a recent or pending trial."""

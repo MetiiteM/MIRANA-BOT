@@ -1,5 +1,27 @@
 # Decisions
 
+## Phase 4
+
+- Catalog locations map to a specific panel inbound. Existing locations without
+  that mapping require configuration before they become purchasable.
+- A purchase snapshots the selected offer. Payment freezes the expiry and
+  quota targets and, for a new order, reserves a durable local service ID.
+  Workers use that ID for the remote identity and serialize writes to the
+  same inbound. A retry applies the same targets even after a process crash.
+- Renewal adds the current plan's duration and quota. Duration additions and
+  traffic additions apply just the selected entitlement. The three options
+  use the current plan price while dedicated add-on prices are unavailable.
+  Renewal grants unlimited traffic if the service or the current offer
+  already grants it.
+- Expiry warnings default to three days and traffic warnings to 90 percent
+  of quota. A warning is queued once per expiry date or quota. The delivery job
+  retries Telegram failures. A lost response can cause a repeated delivery of
+  the same message while the service and entitlements remain idempotent.
+- The tagged 3x-ui release keeps at least one client per inbound. The worker
+  disables a service that is the final client when the driver reports that
+  specific restriction. It clears the local link and records deletion.
+  The driver has no subscription link rotation capability.
+
 ## Phase 0
 
 - The API supports liveness before database setup. Readiness uses a bounded

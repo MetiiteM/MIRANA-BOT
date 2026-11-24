@@ -5,6 +5,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     String,
     Text,
     UniqueConstraint,
@@ -30,9 +31,12 @@ class Service(IdentityMixin, CreatedMixin, Base):
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     panel_id: Mapped[int] = mapped_column(ForeignKey("panels.id"))
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id"))
     remote_ref: Mapped[str] = mapped_column(String(190))
     plan_snapshot: Mapped[dict[str, object]] = mapped_column(JSONB)
     sub_url_token: Mapped[str | None] = mapped_column(Text)
+    client_ref_enc: Mapped[str | None] = mapped_column(Text)
+    deletion_requested: Mapped[bool] = mapped_column(server_default=text("false"))
     status: Mapped[str] = mapped_column(String(24), server_default="provisioning")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     traffic_total: Mapped[int | None] = mapped_column(BigInteger)
@@ -43,6 +47,7 @@ class Service(IdentityMixin, CreatedMixin, Base):
 class Order(IdentityMixin, CreatedMixin, Base):
     __tablename__ = "orders"
     __table_args__ = (
+        Index("ix_orders_service_status", "service_id", "status"),
         CheckConstraint("kind IN ('new', 'renew', 'add_traffic', 'add_days')", name="kind"),
         CheckConstraint(
             "status IN ('created', 'awaiting_payment', 'paid', 'provisioning', 'completed', "
@@ -65,6 +70,8 @@ class Order(IdentityMixin, CreatedMixin, Base):
     idempotency_key: Mapped[str] = mapped_column(String(190), unique=True)
     service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id"))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_trial: Mapped[bool] = mapped_column(server_default=text("false"))
+    intent: Mapped[dict[str, object]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
 
 
 class ServiceEvent(IdentityMixin, CreatedMixin, Base):

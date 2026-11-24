@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     )
 
     database_url: SecretStr | None = None
+    app_environment: Literal["development", "production"] = "development"
+    enable_dev_payments: bool = False
     app_encryption_key: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_mode: Literal["polling", "webhook"] = "polling"

@@ -22,7 +22,7 @@ from app.core.telegram import check_telegram
 from app.panels.base import PanelError
 from app.panels.xui.config import XuiCredentials, base_url
 from app.panels.xui.staging import XuiStagingSettings, exercise_staging
-from app.services import audit, panels
+from app.services import audit, catalog, orders, panels
 from app.services.seed import seed as seed_defaults
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
@@ -30,9 +30,13 @@ config_app = typer.Typer(no_args_is_help=True)
 app.add_typer(config_app, name="config", help="Inspect and edit local environment settings.")
 panel_app = typer.Typer(no_args_is_help=True)
 app.add_typer(panel_app, name="panel", help="Register and inspect VPN panels.")
+dev_app = typer.Typer(no_args_is_help=True)
+app.add_typer(dev_app, name="dev", help="Manage simulated orders for an isolated staging panel.")
 
 
 class SettingKey(StrEnum):
+    APP_ENVIRONMENT = "APP_ENVIRONMENT"
+    ENABLE_DEV_PAYMENTS = "ENABLE_DEV_PAYMENTS"
     DATABASE_URL = "DATABASE_URL"
     APP_ENCRYPTION_KEY = "APP_ENCRYPTION_KEY"
     TELEGRAM_BOT_TOKEN = "TELEGRAM_BOT_TOKEN"
@@ -131,6 +135,8 @@ def set_config(key: SettingKey) -> None:
     }
     value = typer.prompt(key.value, hide_input=secret, default="", show_default=False).strip()
     optional = key not in {
+        SettingKey.APP_ENVIRONMENT,
+        SettingKey.ENABLE_DEV_PAYMENTS,
         SettingKey.TELEGRAM_API_BASE_URL,
         SettingKey.TELEGRAM_MODE,
         SettingKey.API_PORT,
@@ -176,7 +182,12 @@ def _run_panel[T](operation: Awaitable[T], settings: Settings) -> T:
 
 
 async def _register_panel(
-    settings: Settings, name: str, url: str, credentials: XuiCredentials
+    settings: Settings,
+    name: str,
+    url: str,
+    credentials: XuiCredentials,
+    *,
+    staging: bool,
 ) -> int:
     cipher = SecretBox(settings)
     engine = create_engine(settings, pooled=False)
@@ -189,6 +200,7 @@ async def _register_panel(
                 credentials=credentials,
                 cipher=cipher,
                 actor=audit.SYSTEM,
+                is_staging=staging,
             )
     finally:
         await engine.dispose()
@@ -196,7 +208,11 @@ async def _register_panel(
 
 @panel_app.command("add")
 def panel_add(
-    name: str, ca_file: Path | None = None, proxy: bool = False, session_cookie: bool = False
+    name: str,
+    ca_file: Path | None = None,
+    proxy: bool = False,
+    session_cookie: bool = False,
+    staging: bool = typer.Option(False, help="Mark a dedicated, isolated test panel as staging."),
 ) -> None:
     """Store a 3x-ui panel and encrypt its credentials in the local database."""
     settings = load_settings()
@@ -229,10 +245,50 @@ def panel_add(
         )
     except (PanelError, ValidationError):
         fail("Invalid panel URL or credentials configuration.")
-    if typer.prompt("Store this panel in PostgreSQL? 1 yes / 2 no", default="2") != "1":
+    prompt = "Store this isolated staging panel?" if staging else "Store this panel in PostgreSQL?"
+    if typer.prompt(f"{prompt} 1 yes / 2 no", default="2") != "1":
         return
-    panel_id = _run_panel(_register_panel(settings, name, url, credentials), settings)
+    panel_id = _run_panel(
+        _register_panel(settings, name, url, credentials, staging=staging), settings
+    )
     typer.echo(f"Registered panel {panel_id}.")
+
+
+async def _demo_catalog(settings: Settings, panel: str, inbound: str) -> tuple[int, int]:
+    orders.dev_payments_allowed(settings)
+    engine = create_engine(settings, pooled=False)
+    try:
+        async with create_session_factory(engine).begin() as session:
+            instance = await panels.get_panel(session, panel)
+            return await catalog.add_demo_catalog(session, instance, inbound)
+    finally:
+        await engine.dispose()
+
+
+@dev_app.command("seed-catalog")
+def dev_seed_catalog(panel: str, inbound: str) -> None:
+    """Create a demo plan and location mapped to the given staging inbound."""
+    settings = load_settings()
+    plan_id, location_id = _run_panel(_demo_catalog(settings, panel, inbound), settings)
+    typer.echo(f"Demo plan {plan_id}, location {location_id}.")
+
+
+async def _mark_paid(settings: Settings, order_id: int) -> str:
+    orders.dev_payments_allowed(settings)
+    engine = create_engine(settings, pooled=False)
+    try:
+        async with create_session_factory(engine).begin() as session:
+            return await orders.mark_dev_paid(session, order_id, settings)
+    finally:
+        await engine.dispose()
+
+
+@dev_app.command("mark-paid")
+def dev_mark_paid(order_id: int = typer.Argument(min=1, max=2**63 - 1)) -> None:
+    """Simulate paying an order for an isolated staging panel."""
+    settings = load_settings()
+    status = _run_panel(_mark_paid(settings, order_id), settings)
+    typer.echo(f"Order {order_id} is {status}.")
 
 
 async def _inspect_panel(settings: Settings, name: str, *, list_inbounds: bool) -> list[str]:

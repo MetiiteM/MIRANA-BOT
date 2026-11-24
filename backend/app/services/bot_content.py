@@ -54,20 +54,30 @@ class TextCatalog:
         *,
         html: bool = True,
     ) -> str:
-        if not _KEY.fullmatch(key):
-            key = "unavailable"
         async with self._sessions() as session:
-            rows = await session.execute(
-                select(BotText.lang, BotText.value).where(
-                    BotText.key == key,
-                    BotText.lang.in_({language, "fa"}),
-                )
-            )
-            translations = {lang: value for lang, value in rows}
-        source = translations.get(language) or translations.get("fa") or default_text(key, language)
-        return format_text(source, values, html=html) or format_text(
-            default_text("unavailable", language), html=html
+            return await render_text(session, key, language, values, html=html)
+
+
+async def render_text(
+    session: AsyncSession,
+    key: str,
+    language: defaults.Language,
+    values: Mapping[str, str | int] | None = None,
+    *,
+    html: bool = True,
+) -> str:
+    if not _KEY.fullmatch(key):
+        key = "unavailable"
+    rows = await session.execute(
+        select(BotText.lang, BotText.value).where(
+            BotText.key == key, BotText.lang.in_({language, "fa"})
         )
+    )
+    translations = {lang: value for lang, value in rows}
+    source = translations.get(language) or translations.get("fa") or default_text(key, language)
+    return format_text(source, values, html=html) or format_text(
+        default_text("unavailable", language), html=html
+    )
 
 
 class Visibility(BaseModel):

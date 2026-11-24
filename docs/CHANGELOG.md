@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added subscription catalog and quotes, order states, and guarded staging payment simulation.
+- Added retry-safe provisioning, encrypted links, QR delivery, service management and free trials.
+- Added usage synchronization, renewal reminders, dead-letter alerts and migration `0004_commerce`.
 - Added the aiogram bot core with Windows polling and authenticated webhook delivery.
 - Added PostgreSQL conversation state, localized texts, signed menu callbacks and runtime access checks.
 - Added bot integration tests for live menu edits, language restart, membership, throttling and webhook validation.

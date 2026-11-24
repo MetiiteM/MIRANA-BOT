@@ -95,6 +95,13 @@ Multi-tenant SaaS, other messengers, Mini App, automatic bank-API reconciliation
 **Service:** `provisioning -> active -> (expired | disabled) -> deleted`; `failed` terminal until admin action.
 Rule: **paid but not provisioned** orders are retried by the queue until success or explicit admin resolution.
 
+Payment confirmation persists the service identity and absolute entitlement
+targets in the same transaction as the provisioning job. The worker reuses
+that identity and those targets on retry. After the final attempt, the order
+is marked failed and remains available for review. The same worker expires
+unpaid orders after their payment window. Development payment simulation
+requires explicit enablement and a staging panel.
+
 ## 8. Panel driver layer
 ```python
 class PanelDriver(Protocol):
@@ -136,6 +143,15 @@ user and resolved against the current menu tree. Bot text templates interpolate
 named values as escaped text. Active language selection is saved in PostgreSQL.
 Configure required channels with public `@channel` names or numeric chat IDs.
 The bot needs permission to check membership. Public channels get a join link.
+
+Phase 4 resolves each catalog location to an enabled inbound. Service details
+show cached usage and the Jalali expiry date in Asia/Tehran. Subscription links
+and panel client references are encrypted at rest. Paid provisioning delivers
+the link, a QR generated locally and the connection guide. Service deletion
+requires confirmation. Renewal, traffic and duration changes use server-side
+quotes. Trial availability depends on a configured, published trial plan and
+the member's cooldown. The worker syncs usage about every five minutes and
+queues expiry or traffic notifications with a signed renewal button.
 
 ## 10. Payments
 **Provider abstraction:**

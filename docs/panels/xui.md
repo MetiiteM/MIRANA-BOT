@@ -115,7 +115,8 @@ driver serializes them per inbound within one driver instance because many
 3x-ui operations replace the inbound's stored client list.
 
 Version 2.9.4 requires an inbound to retain one client. The driver returns
-`PanelConflict` when asked to remove its last client. [Upstream deletion rule](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/service/inbound.go#L1023)
+`PanelLastClient`, a `PanelConflict` subtype, when asked to remove its last
+client. [Upstream deletion rule](https://github.com/MHSanaei/3x-ui/blob/v2.9.4/web/service/inbound.go#L1023)
 
 ## Local configuration and isolated staging
 
@@ -156,3 +157,11 @@ The temporary panel ran in private network, mount and process namespaces
 with a separate loopback listener and SQLite database. The temporary instance
 and files were removed afterwards. The active panel and Xray process IDs
 and start times matched before and after the test.
+
+Phase 4 also passed the purchase cycle on the official Windows `v2.9.4`
+release, with an independent SQLite database and loopback listeners. The
+test combined the real panel and PostgreSQL with a Telegram test double.
+It fetched the delivered subscription URL from the actual listener, replayed
+the order after an interruption following the remote write, and verified
+renewal, traffic and duration additions, and deletion. The temporary panel
+and its Xray process were stopped after validation.

@@ -8,7 +8,7 @@ from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.storage.base import StorageKey
-from aiogram.methods import AnswerCallbackQuery, GetChatMember, SendMessage
+from aiogram.methods import AnswerCallbackQuery, GetChatMember, SendMessage, SendPhoto
 from aiogram.methods.base import TelegramMethod
 from aiogram.types import ChatMemberLeft, ChatMemberMember, InlineKeyboardMarkup, Message, Update
 from aiogram.types import User as TelegramUser
@@ -49,7 +49,7 @@ class StubTelegram(BaseSession):
     ) -> Any:
         self.requests.append(method)
         self.correlation.append(correlation_id.get())
-        if isinstance(method, SendMessage):
+        if isinstance(method, SendMessage | SendPhoto):
             if self.fail_send:
                 self.fail_send = False
                 raise TelegramBadRequest(method=method, message="synthetic-private-error")

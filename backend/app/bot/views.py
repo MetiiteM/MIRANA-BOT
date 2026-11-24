@@ -6,8 +6,12 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.callbacks import CallbackKind, CallbackSigner
+from app.core.config import Settings
+from app.core.security import SecretBox
+from app.services import defaults
 from app.services.bot_content import Audience, MenuItem, MenuTree, TextCatalog, clip_text, load_menu
 from app.services.bot_users import BotUser
+from app.services.settings import SettingsStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,10 +21,14 @@ class BotContext:
 
 
 class BotViews:
-    def __init__(self, sessions: async_sessionmaker[AsyncSession], signer: CallbackSigner) -> None:
+    def __init__(
+        self, sessions: async_sessionmaker[AsyncSession], signer: CallbackSigner, settings: Settings
+    ) -> None:
         self.sessions = sessions
         self.signer = signer
         self.texts = TextCatalog(sessions)
+        self.cipher = SecretBox(settings)
+        self.development = settings.app_environment == "development"
 
     async def menu(self) -> MenuTree:
         async with self.sessions() as session:
@@ -81,6 +89,10 @@ class BotViews:
             label = child.label(ctx.user.language)
             if not label:
                 continue
+            if child.action == "trial":
+                async with self.sessions() as session:
+                    if await SettingsStore().get(session, defaults.TRIAL_PLAN_ID) is None:
+                        continue
             if child.kind == "url":
                 url = child.url()
                 if url:

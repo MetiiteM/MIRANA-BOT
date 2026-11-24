@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from aiogram.methods import SendMessage, SendPhoto
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
+from pydantic import SecretStr
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.bot.middleware import Throttle
+from app.bot.notifications import TelegramDelivery
+from app.bot.service_media import jalali_date
+from app.core.errors import CommerceError, TrialCooldown
+from app.core.security import SecretBox
+from app.jobs import queue
+from app.jobs.worker import Handler, execute_claim
+from app.models import Job, Order, Panel, Plan, PlanLocation, Service, ServiceEvent, User
+from app.panels.base import PanelDriver
+from app.panels.xui.config import XuiCredentials
+from app.panels.xui.driver import open_xui
+from app.services import audit, catalog, defaults, orders, panels, provisioning, subscriptions
+from app.services.settings import SettingsStore
+from tests.integration.test_bot_runtime import (
+    callback_for,
+    callback_payload,
+    command_payload,
+    feed,
+    init_bot,
+)
+from tests.panel_fake import BASE_URL, FakeXui
+
+pytestmark = pytest.mark.asyncio
+Sessions = async_sessionmaker[AsyncSession]
+CHAT = 75001
+
+
+async def configure(
+    sessions: Sessions, cipher: SecretBox
+) -> tuple[int, int, int, ProvisioningHarness]:
+    fake = FakeXui()
+    creds = XuiCredentials(
+        username=SecretStr("fake-user"),
+        password=SecretStr("fake-password"),
+        identity_key=SecretStr("synthetic-key-" * 4),
+        subscription_base_url="https://subscription.example.invalid",
+    )
+    async with sessions.begin() as session:
+        panel_id = await panels.register_xui(
+            session,
+            name="Isolated fake",
+            url=BASE_URL,
+            credentials=creds,
+            cipher=cipher,
+            actor=audit.SYSTEM,
+            is_staging=True,
+        )
+        panel = await session.get(Panel, panel_id)
+        assert panel is not None
+        plan_id, location_id = await catalog.add_demo_catalog(session, panel, "1")
+        assert await catalog.add_demo_catalog(session, panel, "1") == (plan_id, location_id)
+
+    @asynccontextmanager
+    async def driver(panel: Panel, _: SecretBox) -> AsyncIterator[PanelDriver]:
+        assert panel.is_staging
+        async with open_xui(BASE_URL, creds, transport=fake.transport()) as handle:
+            yield handle
+
+    return (
+        panel_id,
+        plan_id,
+        location_id,
+        ProvisioningHarness(sessions, fake, provisioning.Provisioning(cipher, driver)),
+    )
+
+
+class ProvisioningHarness:
+    def __init__(
+        self, sessions: Sessions, fake: FakeXui, service: provisioning.Provisioning
+    ) -> None:
+        self.sessions = sessions
+        self.fake = fake
+        self.service = service
+
+    async def job(self, kind: str, handler: Handler, *, succeeds: bool = True) -> int:
+        async with self.sessions.begin() as session:
+            claim = await queue.claim(session, "test-worker", [kind])
+        assert claim is not None
+        assert await execute_claim(self.sessions, claim, {kind: handler}) is succeeds
+        return claim.job_id
+
+    async def retry_after_remote_write(self, handler: Handler) -> None:
+        async def interrupted(session: AsyncSession, job: Job) -> None:
+            await handler(session, job)
+            raise RuntimeError("Simulated interruption after remote write")
+
+        job_id = await self.job(orders.PROVISION, interrupted, succeeds=False)
+        async with self.sessions.begin() as session:
+            await session.execute(update(Job).where(Job.id == job_id).values(run_at=func.now()))
+        await self.job(orders.PROVISION, handler)
+
+
+async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessions) -> None:
+    ticks = iter(range(100))
+    runtime, stub, config = await init_bot(sessions, throttle=Throttle(lambda: float(next(ticks))))
+    config = config.model_copy(
+        update={"app_environment": "development", "enable_dev_payments": True}
+    )
+    cipher = SecretBox(config)
+    _, _, _, harness = await configure(sessions, cipher)
+    await feed(runtime, command_payload(1))
+    home = stub.sends[-1]
+    await feed(runtime, callback_payload(2, callback_for(home, "خرید اشتراک")))
+    await feed(runtime, callback_payload(3, first_callback(stub.sends[-1])))
+    location = first_callback(stub.sends[-1])
+    await feed(runtime, callback_payload(4, location))
+    await feed(runtime, callback_payload(5, location))
+    assert stub.sends[-1].text == stub.sends[-2].text
+    assert "در انتظار پرداخت" in stub.sends[-1].text
+    async with sessions.begin() as session:
+        (order,) = list(await session.scalars(select(Order)))
+        assert await orders.mark_dev_paid(session, order.id, config) == "paid"
+        service_id = order.service_id
+        assert service_id is not None
+    await harness.retry_after_remote_write(harness.service.apply_order)
+    assert harness.fake.mutations["add"] == 1
+    async with sessions() as session:
+        service = await session.get(Service, service_id)
+        assert service is not None and service.status == "active"
+        assert service.sub_url_token is not None and "example.invalid" not in service.sub_url_token
+        assert service.client_ref_enc is not None
+        assert (await session.scalars(select(ServiceEvent.kind))).all() == ["new"]
+    delivery = TelegramDelivery(runtime.bot, config, cipher)
+    await harness.job(subscriptions.NOTIFY, delivery.send)
+    photo = stub.requests[-1]
+    assert isinstance(photo, SendPhoto) and isinstance(photo.photo, BufferedInputFile)
+    assert photo.photo.data.startswith(b"\x89PNG\r\n\x1a\n")
+    assert photo.caption and "https://subscription.example.invalid/" in photo.caption
+    assert "اسکن" in photo.caption
+    await feed(runtime, callback_payload(6, callback_for(home, "سرویس‌های من")))
+    await feed(runtime, callback_payload(7, first_callback(stub.sends[-1])))
+    detail = stub.sends[-1]
+    assert "مصرف" in detail.text and "فعال" in detail.text
+    await feed(runtime, callback_payload(8, callback_for(detail, "حذف سرویس")))
+    async with sessions() as session:
+        service = await session.get(Service, service_id)
+        assert service is not None and not service.deletion_requested
+    await feed(runtime, callback_payload(9, callback_for(stub.sends[-1], "تأیید")))
+    await harness.job(subscriptions.DELETE, harness.service.delete)
+    assert harness.fake.mutations["delete"] == 1
+    async with sessions() as session:
+        service = await session.get(Service, service_id)
+        assert service is not None and service.status == "deleted" and service.sub_url_token is None
+
+
+def first_callback(message: SendMessage) -> str:
+    markup = message.reply_markup
+    assert isinstance(markup, InlineKeyboardMarkup)
+    value = markup.inline_keyboard[0][0].callback_data
+    assert isinstance(value, str)
+    return value
+
+
+async def test_adjustments_keep_absolute_targets_and_cooldown_is_serial(sessions: Sessions) -> None:
+    _, _, config = await init_bot(sessions)
+    config = config.model_copy(
+        update={"app_environment": "development", "enable_dev_payments": True}
+    )
+    cipher = SecretBox(config)
+    panel_id, plan_id, location_id, harness = await configure(sessions, cipher)
+    async with sessions.begin() as session:
+        session.add_all([User(telegram_id=CHAT), User(telegram_id=CHAT + 1)])
+        await session.flush()
+        order = await orders.quote_new(session, CHAT, plan_id, location_id, "quote")
+        order_id = order.id
+        panel = await session.get(Panel, panel_id)
+        assert panel is not None
+        panel.is_staging = False
+        await session.flush()
+        with pytest.raises(CommerceError, match="staging"):
+            await orders.mark_dev_paid(session, order_id, config)
+        panel.is_staging = True
+        await session.flush()
+        with pytest.raises(CommerceError, match="development"):
+            await orders.mark_dev_paid(
+                session, order_id, config.model_copy(update={"app_environment": "production"})
+            )
+        await orders.mark_dev_paid(session, order_id, config)
+        service_id = order.service_id
+        assert service_id is not None
+    await harness.job(orders.PROVISION, harness.service.apply_order)
+    async with sessions.begin() as session:
+        service = await session.get(Service, service_id)
+        assert service is not None and service.expires_at and service.traffic_total
+        expiry, quota = service.expires_at, service.traffic_total
+        renew = await orders.quote_adjustment(
+            session, CHAT, service.id, orders.OrderKind.RENEW, "renew"
+        )
+        await orders.mark_dev_paid(session, renew.id, config)
+        with pytest.raises(CommerceError):
+            await subscriptions.request_delete(session, CHAT + 1, service.id, "foreign-delete")
+        with pytest.raises(CommerceError):
+            await subscriptions.request_delete(session, CHAT, service.id, "delete-during-renew")
+    await harness.retry_after_remote_write(harness.service.apply_order)
+    assert harness.fake.mutations["update"] == 1
+    async with sessions.begin() as session:
+        service = await session.get(Service, service_id)
+        assert service is not None and service.expires_at == expiry + timedelta(days=30)
+        assert service.traffic_total == 2 * quota
+        trial = Plan(name="Trial", duration_days=1, traffic_bytes=1024**3, price=0, is_test=True)
+        session.add(trial)
+        await session.flush()
+        session.add(PlanLocation(plan_id=trial.id, location_id=location_id))
+        await SettingsStore().set(session, defaults.TRIAL_PLAN_ID, trial.id, actor=audit.SYSTEM)
+
+    async def claim(key: str) -> str:
+        try:
+            async with sessions.begin() as session:
+                return (await orders.claim_trial(session, CHAT, key, development=True)).status
+        except TrialCooldown:
+            return "cooldown"
+
+    assert sorted(await asyncio.gather(claim("trial-a"), claim("trial-b"))) == ["cooldown", "paid"]
+
+
+async def test_usage_warning_and_dead_order_alert_are_deduplicated(sessions: Sessions) -> None:
+    _, _, config = await init_bot(sessions)
+    config = config.model_copy(
+        update={"app_environment": "development", "enable_dev_payments": True}
+    )
+    panel_id, plan_id, location_id, harness = await configure(sessions, SecretBox(config))
+    async with sessions.begin() as session:
+        session.add(User(telegram_id=CHAT))
+        await session.flush()
+        order = await orders.quote_new(session, CHAT, plan_id, location_id, "first")
+        await orders.mark_dev_paid(session, order.id, config)
+        service_id = order.service_id
+        assert service_id is not None
+    await harness.job(orders.PROVISION, harness.service.apply_order)
+    async with sessions.begin() as session:
+        service = await session.get(Service, service_id)
+        assert service is not None and service.traffic_total
+        service.expires_at = datetime.now(UTC) + timedelta(days=1)
+        inbound, _ = harness.fake.rows(1)
+        ref = subscriptions.client_ref(service, harness.service.cipher)
+        stats = next(row for row in inbound["clientStats"] if row["email"] == ref.email)
+        stats["up"] = service.traffic_total
+        other = await orders.quote_new(session, CHAT, plan_id, location_id, "second")
+        other_id = other.id
+        await orders.mark_dev_paid(session, other_id, config)
+        await session.execute(
+            update(Job).where(Job.dedupe_key == f"order:{other.id}").values(max_attempts=1)
+        )
+        await SettingsStore().set(
+            session, defaults.ALERT_CHAT_IDS, [CHAT + 100], actor=audit.SYSTEM
+        )
+        for _ in range(2):
+            await queue.enqueue(session, provisioning.SYNC, {"panel_id": panel_id})
+            await queue.enqueue(session, provisioning.MAINTAIN, {})
+
+    async def no_panel(_: AsyncSession, __: Job) -> None:
+        raise RuntimeError("Synthetic panel failure")
+
+    await harness.job(orders.PROVISION, no_panel, succeeds=False)
+    for _ in range(2):
+        await harness.job(provisioning.SYNC, harness.service.sync)
+        await harness.job(provisioning.MAINTAIN, harness.service.maintain)
+    async with sessions() as session:
+        other = await session.get(Order, other_id)
+        assert other is not None and other.status == "failed"
+        pending = await session.scalars(select(Job.payload).where(Job.type == subscriptions.NOTIFY))
+        assert sorted(row["kind"] for row in pending) == [
+            "admin",
+            "expiry",
+            "failed",
+            "ready",
+            "traffic",
+        ]
+    assert jalali_date(datetime(2026, 11, 24, 21, tzinfo=UTC)) == "1405-09-04"

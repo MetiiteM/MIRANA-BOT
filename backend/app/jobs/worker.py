@@ -4,14 +4,19 @@ import signal
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from uuid import uuid4
 
+from aiogram import Bot
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot.dispatcher import make_session
+from app.bot.notifications import TelegramDelivery
 from app.core.config import Settings
 from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
 from app.core.logging import configure_logging, correlation_id
+from app.core.security import SecretBox
 from app.jobs import queue
 from app.jobs.schedules import PeriodicJob, schedule_due
 from app.models import Job
+from app.services import orders, provisioning, subscriptions
 
 logger = logging.getLogger(__name__)
 Handler = Callable[[AsyncSession, Job], Awaitable[None]]
@@ -90,7 +95,27 @@ async def _serve(settings: Settings) -> None:
 
     previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
-        await run(settings, stop, handlers={})
+        if settings.app_encryption_key is None:
+            logger.warning("Set APP_ENCRYPTION_KEY to process subscription jobs.")
+            await run(settings, stop, handlers={})
+            return
+        cipher = SecretBox(settings)
+        commerce = provisioning.Provisioning(cipher)
+        handlers: dict[str, Handler] = {
+            orders.PROVISION: commerce.apply_order,
+            subscriptions.DELETE: commerce.delete,
+            provisioning.MAINTAIN: commerce.maintain,
+            provisioning.SYNC: commerce.sync,
+        }
+        if settings.telegram_bot_token is None:
+            await run(settings, stop, handlers, provisioning.SCHEDULES)
+        else:
+            bot = Bot(
+                settings.telegram_bot_token.get_secret_value(), session=make_session(settings)
+            )
+            handlers[subscriptions.NOTIFY] = TelegramDelivery(bot, settings, cipher).send
+            async with bot.session:
+                await run(settings, stop, handlers, provisioning.SCHEDULES)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

@@ -38,6 +38,10 @@ class PanelConflict(PanelError):
     pass
 
 
+class PanelLastClient(PanelConflict):
+    pass
+
+
 class PanelNotFound(PanelError):
     pass
 
