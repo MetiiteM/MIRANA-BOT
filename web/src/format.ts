@@ -38,7 +38,7 @@ const labels: Record<string, string> = {
   dead_letter: "تلاش‌ها تمام شد", running: "در حال اجرا", queued: "در صف", retry: "تلاش مجدد",
   new: "خرید", purchase: "خرید", renewal: "تمدید", trial: "آزمایشی", topup: "شارژ کیف پول",
   provisioned: "ساخته شد", provisioning: "در حال ساخت", suspended: "تعلیق", deleted: "حذف شد",
-  owner: "مالک", admin: "مدیر", reviewer: "بررسی‌کننده", pending_ocr: "در صف پردازش تصویر",
+  owner: "مالک", admin: "مدیر", operator: "اپراتور", reviewer: "بررسی‌کننده", pending_ocr: "در صف پردازش تصویر",
 }
 
 export function label(value?: string | null) { return value ? labels[value] ?? value : "—" }

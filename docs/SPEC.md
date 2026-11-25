@@ -179,6 +179,16 @@ amount. Review images and actions use the private reviewer flow. The previous
 Tehran calendar day's report is scheduled at 00:01 local time and separates
 sales from wallet top-ups. [Telegram forum messages](https://core.telegram.org/bots/api#sendmessage)
 
+From Marketing, create an enabled discount code with a fixed Rial or
+percentage value, optional plan and expiry, and redemption limits. The buyer
+can apply a code on the order summary before choosing payment. A code marked
+as first-purchase can also be selected as the automatic welcome offer.
+Marketing settings also configure referral rewards and dated required-channel
+campaigns. The referral button appears when the program is enabled. A new
+member opens the invitation link before registering. Wallet or day rewards
+are created once per qualifying referred buyer. To use day rewards, open an
+eligible service and choose the referral days action.
+
 ## 10. Payments
 **Provider abstraction:**
 ```python
@@ -248,7 +258,16 @@ alert chats.
 ## 12. Web admin panel
 **Pages:** Dashboard (sales, revenue, active services, pending payments, panel health, errors) · Orders · Payments & receipt review queue · Users (profile, services, wallet, notes, block) · Plans & locations · Panels/servers (add, health, resync) · **Bot builder** (menu tree editor, texts/translations, welcome/rules/guides, preview) · Discounts & referrals · Broadcasts (segments, scheduling, progress) · Tickets · Jobs/queue monitor · Audit log · Settings (business rules, payment policy, cards, notifications, maintenance mode) · Admins & roles · Security (my passkeys, TOTP, sessions, recovery codes) · Backups.
 **Auth:** Argon2id password; second factor (TOTP and/or Passkey) required for enrolled accounts and hosted deployments; recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; step-up re-auth for dangerous actions; every sensitive change audited.
-**RBAC:** roles (owner, manager, sales, support, viewer) mapped to fine-grained permissions; deny by default; owner role cannot be removed.
+The owner, manager, sales, support, viewer, and operator roles map to
+fine-grained RBAC permissions. Access is denied by default, and the owner
+role is protected from removal.
+
+Create an account with the Operator role from Admins, then assign users and
+configure optional limits from Operators. After step-up authentication, an
+administrator with admin management permission can set the per-order discount
+cap, final price floor, and total discount budget. Each operator sees their own
+discount codes, discount activity, and assigned users. Customers can use an
+operator's codes while assigned to that operator.
 
 Phase 7 exposes the private REST and OpenAPI contract under `/api/admin`.
 Login starts with password verification, then consumes a PostgreSQL-backed

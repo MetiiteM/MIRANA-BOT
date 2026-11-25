@@ -10,6 +10,7 @@ import { Brand, can, LoginPage, SecureProvider, sessionKey, SessionProvider } fr
 import { BotBuilder } from "./BotBuilder"
 import { Cards, Locations, Panels, Plans } from "./Catalog"
 import { label } from "./format"
+import { Marketing, OperatorArea, Operators } from "./Marketing"
 import { Dashboard, Orders, Services, Users } from "./Operations"
 import { Payments } from "./Payments"
 import { Admins, Roles, Security } from "./Security"
@@ -35,7 +36,9 @@ const queryClient = new QueryClient({
   } },
 })
 
-interface Destination { href: string; title: string; permissions: string[]; icon: LucideIcon; View: ComponentType }
+interface Destination { href: string; title: string; permissions: string[]; icon: LucideIcon; View: ComponentType; operatorOnly?: boolean }
+const available = (link: Destination, session: Session) =>
+  (!link.operatorOnly || session.role === "operator") && (!link.permissions.length || can(session, ...link.permissions))
 const groups: { title: string; links: Destination[] }[] = [
   { title: "عملیات", links: [
     { href: "/", title: "نمای کلی", permissions: ["dashboard.read"], icon: LayoutDashboard, View: Dashboard },
@@ -53,6 +56,8 @@ const groups: { title: string; links: Destination[] }[] = [
     { href: "/settings", title: "تنظیمات ربات", permissions: ["settings.read"], icon: Settings2, View: Settings },
     { href: "/cards", title: "کارت‌های بانکی", permissions: ["cards.read"], icon: CreditCard, View: Cards },
     { href: "/broadcasts", title: "ارسال گروهی", permissions: ["broadcasts.read"], icon: Megaphone, View: Broadcasts },
+    { href: "/marketing", title: "بازاریابی و تخفیف", permissions: ["marketing.read", "operator.scoped"], icon: CircleDollarSign, View: Marketing },
+    { href: "/operator", title: "مشتریان من", permissions: ["operator.scoped"], icon: UsersRound, View: OperatorArea, operatorOnly: true },
   ] },
   { title: "سیستم", links: [
     { href: "/operations", title: "وضعیت عملیات", permissions: ["dashboard.read", "jobs.read"], icon: Activity, View: OperationsCenter },
@@ -60,6 +65,7 @@ const groups: { title: string; links: Destination[] }[] = [
     { href: "/jobs", title: "صف کارها", permissions: ["jobs.read"], icon: Activity, View: Jobs },
     { href: "/audit", title: "گزارش تغییرات", permissions: ["audit.read"], icon: CircleDollarSign, View: Audit },
     { href: "/admins", title: "مدیران", permissions: ["admins.read"], icon: UserCog, View: Admins },
+    { href: "/operators", title: "اپراتورها", permissions: ["admins.read"], icon: UserCog, View: Operators },
     { href: "/roles", title: "نقش‌ها و دسترسی‌ها", permissions: ["roles.read"], icon: ShieldCheck, View: Roles },
     { href: "/security", title: "امنیت حساب", permissions: [], icon: ShieldCheck, View: Security },
   ] },
@@ -72,7 +78,7 @@ function ThemeButton({ dark, toggle }: { dark: boolean; toggle: () => void }) {
 function Navigation({ session, close }: { session: Session; close?: () => void }) {
   return <nav className="navigation" aria-label="مسیرهای پنل">
     {groups.map(group => {
-      const links = group.links.filter(link => !link.permissions.length || can(session, ...link.permissions))
+      const links = group.links.filter(link => available(link, session))
       return links.length ? <div className="nav-group" key={group.title}><h2>{group.title}</h2>
         {links.map(({ href, title, icon: Icon }) => <NavLink key={href} to={href} end={href === "/"} onClick={close}><Icon size={19} /><span>{title}</span></NavLink>)}
       </div> : null
@@ -86,7 +92,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
   const [loggingOut, setLoggingOut] = useState(false)
   const route = useLocation()
   const links = groups.flatMap(group => group.links)
-  const visible = links.filter(link => !link.permissions.length || can(session, ...link.permissions))
+  const visible = links.filter(link => available(link, session))
   const current = visible.find(link => link.href === route.pathname)
   const watchEvents = can(session, "payments.review", "jobs.read")
   useEffect(() => {

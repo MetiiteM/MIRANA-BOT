@@ -1,5 +1,21 @@
 # Decisions
 
+## Phase 10 marketing
+
+- A discount is reserved against one order. PostgreSQL locks serialize the
+  limits for the code, the member and the operator budget. Pending quotes
+  release expired capacity, while receipts in review retain their price.
+  The automatic welcome offer is checked when creating a first-purchase quote.
+- Attribution is set on the first Telegram registration from an opaque
+  invitation token. Self-invites and later attempts to change attribution
+  are excluded. An eligible completed paid purchase queues a reward.
+  Reward creation and wallet credit share a transaction. Day rewards are
+  applied from a service screen and become available again after a failed job.
+- The protected Operator role grants access to its assigned customers, its
+  discount codes and its activity history. Optional limits cap each discount,
+  enforce a final price floor and bound total reserved discount spend.
+  Configuration and assignment require recent administrator authentication.
+
 ## Telegram admin reports
 
 - Receipt topic messages contain the internal payment reference and invoice

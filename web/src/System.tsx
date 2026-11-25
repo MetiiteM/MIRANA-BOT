@@ -19,6 +19,8 @@ const settingsLabels: Record<string, string> = {
   trial_cooldown_hours: "فاصلهٔ مجاز دریافت اشتراک آزمایشی", expiry_warning_days: "مهلت هشدار انقضا",
   traffic_warning_percent: "آستانهٔ هشدار مصرف حجم", bot_alert_chat_ids: "شناسهٔ چت‌های دریافت هشدار",
   telegram_admin_topics: "تاپیک‌های گزارش تلگرام",
+  referral_program: "برنامهٔ معرفی دوستان", join_campaigns: "کمپین‌های عضویت اجباری",
+  welcome_discount: "کد خودکار اولین خرید",
 }
 const topicSetting = "telegram_admin_topics"
 const topicLabels = {

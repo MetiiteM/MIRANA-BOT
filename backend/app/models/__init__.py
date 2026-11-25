@@ -18,6 +18,7 @@ from app.models.commerce import (
 )
 from app.models.content import BotFSM, BotText, MenuLabel, MenuNode
 from app.models.identity import Admin, Permission, Role, RolePermission, User
+from app.models.marketing import DiscountCode, DiscountRedemption, OperatorScope, ReferralReward
 from app.models.operations import AuditLog, Job, Setting
 from app.models.support import Ticket, TicketMessage
 
@@ -35,10 +36,13 @@ __all__ = [
     "Broadcast",
     "BroadcastClock",
     "BroadcastTarget",
+    "DiscountCode",
+    "DiscountRedemption",
     "Job",
     "Location",
     "MenuLabel",
     "MenuNode",
+    "OperatorScope",
     "Order",
     "Panel",
     "PanelInbound",
@@ -47,6 +51,7 @@ __all__ = [
     "Plan",
     "PlanLocation",
     "Receipt",
+    "ReferralReward",
     "Role",
     "RolePermission",
     "Service",

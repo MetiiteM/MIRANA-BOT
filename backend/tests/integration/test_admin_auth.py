@@ -119,7 +119,7 @@ async def admin_case(sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> Asy
     seeds = {}
     async with sessions.begin() as db:
         await seed(db)
-        for name in ("owner", "sales", "viewer", "manager", "support"):
+        for name in ("owner", "sales", "viewer", "manager", "support", "operator"):
             role = await db.scalar(select(Role).where(Role.key == name))
             assert role is not None
             seeds[name] = pyotp.random_base32()
@@ -146,6 +146,78 @@ async def admin_case(sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> Asy
             transport=ASGITransport(app=app), base_url=ORIGIN, headers={"Origin": ORIGIN}
         ) as client:
             yield Case(app, client, clock, seeds, cipher)
+
+
+async def test_operator_discounts_and_customer_queries_are_scoped(
+    sessions: Sessions, admin_case: Case
+) -> None:
+    from app.core.errors import InvalidOperation
+    from app.services import discounts, orders
+    from tests.integration.test_commerce import configure
+
+    case = admin_case
+    _, plan, location, _ = await configure(sessions, case.cipher)
+    async with sessions.begin() as db:
+        operator = (await db.scalars(select(Admin).where(Admin.username == "operator"))).one()
+        db.add_all([User(telegram_id=CHAT), User(telegram_id=CHAT + 1)])
+        await db.flush()
+        assigned = (await db.scalars(select(User).where(User.telegram_id == CHAT))).one()
+        operator_id, assigned_id = operator.id, assigned.id
+
+    token = (await case.login())["csrf_token"]
+    headers = {"X-CSRF-Token": token}
+    await case.elevate(token)
+    assert (
+        await case.client.put(
+            BASE + f"/operators/assignment/{assigned_id}",
+            headers=headers,
+            json={"operator_id": operator_id},
+        )
+    ).status_code == 204
+    assert (
+        await case.client.put(
+            BASE + f"/operators/{operator_id}/limits",
+            headers=headers,
+            json={"max_discount_rial": 75_000, "min_price_rial": 450_000, "budget_rial": 55_000},
+        )
+    ).status_code == 204
+    global_code = await case.client.post(
+        BASE + "/discounts",
+        headers=headers,
+        json={"code": "GLOBAL", "kind": "percent", "value": 10},
+    )
+    assert global_code.status_code == 201
+    foreign = global_code.json()["id"]
+
+    token = (await case.login("operator"))["csrf_token"]
+    headers = {"X-CSRF-Token": token}
+    assert (await case.client.get(BASE + "/users")).status_code == 403
+    assert (await case.client.get(BASE + "/referrals")).status_code == 403
+    users = (await case.client.get(BASE + "/operator/users")).json()["items"]
+    assert [user["id"] for user in users] == [assigned_id]
+    assert "telegram_id" not in users[0]
+    await case.elevate(token, "operator")
+    body = {"code": "LOCAL1", "kind": "percent", "value": 100}
+    assert (
+        await case.client.put(BASE + f"/discounts/{foreign}", headers=headers, json=body)
+    ).status_code == 404
+    for name in ("LOCAL1", "LOCAL2"):
+        response = await case.client.post(
+            BASE + "/discounts", headers=headers, json={**body, "code": name}
+        )
+        assert response.status_code == 201
+    result = await case.client.get(BASE + "/discounts")
+    assert {row["code"] for row in result.json()["items"]} == {"LOCAL1", "LOCAL2"}
+    assert (await case.client.get(BASE + "/operator/activity")).json()["total"] == 2
+    async with sessions.begin() as db:
+        for key, amount in (("LOCAL1", 50_000), ("LOCAL2", 5_000)):
+            order = await orders.quote_new(db, CHAT, plan, location, f"scoped-{key}")
+            owner = await db.get_one(User, assigned_id)
+            assert (await discounts.apply(db, owner, order.id, key)).discount == amount
+        order = await orders.quote_new(db, CHAT + 1, plan, location, "foreign-discount-order")
+        foreign_user = await db.get_one(User, order.user_id)
+        with pytest.raises(InvalidOperation):
+            await discounts.apply(db, foreign_user, order.id, "LOCAL2")
 
 
 async def test_password_owner_session_is_limited_to_loopback_development(

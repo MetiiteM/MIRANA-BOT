@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import func, inspect, select, update
+from sqlalchemy import delete, func, inspect, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -35,7 +35,7 @@ async def test_migration_up_down_up(sessions: Sessions) -> None:
 async def test_seed_idempotent_preserves_operator_edits(sessions: Sessions) -> None:
     async with sessions.begin() as session:
         assert await seed(session)
-        assert await session.scalar(select(func.count()).select_from(Role)) == 5
+        assert await session.scalar(select(func.count()).select_from(Role)) == 6
         assert await session.scalar(select(func.count()).select_from(RolePermission)) > 5
         assert await session.scalar(select(func.count()).select_from(MenuNode)) > 1
         assert await session.scalar(select(func.count()).select_from(Admin)) == 0
@@ -57,12 +57,13 @@ async def test_menu_upgrade_refreshes_stock_layout_and_preserves_edited_copy(
     def migrate(connection: Connection, *, upgrade: bool) -> None:
         config = Config(str(ROOT / "alembic.ini"), attributes={"connection": connection})
         if upgrade:
-            command.upgrade(config, "0009_menu_layout")
+            command.upgrade(config, "head")
         else:
             command.downgrade(config, "0008_operations")
 
     async with sessions.begin() as session:
         assert await seed(session)
+        await session.execute(delete(MenuNode).where(MenuNode.key == "referral"))
         text = await session.get_one(BotText, ("welcome", "en"))
         text.value = "Operator welcome"
     async with sessions.begin() as session:

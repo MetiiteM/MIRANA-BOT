@@ -209,6 +209,12 @@ td time { display: inline-block; }
 .details > div { padding: 9px 0; min-width: 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .details dt { color: var(--muted); font-size: .78rem; margin-bottom: 3px; }
 .details dd { font-weight: 565; }
+.marketing-summary { padding: 4px 17px 12px; }
+.marketing-summary .details { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.marketing-summary .details > div { border-bottom: 0; }
+.discount-label { display: grid; gap: 4px; overflow-wrap: anywhere; white-space: normal; }
+.discount-label > bdi { justify-self: start; }
+.discount-label > span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
 .dialog { position: fixed; inset: 0; margin: auto; width: min(720px, calc(100% - 28px)); max-height: min(87svh, 780px); border: 1px solid var(--line); padding: 0; border-radius: 16px; color: var(--ink); background: var(--surface); box-shadow: var(--shadow); overflow-y: auto; }
 .dialog::backdrop { background: #091f1ac0; }
 .dialog > header { position: sticky; top: 0; z-index: 1; padding: 9px 15px 9px 18px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); background: var(--surface); }

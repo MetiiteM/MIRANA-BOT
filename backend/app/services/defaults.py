@@ -1,6 +1,15 @@
+from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    model_validator,
+)
 
 from app.payments.verification.rules import RiskPolicy
 from app.services.operations_texts import TEXTS as OPERATIONS_TEXTS
@@ -96,6 +105,54 @@ ADMIN_TOPICS = Definition[TopicRoutes](
     "telegram_admin_topics", "object", TopicRoutes(), TypeAdapter(TopicRoutes)
 )
 
+
+class ReferralProgram(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["off", "wallet", "days"] = "off"
+    wallet_rial: Annotated[int, Field(ge=1, le=2**63 - 1)] = 100_000
+    days: Annotated[int, Field(ge=1, le=365)] = 7
+    minimum_rial: Annotated[int, Field(ge=1, le=2**63 - 1)] = 1
+    max_rewards: Annotated[int, Field(ge=1, le=10000)] = 25
+
+
+class JoinCampaign(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel: Annotated[str, Field(pattern=r"^(?:@[A-Za-z][A-Za-z0-9_]{4,31}|-[1-9][0-9]{0,14})$")]
+    starts_at: Annotated[
+        AwareDatetime,
+        BeforeValidator(
+            lambda value: datetime.fromisoformat(value) if isinstance(value, str) else value
+        ),
+    ]
+    ends_at: Annotated[
+        AwareDatetime,
+        BeforeValidator(
+            lambda value: datetime.fromisoformat(value) if isinstance(value, str) else value
+        ),
+    ]
+
+    @model_validator(mode="after")
+    def dates_are_ordered(self) -> "JoinCampaign":
+        if self.ends_at <= self.starts_at:
+            raise ValueError("The end must be later than the start.")
+        return self
+
+
+REFERRAL_PROGRAM = Definition(
+    "referral_program", "object", ReferralProgram(), TypeAdapter(ReferralProgram)
+)
+JOIN_CAMPAIGNS = Definition[list[JoinCampaign]](
+    "join_campaigns", "array", [], TypeAdapter(Annotated[list[JoinCampaign], Field(max_length=10)])
+)
+WELCOME_DISCOUNT = Definition[str](
+    "welcome_discount",
+    "string",
+    "",
+    TypeAdapter(Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{0,40}$")]),
+)
+
 SETTINGS = (
     PAYMENT_WINDOW,
     UNIQUE_AMOUNT_MIN,
@@ -116,12 +173,41 @@ SETTINGS = (
     TRAFFIC_WARNING_PERCENT,
     ALERT_CHAT_IDS,
     ADMIN_TOPICS,
+    REFERRAL_PROGRAM,
+    JOIN_CAMPAIGNS,
+    WELCOME_DISCOUNT,
 )
 
 TEXTS = {
     **OPERATIONS_TEXTS,
     **PAYMENT_TEXTS,
     **RECEIPT_TEXTS,
+    "discount_enter": {"fa": "وارد کردن کد تخفیف", "en": "Enter discount code"},
+    "discount_prompt": {
+        "fa": "کد تخفیف را در یک پیام بفرستید.",
+        "en": "Send the discount code as a message.",
+    },
+    "discount_invalid": {
+        "fa": "این کد برای سفارش قابل استفاده نیست. کد دیگری وارد کنید یا برگردید.",
+        "en": "This code is unavailable for this order. Try another code or go back.",
+    },
+    "discounted_quote": {
+        "fa": "{{ quote }}\nتخفیف: {{ discount }}",
+        "en": "{{ quote }}\nDiscount: {{ discount }}",
+    },
+    "referral_off": {
+        "fa": "برنامهٔ معرفی دوستان در حال حاضر غیرفعال است.",
+        "en": "The referral program is currently disabled.",
+    },
+    "referral_share": {
+        "fa": "معرفی دوستان\nتعداد معرفی‌ها: {{ count }}\n\nاین لینک دعوت شماست:\n{{ link }}",
+        "en": "Invite friends\nInvitations: {{ count }}\n\nYour referral link:\n{{ link }}",
+    },
+    "referral_claim": {"fa": "اعمال روزهای هدیهٔ معرفی", "en": "Apply referral days"},
+    "referral_queued": {
+        "fa": "افزودن روزهای هدیه به سرویس در صف قرار گرفت.",
+        "en": "Adding the reward days to your service has been queued.",
+    },
     "main_menu": {"fa": "منوی اصلی", "en": "Main menu"},
     "back": {"fa": "بازگشت", "en": "Back"},
     "unavailable": {"fa": "این گزینه در دسترس نیست.", "en": "This option is unavailable."},
@@ -315,10 +401,12 @@ MENU = (
     ("profile", "action", "پروفایل من", "My profile"),
     ("language", "action", "زبان", "Language"),
     ("rules", "page", "قوانین", "Rules"),
+    ("referral", "action", "معرفی دوستان", "Invite friends"),
 )
 MENU_PAIRED = frozenset({"wallet", "support", "language"})
 
 ROLE_GRANTS = {
+    "operator": ("operator.scoped",),
     "manager": (
         "dashboard.read",
         "catalog.write",
@@ -357,6 +445,8 @@ OWNER_PERMISSIONS = frozenset(
         "broadcasts.write",
         "backups.read",
         "backups.write",
+        "marketing.read",
+        "marketing.write",
     }
     | {permission for permissions in ROLE_GRANTS.values() for permission in permissions}
 )

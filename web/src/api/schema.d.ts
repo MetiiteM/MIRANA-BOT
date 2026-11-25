@@ -870,40 +870,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/discounts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Discounts */
-        get: operations["discounts_api_admin_discounts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/referrals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Referrals */
-        get: operations["referrals_api_admin_referrals_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/events": {
         parameters: {
             query?: never;
@@ -1165,6 +1131,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/discounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discounts */
+        get: operations["discounts_api_admin_discounts_get"];
+        put?: never;
+        /** Create Discount */
+        post: operations["create_discount_api_admin_discounts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/discounts/{coupon_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Discount */
+        put: operations["update_discount_api_admin_discounts__coupon_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/referrals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Referrals */
+        get: operations["referrals_api_admin_referrals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/marketing/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Policy */
+        get: operations["policy_api_admin_marketing_policy_get"];
+        /** Save Policy */
+        put: operations["save_policy_api_admin_marketing_policy_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/operators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Operators */
+        get: operations["operators_api_admin_operators_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/operators/{admin_id}/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Limits */
+        put: operations["limits_api_admin_operators__admin_id__limits_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/operators/assignment/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Assign */
+        put: operations["assign_api_admin_operators_assignment__user_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/operator/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Operator Users */
+        get: operations["operator_users_api_admin_operator_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/operator/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Operator Activity */
+        get: operations["operator_activity_api_admin_operator_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -1269,6 +1390,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** Assignment */
+        Assignment: {
+            /** Operator Id */
+            operator_id: number | null;
         };
         /** AuditOut */
         AuditOut: {
@@ -1468,21 +1594,69 @@ export interface components {
              */
             expires_at: string;
         };
+        /** DiscountOut */
+        DiscountOut: {
+            /** Id */
+            id: number;
+            /** Code */
+            code: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent" | "fixed";
+            /** Value */
+            value: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Plan Id */
+            plan_id: number | null;
+            /** Operator Id */
+            operator_id: number | null;
+            /** Welcome Only */
+            welcome_only: boolean;
+            /** Expires At */
+            expires_at: string | null;
+            /** Usage Limit */
+            usage_limit: number | null;
+            /** Per User */
+            per_user: number;
+        };
+        /** DiscountValue */
+        DiscountValue: {
+            /** Code */
+            code: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent" | "fixed";
+            /** Value */
+            value: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Plan Id */
+            plan_id?: number | null;
+            /**
+             * Welcome Only
+             * @default false
+             */
+            welcome_only: boolean;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Usage Limit */
+            usage_limit?: number | null;
+            /**
+             * Per User
+             * @default 1
+             */
+            per_user: number;
+        };
         /** @enum {string} */
         Factor: "totp" | "passkey" | "recovery";
-        /** FeatureStub */
-        FeatureStub: {
-            /**
-             * Implemented
-             * @default false
-             * @constant
-             */
-            implemented: false;
-            /** Items */
-            items?: {
-                [key: string]: components["schemas"]["JsonValue"];
-            }[];
-        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1527,6 +1701,21 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** JoinCampaign */
+        JoinCampaign: {
+            /** Channel */
+            channel: string;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
         };
         JsonValue: unknown;
         /** LocationOut */
@@ -1679,6 +1868,30 @@ export interface components {
             /** Recent Reports */
             recent_reports: components["schemas"]["AuditOut"][];
         };
+        /** OperatorLimits */
+        OperatorLimits: {
+            /** Max Discount Rial */
+            max_discount_rial?: number | null;
+            /** Min Price Rial */
+            min_price_rial?: number | null;
+            /** Budget Rial */
+            budget_rial?: number | null;
+        };
+        /** OperatorOut */
+        OperatorOut: {
+            /** Max Discount Rial */
+            max_discount_rial?: number | null;
+            /** Min Price Rial */
+            min_price_rial?: number | null;
+            /** Budget Rial */
+            budget_rial?: number | null;
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+            /** Status */
+            status: string;
+        };
         /** OrderOut */
         OrderOut: {
             /** Id */
@@ -1757,6 +1970,17 @@ export interface components {
         Page_DeliveryOut_: {
             /** Items */
             items: components["schemas"]["DeliveryOut"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
+        };
+        /** Page[DiscountOut] */
+        Page_DiscountOut_: {
+            /** Items */
+            items: components["schemas"]["DiscountOut"][];
             /** Total */
             total: number;
             /** Offset */
@@ -1852,10 +2076,32 @@ export interface components {
             /** Limit */
             limit: number;
         };
+        /** Page[ReferralOut] */
+        Page_ReferralOut_: {
+            /** Items */
+            items: components["schemas"]["ReferralOut"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
+        };
         /** Page[RoleOut] */
         Page_RoleOut_: {
             /** Items */
             items: components["schemas"]["RoleOut"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
+        };
+        /** Page[ScopedUser] */
+        Page_ScopedUser_: {
+            /** Items */
+            items: components["schemas"]["ScopedUser"][];
             /** Total */
             total: number;
             /** Offset */
@@ -2110,6 +2356,17 @@ export interface components {
             /** Location Ids */
             location_ids?: number[];
         };
+        /** Policy */
+        Policy: {
+            referrals: components["schemas"]["ReferralProgram"];
+            /**
+             * Welcome Code
+             * @default
+             */
+            welcome_code: string;
+            /** Campaigns */
+            campaigns?: components["schemas"]["JoinCampaign"][];
+        };
         /** ProbeOut */
         ProbeOut: {
             /** Id */
@@ -2178,6 +2435,55 @@ export interface components {
              */
             created_at: string;
         };
+        /** ReferralOut */
+        ReferralOut: {
+            /** Referred Id */
+            referred_id: number;
+            /** Referrer Id */
+            referrer_id: number;
+            /** Purchase Id */
+            purchase_id: number;
+            /** Kind */
+            kind: string;
+            /** Value */
+            value: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Claim Order Id */
+            claim_order_id: number | null;
+        };
+        /** ReferralProgram */
+        ReferralProgram: {
+            /**
+             * Kind
+             * @default off
+             * @enum {string}
+             */
+            kind: "off" | "wallet" | "days";
+            /**
+             * Wallet Rial
+             * @default 100000
+             */
+            wallet_rial: number;
+            /**
+             * Days
+             * @default 7
+             */
+            days: number;
+            /**
+             * Minimum Rial
+             * @default 1
+             */
+            minimum_rial: number;
+            /**
+             * Max Rewards
+             * @default 25
+             */
+            max_rewards: number;
+        };
         /**
          * Rejection
          * @enum {string}
@@ -2211,6 +2517,15 @@ export interface components {
             label: string;
             /** Permissions */
             permissions: string[];
+        };
+        /** ScopedUser */
+        ScopedUser: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string | null;
+            /** Status */
+            status: string;
         };
         /** @enum {string} */
         Segment: "all" | "expiring" | "expired" | "inactive" | "plan" | "location";
@@ -4505,46 +4820,6 @@ export interface operations {
             };
         };
     };
-    discounts_api_admin_discounts_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeatureStub"];
-                };
-            };
-        };
-    };
-    referrals_api_admin_referrals_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeatureStub"];
-                };
-            };
-        };
-    };
     events_api_admin_events_get: {
         parameters: {
             query?: never;
@@ -5191,6 +5466,345 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discounts_api_admin_discounts_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                sort?: "newest" | "oldest";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_DiscountOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_discount_api_admin_discounts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscountValue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_discount_api_admin_discounts__coupon_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                coupon_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscountValue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    referrals_api_admin_referrals_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                sort?: "newest" | "oldest";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ReferralOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    policy_api_admin_marketing_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Policy"];
+                };
+            };
+        };
+    };
+    save_policy_api_admin_marketing_policy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Policy"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Policy"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    operators_api_admin_operators_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOut"][];
+                };
+            };
+        };
+    };
+    limits_api_admin_operators__admin_id__limits_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                admin_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorLimits"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_api_admin_operators_assignment__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Assignment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    operator_users_api_admin_operator_users_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                sort?: "newest" | "oldest";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ScopedUser_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    operator_activity_api_admin_operator_activity_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                sort?: "newest" | "oldest";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditOut_"];
                 };
             };
             /** @description Validation Error */

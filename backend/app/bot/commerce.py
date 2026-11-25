@@ -12,7 +12,7 @@ from app.bot.views import BotContext, BotViews
 from app.core.errors import CommerceError
 from app.core.money import format_money
 from app.models import Order, Service
-from app.services import catalog, defaults, orders, subscriptions
+from app.services import catalog, defaults, orders, referrals, subscriptions
 from app.services.bot_content import clip_text
 from app.services.settings import SettingsStore
 
@@ -159,13 +159,29 @@ class CommerceView:
                     self.message, self.ctx, self.views, await self.text(label), command
                 )
                 rows.append([button])
+            if order.amount:
+                rows.append(await self.action("discount_enter", f"k:{ref}"))
         back = "h"
         if order.kind in _KINDS.values() and order.service_id is not None:
             back = f"s:{compact_id(order.service_id)}"
         elif order.kind == orders.OrderKind.NEW and not order.is_trial:
             back = f"p:{compact_id(offer.plan_id)}:0"
         rows.append(await self.action("back", back))
-        await self.send(key, values, rows)
+        if order.discount:
+            await self.send(
+                "discounted_quote",
+                {
+                    "quote": await self.text(key, values),
+                    "discount": await self.price(order.discount, currency),
+                },
+                rows,
+            )
+        else:
+            await self.send(key, values, rows)
+
+    async def discount_prompt(self, order_id: int, *, invalid: bool = False) -> None:
+        rows = [await self.action("back", f"o:{compact_id(order_id)}")]
+        await self.send("discount_invalid" if invalid else "discount_prompt", rows=rows)
 
     async def show_quote(self, order_id: int) -> None:
         async with self.views.sessions() as session:
@@ -200,6 +216,13 @@ class CommerceView:
         async with self.views.sessions() as session:
             user = await catalog.user_for(session, self.telegram_id)
             service = await orders.owned_service(session, user.id, service_id)
+            has_gift = (
+                command == "s"
+                and service.status in {"active", "expired"}
+                and service.expires_at is not None
+                and not service.deletion_requested
+                and await session.scalar(referrals.day_rewards(user.id).limit(1)) is not None
+            )
         ref = compact_id(service_id)
         url = subscriptions.subscription_url(service, self.views.cipher)
         if command == "u":
@@ -260,6 +283,8 @@ class CommerceView:
                 )
             rows.append(renew)
             rows.append(await self.action("operation_add_days", f"a:{ref}:{token_urlsafe(6)}"))
+            if has_gift:
+                rows.append(await self.action("referral_claim", f"f:{ref}:{token_urlsafe(6)}"))
         if service.client_ref_enc and not service.deletion_requested:
             rows.append(await self.action("delete_service", f"x:{ref}:{page}"))
         rows.append(await self.action("back", f"v:{page}"))
@@ -351,6 +376,12 @@ class CommerceView:
             await self.close_qr()
         elif command == "o" and len(args) == 1:
             await self.show_quote(_id(args[0]))
+        elif command == "f" and len(args) == 2:
+            async with self.views.sessions.begin() as db:
+                await referrals.claim_days(
+                    db, self.telegram_id, _id(args[0]), f"referral-days:{self.telegram_id}:{value}"
+                )
+            await self.send("referral_queued", rows=[await self.action("back", f"s:{args[0]}")])
         elif command == "d" and len(args) == 2:
             service_id = _id(args[0])
             async with self.views.sessions.begin() as session:

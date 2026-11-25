@@ -282,13 +282,3 @@ async def audit_log(
     if action:
         query = query.where(AuditLog.action == action)
     return await page(db, query, AuditLog.id, schema.AuditOut, options)
-
-
-@router.get("/discounts", tags=["admin catalog"])
-async def discounts(_: DashboardRead) -> schema.FeatureStub:
-    return schema.FeatureStub()
-
-
-@router.get("/referrals", tags=["admin users"])
-async def referrals(_: UsersRead) -> schema.FeatureStub:
-    return schema.FeatureStub()

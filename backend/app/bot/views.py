@@ -123,6 +123,7 @@ class BotViews:
         rows = []
         visible = {child.id for child in tree.children(node.id, ctx.audience)}
         trial_available: bool | None = None
+        referral_available: bool | None = None
         for group in tree.button_rows(node.id):
             buttons = []
             for child in group:
@@ -137,6 +138,13 @@ class BotViews:
                                 is not None
                             )
                     if not trial_available:
+                        continue
+                if child.action == "referral":
+                    if referral_available is None:
+                        async with self.sessions() as session:
+                            program = await SettingsStore().get(session, defaults.REFERRAL_PROGRAM)
+                        referral_available = program.kind != "off"
+                    if not referral_available:
                         continue
                 if child.kind == "url":
                     url = child.url()

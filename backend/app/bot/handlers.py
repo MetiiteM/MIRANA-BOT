@@ -9,12 +9,13 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, Message
 
-from app.bot.commerce import CommerceView
+from app.bot.commerce import CommerceView, _id
+from app.bot.marketing import DiscountInput, prompt_discount, show_referrals, submit_discount
 from app.bot.middleware import notify, private_message
 from app.bot.payments import PaymentView, ReceiptInput, accept_receipt
 from app.bot.support import SupportInput, SupportView
 from app.bot.views import BotContext, BotViews
-from app.core.errors import CommerceError, IdempotencyConflict, TrialCooldown
+from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
 from app.core.logging import correlation_id
 from app.services import defaults
 from app.services.bot_content import clip_text, default_text
@@ -69,6 +70,11 @@ async def _wallet(message: Message, ctx: BotContext, views: BotViews, state: FSM
 @action("support")
 async def _support(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
     await SupportView(message, ctx, views, state).home()
+
+
+@action("referral")
+async def _referral(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+    await show_referrals(message, ctx, views)
 
 
 @action("language")
@@ -132,6 +138,12 @@ def create_router() -> Router:
     ) -> None:
         await accept_receipt(message, ctx, views, state)
 
+    @router.message(DiscountInput.waiting, F.text)
+    async def discount(
+        message: Message, ctx: BotContext, views: BotViews, state: FSMContext
+    ) -> None:
+        await submit_discount(CommerceView(message, ctx, views), state)
+
     @router.message(SupportInput.waiting)
     async def support_message(
         message: Message, ctx: BotContext, views: BotViews, state: FSMContext
@@ -173,7 +185,7 @@ async def _commerce_action(view: CommerceView, value: str) -> None:
         await view.callback(value)
     except TrialCooldown:
         await view.send("trial_cooldown", rows=[await view.action("back", "h")])
-    except (CommerceError, IdempotencyConflict, ValueError):
+    except (CommerceError, IdempotencyConflict, InvalidOperation, ValueError):
         await view.send("unavailable", rows=[await view.action("back", "h")])
 
 
@@ -193,7 +205,7 @@ async def handle_callback(
         await query.answer()
         await SupportView(message, ctx, views, state).callback(target.value)
         return
-    if await state.get_state() == SupportInput.waiting.state:
+    if await state.get_state() in {SupportInput.waiting.state, DiscountInput.waiting.state}:
         await state.clear()
     if target.kind == "l":
         if await state.get_state() != LanguageChoice.selecting.state:
@@ -216,6 +228,12 @@ async def handle_callback(
             await state.clear()
         if target.value == "h":
             await show_home(message, ctx, views)
+        elif target.value.startswith("k:"):
+            view = CommerceView(message, ctx, views)
+            try:
+                await prompt_discount(view, _id(target.value[2:]), state)
+            except (InvalidOperation, ValueError):
+                await view.send("discount_invalid")
         else:
             await _commerce_action(CommerceView(message, ctx, views), target.value)
         return

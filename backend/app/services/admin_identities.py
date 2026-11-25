@@ -130,6 +130,8 @@ async def save_role(
     role = await _delegable(db, role_id, ctx) if role_id else Role(key=data.key, label=data.label)
     if role.key == "owner":
         raise InvalidOperation("The owner role is protected.")
+    if role.key == "operator" or data.key == "operator":
+        raise InvalidOperation("The scoped operator role is protected.")
     if role_id is None:
         db.add(role)
         await db.flush()
@@ -154,7 +156,7 @@ async def delete_role(db: AsyncSession, role_id: int, ctx: Current) -> None:
     await lock_key(db, "admin", "roles")
     role = await _delegable(db, role_id, ctx)
     if (
-        role.key == "owner"
+        role.key in {"owner", "operator"}
         or await db.scalar(select(Admin.id).where(Admin.role_id == role.id).limit(1)) is not None
     ):
         raise InvalidOperation("The owner role and assigned roles cannot be removed.")

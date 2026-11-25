@@ -142,7 +142,9 @@ async def current(
         admin,
         active,
         role_key,
-        frozenset(permissions),
+        frozenset(permissions).intersection({"operator.scoped"})
+        if role_key == "operator"
+        else frozenset(permissions),
         active.elevated_until is not None and active.elevated_until > now,
         second_factor_enabled,
     )

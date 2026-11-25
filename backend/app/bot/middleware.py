@@ -8,6 +8,7 @@ from typing import Any
 from aiogram import BaseMiddleware, Bot
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError
+from aiogram.filters.command import CommandObject
 from aiogram.types import (
     CallbackQuery,
     ChatMemberAdministrator,
@@ -25,7 +26,8 @@ from app.bot.support import SupportInput
 from app.bot.views import BotContext, BotViews
 from app.core.errors import InvalidOperation
 from app.core.logging import correlation_id
-from app.services import defaults
+from app.jobs import queue
+from app.services import defaults, referrals
 from app.services.bot_content import Audience, clip_text
 from app.services.bot_users import upsert_user
 from app.services.settings import SettingsStore
@@ -150,17 +152,33 @@ class BotGate(BaseMiddleware):
 
         async with self._sessions.begin() as session:
             language = await self._settings.get(session, defaults.DEFAULT_LANGUAGE)
+            command = data.get("command")
+            referrer = (
+                await referrals.inviter(session, sender.id, command.args)
+                if isinstance(command, CommandObject)
+                and command.command == "start"
+                and command.args
+                else None
+            )
             user = await upsert_user(
                 session,
                 telegram_id=sender.id,
                 name=sender.full_name,
                 username=sender.username,
                 default_language=language,
+                referrer_id=referrer,
             )
             maintenance = await self._settings.get(session, defaults.MAINTENANCE_MODE)
             automatic = await self._settings.get(session, defaults.AUTO_MAINTENANCE)
             flags = await self._settings.get(session, defaults.BOT_FEATURE_FLAGS)
             channels = await self._settings.get(session, defaults.FORCE_JOIN)
+            campaigns = await self._settings.get(session, defaults.JOIN_CAMPAIGNS)
+            active = []
+            if campaigns:
+                now = await queue.database_now(session)
+                active = [
+                    item.channel for item in campaigns if item.starts_at <= now < item.ends_at
+                ]
 
         ctx = BotContext(
             user,
@@ -181,12 +199,14 @@ class BotGate(BaseMiddleware):
             await notify(event, await self._views.texts.render(key, user.language, html=False))
             return None
 
-        if channels:
+        if channels or active:
             if message.bot is None:
                 return None
             try:
                 missing = await missing_channels(
-                    message.bot, user.telegram_id, channel_ids(channels)
+                    message.bot,
+                    user.telegram_id,
+                    list(dict.fromkeys([*channel_ids(channels), *channel_ids(active)])),
                 )
             except (TelegramAPIError, InvalidOperation):
                 await notify(

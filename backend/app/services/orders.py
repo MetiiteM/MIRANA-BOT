@@ -9,12 +9,12 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.config import Settings
 from app.core.db import lock_key
-from app.core.errors import CommerceError, IdempotencyConflict, TrialCooldown
+from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
 from app.core.money import require_amount
 from app.jobs import queue
 from app.models import Order, Panel, Payment, Service
 from app.payments.card_to_card import REVIEW_STATES
-from app.services import audit, catalog, defaults
+from app.services import audit, catalog, defaults, discounts
 from app.services.catalog import Offer
 from app.services.settings import SettingsStore
 
@@ -243,7 +243,14 @@ async def quote_new(
     )
     if not available:
         raise CommerceError("The selected offer is no longer available.")
-    return await _quote(session, user.id, available[0], key, OrderKind.NEW)
+    order = await _quote(session, user.id, available[0], key, OrderKind.NEW)
+    welcome = await SettingsStore().get(session, defaults.WELCOME_DISCOUNT)
+    if welcome:
+        try:
+            await discounts.apply(session, user, order.id, welcome, welcome_required=True)
+        except InvalidOperation:
+            pass
+    return order
 
 
 async def quote_adjustment(
@@ -381,6 +388,18 @@ async def _confirm(
     await queue.enqueue(
         session, PROVISION, {"order_id": order.id}, dedupe_key=f"order:{order.id}", max_attempts=5
     )
+
+
+async def gift_days(
+    session: AsyncSession, telegram_id: int, service_id: int, days: int, key: str
+) -> Order:
+    service, offer = await adjustment_offer(session, telegram_id, service_id, OrderKind.ADD_DAYS)
+    gift = offer.model_copy(update={"days": days, "price": 0})
+    order = await _quote(session, service.user_id, gift, key, OrderKind.ADD_DAYS, service.id)
+    await confirm_funded(
+        session, order, audit.SYSTEM, received_at=await queue.database_now(session)
+    )
+    return order
 
 
 async def claim_trial(

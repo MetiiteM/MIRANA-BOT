@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added fixed and percentage discount codes, a configurable first-purchase offer, and time-bound Telegram membership campaigns.
+- Added referral links, one-time wallet or service-day rewards for qualifying purchases, and a referral rewards report.
+- Added a protected operator role with assigned-user visibility, scoped discounts, optional price and budget limits, and its own activity history.
 - Route receipt intake, completed purchases and renewals, and operational alerts to configurable Telegram forum topics.
 - Send a daily Tehran-time summary with separate counts and totals for purchases, renewals and wallet top-ups.
 - Added the editable Mirana Telegram menu template with single and paired buttons in the admin preview.

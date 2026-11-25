@@ -28,13 +28,16 @@ async def upsert_user(
     name: str,
     username: str | None,
     default_language: defaults.Language,
+    referrer_id: int | None = None,
 ) -> BotUser:
     identity = {
         "name": name[:256],
         "username": username[:64] if username else None,
         "last_seen_at": func.clock_timestamp(),
     }
-    statement = insert(User).values(telegram_id=telegram_id, lang=default_language, **identity)
+    statement = insert(User).values(
+        telegram_id=telegram_id, lang=default_language, referred_by=referrer_id, **identity
+    )
     stored = (
         await session.execute(
             statement.on_conflict_do_update(

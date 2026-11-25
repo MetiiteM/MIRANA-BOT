@@ -69,11 +69,16 @@ async def _with_labels(db: AsyncSession, nodes: Sequence[MenuNode]) -> list[sche
     trial_available = any(node.action_ref == "trial" for node in nodes) and (
         await SettingsStore().get(db, defaults.TRIAL_PLAN_ID) is not None
     )
+    referral_available = (
+        any(node.action_ref == "referral" for node in nodes)
+        and (await SettingsStore().get(db, defaults.REFERRAL_PROGRAM)).kind != "off"
+    )
     return [
         schema.MenuOut.model_validate(node).model_copy(
             update={
                 "labels": all_labels[node.id],
-                "available": node.action_ref != "trial" or trial_available,
+                "available": (node.action_ref != "trial" or trial_available)
+                and (node.action_ref != "referral" or referral_available),
             }
         )
         for node in nodes
