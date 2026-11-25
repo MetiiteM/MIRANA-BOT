@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restyled `botctl` as a compact terminal menu with a Mirana wordmark,
+  aligned descriptions, and a numbered prompt submitted with Enter.
 - Kept Compose readiness probes independent of application startup imports
   so health checks finish within their timeout on single-core hosts.
 - Added an Ubuntu Compose installer and Windows bundle builder with update,

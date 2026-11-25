@@ -2,6 +2,9 @@
 
 ## Phase 11 packaging
 
+- The terminal panel takes layout cues from the [BackPack CLI](https://github.com/AminMGMT/BackPack/blob/main/docs/cli-menu.md).
+  Mirana renders its own wordmark and numbered choices with Textual. The
+  prompt accepts Enter to submit a choice and keeps confirmation defaults.
 - The bundle contains the Vite build so the production build does not need
   a Node registry. The host controller uses the Ubuntu system Python.
 - Polling mode uses Caddy's local CA over the SSH tunnel. Public mode

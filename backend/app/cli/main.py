@@ -51,7 +51,7 @@ def open_terminal(ctx: typer.Context) -> None:
     if ctx.invoked_subcommand is None:
         from app.cli.terminal_ui import TerminalPanel
 
-        raise typer.Exit(TerminalPanel().run() or 0)
+        raise typer.Exit(TerminalPanel().run(inline=True, mouse=False) or 0)
 
 
 class SettingKey(StrEnum):

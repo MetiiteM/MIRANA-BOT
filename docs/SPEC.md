@@ -363,9 +363,9 @@ Telegram receipt review.
 Two layers, one binary:
 - **Commands (scriptable):** `status`, `logs [service] [-f]`, `restart [service]`, `update <bundle>`, `rollback`, `backup`, `restore <file>`, `export`, `import`, `domain set|status`, `config set|get` (bot token, proxy, panel), `doctor`, `maintenance on|off`, `admin create|reset-password|reset-2fa|revoke-sessions|list`, `panel add|list|health`, `payments pending|approve|reject`, `users find|block|unblock|credit`, `jobs list|retry`, `deploy`.
 - **Terminal panel (TUI, `botctl` with no arguments): fully numeric.**
-  - Every screen is a numbered menu; press a number to act. `0` = back/exit. Confirmations: `1` yes / `2` no. Lists paginate by 7 (`8` prev, `9` next).
+  - Submit a numbered choice with Enter. Use `0` to go back or exit, `1` to confirm, and `2` to decline. Lists paginate by 7. Use `8` for the previous page and `9` for the next page.
   - Typing only when unavoidable (domain, bot token, new name, search term, amount). Everything else is picked from lists or presets (e.g. durations `1) 30d 2) 60d 3) 90d`), with defaults accepted by Enter.
-  - Compact 80x24-friendly layout, consistent header/footer, works over plain SSH.
+  - Compact 80×24 layout with an inline terminal prompt, a Mirana wordmark on the main menu, and short descriptions beside the main choices. The menu fits plain SSH terminals.
   - Main menu: `1) Dashboard  2) Payments review  3) Users  4) Orders  5) Panels/servers  6) Logs  7) Jobs & health  8) Backups & updates  9) Settings & admins  0) Exit`.
   - **Dashboard:** services up/down, version, uptime, today's orders/revenue, pending receipts, queue depth, panel health.
   - **Payments review:** pending list -> choose one -> extracted data vs expected + risk flags -> `1) approve  2) reject  3) ask for new receipt  4) open in web panel` (image viewing via the web panel link, since terminals can't show it); reject reasons chosen from a numbered list.

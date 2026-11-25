@@ -4,7 +4,7 @@
 
 With the Python virtual environment active and web dependencies installed,
 run `python scripts/build_bundle.py` from the project root. It creates
-`dist/mirana-0.3.1.run` and its `.sha256` file. The bundle includes the
+`dist/mirana-0.3.3.run` and its `.sha256` file. The bundle includes the
 compiled web panel, source, migrations, and deployment files. Installation
 downloads Ubuntu packages, base images, and Python packages.
 
@@ -15,9 +15,9 @@ plus swap and 3 GiB of free disk. Run these commands beside the transferred
 bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.3.1.run.sha256
-bash mirana-0.3.1.run --verify
-sudo bash mirana-0.3.1.run
+sha256sum --check mirana-0.3.3.run.sha256
+bash mirana-0.3.3.run --verify
+sudo bash mirana-0.3.3.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public
@@ -105,9 +105,11 @@ For numeric file menus, place move archives and update bundles under
 ## Terminal panel and lost access
 
 Run `sudo botctl` in an 80×24 or larger terminal. Use `ssh -t` when invoking
-the menu as a remote command. Use 0 to go back, 8 and 9 for pages, and 1 or
-2 to confirm or decline a change. Mutations write to the application audit
-trail. The private web panel displays receipt images.
+the menu as a remote command. Type a choice and press Enter. Use 0 to go
+back, 8 and 9 for pages, and 1 or 2 to confirm or decline a change. Enter by
+itself selects the displayed default. Esc goes back from a text field.
+Mutations write to the application audit trail. The private web panel
+displays receipt images.
 
 If an administrator loses access, use trusted shell access and select the
 account under **Settings and admins**. The corresponding commands are

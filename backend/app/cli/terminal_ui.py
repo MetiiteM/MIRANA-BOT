@@ -9,10 +9,12 @@ from typing import Literal
 
 import pyotp
 from pydantic import SecretStr
+from rich.cells import cell_len
+from rich.text import Text
 from sqlalchemy.ext.asyncio import AsyncSession
 from textual import events, on
 from textual.app import App, ComposeResult
-from textual.containers import VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Input, Static
 
 from app.cli import control
@@ -33,6 +35,15 @@ type Option = tuple[str, Action]
 
 PAGE_SIZE = 7
 WALLET_REASONS = ("Support adjustment", "Service compensation", "Manual correction")
+ACCENT = "#6ed6eb"
+MUTED = "#91a3b4"
+WORDMARK = (
+    "█   █   █████   ████     ███    █   █    ███",
+    "██ ██     █     █   █   █   █   ██  █   █   █",
+    "█ █ █     █     ████    █████   █ █ █   █████",
+    "█   █     █     █  █    █   █   █  ██   █   █",
+    "█   █   █████   █   █   █   █   █   █   █   █",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,74 +61,125 @@ class View:
     options: dict[str, Option] = field(default_factory=dict)
     entry: Entry | None = None
     enter: Action | None = None
+    hints: dict[str, str] = field(default_factory=dict)
 
 
-def _line(text: str) -> str:
-    return "".join(character for character in text if character.isprintable())[:76]
+def _printable(text: str) -> str:
+    return "".join(character for character in text if character.isprintable())
+
+
+def _content(view: View, final_option: str, width: int) -> Text:
+    rows = [Text(_printable(line)) for line in view.lines]
+    labels = [(key, _printable(label)) for key, (label, _) in view.options.items()]
+    if view.entry is None:
+        labels.append(("0", final_option))
+    hint_column = min(32, max((cell_len(label) for _, label in labels), default=0) + 6)
+    for key, label in labels:
+        line = Text.assemble((f" {key}) ", f"bold {ACCENT}"))
+        line.append(label, style="bold" if key != "0" else "")
+        if (
+            (hint := view.hints.get(key))
+            and line.cell_len < hint_column
+            and width > hint_column + 8
+        ):
+            line.append(" " * (hint_column - line.cell_len) + hint, style=MUTED)
+        rows.append(line)
+    for row in rows:
+        row.truncate(width, overflow="ellipsis")
+    return Text("\n", no_wrap=True, overflow="crop").join(rows)
 
 
 class TerminalPanel(App[int]):
     CSS = """
-    Screen { background: $surface; }
-    #header { height: 2; padding: 0 1; background: $primary; color: $text; text-style: bold; }
-    #scroll { height: 1fr; padding: 0 1; }
+    Screen { background: transparent; height: auto; max-height: 100%; }
+    #console { width: 78; max-width: 100%; height: auto; padding: 1 2; background: transparent; }
+    #wordmark { height: 5; margin-bottom: 1; }
+    #release, #rule, #path, #status { height: 1; }
+    #path { margin-bottom: 1; }
+    #scroll { height: auto; max-height: 12; margin: 0; }
     #body { height: auto; }
-    #entry { height: 3; margin: 0 1; }
-    #status { height: 2; padding: 0 1; color: $warning; }
-    #footer { height: 1; padding: 0 1; background: $panel; }
+    #prompt { height: 1; margin-top: 1; background: transparent; }
+    #prompt-label { width: auto; max-width: 65%; height: 1; }
+    #entry { width: 1fr; height: 1; padding: 0; border: none; background: transparent; }
+    #entry:focus { border: none; background: transparent; }
+    #entry > .input--cursor { background: #6ed6eb; color: #10161f; }
     """
     ENABLE_COMMAND_PALETTE = False
 
     def __init__(self, *, hosted: bool | None = None) -> None:
         super().__init__()
         self.hosted = bool(os.environ.get("MIRANA_HOST_PANEL")) if hosted is None else hosted
+        self.release = version("mirana-bot")
         self.history: list[View] = []
         self.current = self.home()
 
     def compose(self) -> ComposeResult:
-        yield Static(id="header", markup=False)
-        with VerticalScroll(id="scroll"):
-            yield Static(id="body", markup=False)
-        yield Input(id="entry", max_length=512)
-        yield Static(id="status", markup=False)
-        yield Static(id="footer", markup=False)
+        with Vertical(id="console"):
+            yield Static(Text("\n".join(WORDMARK), style=f"bold {ACCENT}"), id="wordmark")
+            yield Static(id="release", markup=False)
+            yield Static(id="rule", markup=False)
+            yield Static(id="path", markup=False)
+            with VerticalScroll(id="scroll"):
+                yield Static(id="body", markup=False)
+            with Horizontal(id="prompt"):
+                yield Static(id="prompt-label", markup=False)
+                yield Input(id="entry")
+            yield Static(id="status", markup=False)
 
     def on_mount(self) -> None:
         self.redraw()
 
-    def redraw(self, notice: str = "") -> None:
+    def on_resize(self, event: events.Resize) -> None:
+        self.render_view(event.size.width, event.size.height)
+
+    def render_view(self, columns: int, rows: int) -> None:
+        if not self.query("#console"):
+            return
+        width = max(1, min(columns, 78) - 4)
         view = self.current
-        mode = "server" if self.hosted else "local"
-        self.query_one("#header", Static).update(
-            f"Mirana {version('mirana-bot')}   •   {view.title}   •   {mode}"
+        show_wordmark = not self.history and width >= 46 and rows >= 23
+        self.query_one("#wordmark", Static).display = show_wordmark
+        scope = "Server" if self.hosted else "Local"
+        release = Text.assemble(("Mirana", "bold"), (f"  v{self.release}", ACCENT))
+        release.append(f"   ·   {scope}", style=MUTED)
+        self.query_one("#release", Static).update(release)
+        self.query_one("#rule", Static).update(Text("─" * width, style="#435668"))
+        path = Text()
+        if self.history:
+            path.append(" › ".join(item.title for item in self.history[-2:]) + " › ", MUTED)
+        path.append(view.title, style="bold")
+        path.truncate(width, overflow="ellipsis")
+        self.query_one("#path", Static).update(path)
+        self.query_one("#scroll", VerticalScroll).styles.max_height = max(
+            2, min(12, rows - (12 if show_wordmark else 6))
         )
-        rows = [""]
-        rows.extend(_line(row) for row in view.lines)
-        if view.lines and (view.options or view.entry):
-            rows.append("")
-        rows.extend(_line(f"{key}) {label}") for key, (label, _) in view.options.items())
-        if view.entry is not None:
-            rows.append(_line(view.entry.label))
-        self.query_one("#body", Static).update("\n".join(rows))
-        self.query_one("#status", Static).update(_line(notice))
-        self.query_one("#footer", Static).update(
-            "Enter submit   Esc back"
-            if view.entry
-            else "0 Back   8 Previous   9 Next"
-            if "8" in view.options or "9" in view.options
-            else "0 Back"
-            if self.history
-            else "0 Exit"
-        )
+        final_option = "Back" if self.history else "Exit"
+        self.query_one("#body", Static).update(_content(view, final_option, width))
+        label = view.entry.label if view.entry else "Choose an option"
+        if view.enter is not None:
+            label += " [2]"
+        self.query_one("#prompt-label", Static).update(Text(f"{label} › ", style=f"bold {ACCENT}"))
+
+    def redraw(self, notice: str = "") -> None:
+        self.render_view(self.size.width, self.size.height)
+        status = self.query_one("#status", Static)
         prompt = self.query_one("#entry", Input)
-        prompt.display = view.entry is not None
-        if view.entry is None:
-            prompt.value = ""
-            self.set_focus(None)
-        else:
-            prompt.password = view.entry.password
-            prompt.value = view.entry.value
-            prompt.focus()
+        entry = self.current.entry
+        status.display = bool(notice) or entry is not None
+        status.update(
+            Text(
+                _printable(notice) if notice else "Esc Back",
+                style="yellow" if notice else MUTED,
+                overflow="ellipsis",
+            )
+        )
+        prompt.value = ""
+        prompt.restrict = None if entry else r"[0-9]?"
+        prompt.max_length = 512 if entry else 1
+        prompt.password = entry.password if entry else False
+        prompt.value = entry.value if entry else ""
+        prompt.focus()
+        self.query_one("#scroll", VerticalScroll).scroll_home(animate=False)
 
     def navigate(self, view: View, *, replace: bool = False) -> None:
         if not replace:
@@ -141,30 +203,31 @@ class TerminalPanel(App[int]):
             self.redraw(f"Operation failed ({type(error).__name__}).")
 
     async def on_key(self, event: events.Key) -> None:
-        if event.key == "escape" or (event.key == "0" and self.current.entry is None):
+        if event.key == "escape":
             event.stop()
             event.prevent_default()
             await self.back()
-        elif self.current.entry is None:
-            choice = self.current.options.get(event.key)
-            action = self.current.enter if event.key == "enter" else choice[1] if choice else None
-            if action is not None:
-                event.stop()
-                event.prevent_default()
-                await self.act(action)
 
     @on(Input.Submitted)
     async def submitted(self, event: Input.Submitted) -> None:
-        entry = self.current.entry
-        if entry is not None:
+        view = self.current
+        if (entry := view.entry) is not None:
             await self.act(partial(entry.submit, event.value))
+        elif event.value == "0":
+            await self.back()
+        elif (choice := view.options.get(event.value)) is not None:
+            await self.act(choice[1])
+        elif not event.value and view.enter is not None:
+            await self.act(view.enter)
+        elif event.value:
+            self.redraw("Choose a number shown in the menu.")
 
     def home(self) -> View:
         return View(
             "Main menu",
             options={
                 "1": ("Dashboard", self.dashboard),
-                "2": ("Payment review", partial(self.listing, "payments")),
+                "2": ("Payments", partial(self.listing, "payments")),
                 "3": ("Users", self.users),
                 "4": ("Orders", partial(self.listing, "orders")),
                 "5": ("Panels and servers", self.panel_menu),
@@ -172,6 +235,17 @@ class TerminalPanel(App[int]):
                 "7": ("Jobs and health", self.jobs),
                 "8": ("Backups and updates", self.backups),
                 "9": ("Settings and admins", self.settings),
+            },
+            hints={
+                "1": "Sales, services and queue",
+                "2": "Approve or reject receipts",
+                "3": "Find users and adjust wallets",
+                "4": "Track purchases and renewals",
+                "5": "Register panels and see health",
+                "6": "Service output and errors",
+                "7": "Job queue and service status",
+                "8": "Archive, restore and transfer",
+                "9": "Domain, maintenance and admins",
             },
         )
 
