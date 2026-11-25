@@ -1,6 +1,7 @@
 import asyncio
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from io import BytesIO
 from itertools import count
 from typing import Any
@@ -16,6 +17,7 @@ from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot import topic_delivery
 from app.bot.callbacks import CallbackSigner
 from app.bot.dispatcher import build_bot
 from app.bot.middleware import Throttle
@@ -28,7 +30,16 @@ from app.payments.base import NOTICE_JOB, REVIEW_JOB, VERIFY_JOB
 from app.payments.card_to_card import expire_due
 from app.payments.receipts import sanitize
 from app.payments.verification.ocr import OcrError
-from app.services import audit, bank_cards, checkout, defaults, ledger, orders, payment_admins
+from app.services import (
+    audit,
+    bank_cards,
+    checkout,
+    defaults,
+    ledger,
+    orders,
+    payment_admins,
+    topic_reports,
+)
 from app.services.receipt_verification import ReceiptVerifier
 from app.services.seed import seed
 from app.services.settings import SettingsStore
@@ -359,6 +370,11 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     config = settings()
     cipher = SecretBox(config)
     await setup(sessions, cipher, monkeypatch)
+    receipts = defaults.TopicDestination(chat_id=-1001234567890, thread_id=12)
+    async with sessions.begin() as db:
+        await SettingsStore().set(
+            db, defaults.ADMIN_TOPICS, defaults.TopicRoutes(receipts=receipts), actor=audit.SYSTEM
+        )
     _, _, _, harness = await configure(sessions, cipher)
     stub = ReceiptTelegram()
     ticks = count()
@@ -400,6 +416,13 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
         assert "در انتظار بررسی" in stub.screens[-1].text
 
     async def review_receipt() -> SendPhoto:
+        await harness.job(topic_reports.DELIVER, partial(topic_delivery.send_report, runtime.bot))
+        message = stub.sends[-1]
+        assert (
+            message.chat_id == receipts.chat_id and message.message_thread_id == receipts.thread_id
+        )
+        assert "رسید برای پرداخت" in message.text and message.reply_markup is None
+        assert card_number(0).get_secret_value() not in message.text
         await harness.job(VERIFY_JOB, verifier.verify)
         await harness.job(REVIEW_JOB, delivery.review)
         photo = stub.requests[-1]

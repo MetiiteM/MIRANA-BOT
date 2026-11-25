@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSecure, useSession } from "./auth"
-import { date, integer, num, string } from "./format"
+import { date, digits, integer, num, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { StateFilter } from "./Operations"
 import { Button, Check, Details, Dialog, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
@@ -18,6 +18,51 @@ const settingsLabels: Record<string, string> = {
   wallet_topup_amounts_rial: "مبالغ پیشنهادی شارژ کیف پول", trial_plan_id: "شناسهٔ پلن آزمایشی",
   trial_cooldown_hours: "فاصلهٔ مجاز دریافت اشتراک آزمایشی", expiry_warning_days: "مهلت هشدار انقضا",
   traffic_warning_percent: "آستانهٔ هشدار مصرف حجم", bot_alert_chat_ids: "شناسهٔ چت‌های دریافت هشدار",
+  telegram_admin_topics: "تاپیک‌های گزارش تلگرام",
+}
+const topicSetting = "telegram_admin_topics"
+const topicLabels = {
+  receipts: "رسیدها",
+  sales: "خرید و تمدید",
+  errors: "خطاها و سلامت پنل",
+  daily: "خلاصهٔ روزانه",
+}
+type Topic = keyof typeof topicLabels
+type Destination = { chat_id: number; thread_id: number }
+type Routes = Partial<Record<Topic, Destination | null>>
+const topicNames = Object.keys(topicLabels) as Topic[]
+
+function readRoutes(data: FormData): Routes {
+  const routes: Routes = {}
+  for (const topic of topicNames) {
+    const chat = digits(string(data, `${topic}_chat`))
+    const thread = digits(string(data, `${topic}_thread`))
+    if (!chat && !thread) {
+      routes[topic] = null
+      continue
+    }
+    const chatId = Number(chat)
+    const threadId = Number(thread)
+    if (!/^-\d+$/.test(chat) || !Number.isSafeInteger(chatId) || chatId >= 0 ||
+        !/^\d+$/.test(thread) || !Number.isSafeInteger(threadId) || threadId <= 0) {
+      throw new Error(`برای «${topicLabels[topic]}» شناسهٔ گروه و تاپیک را وارد کنید.`)
+    }
+    routes[topic] = { chat_id: chatId, thread_id: threadId }
+  }
+  return routes
+}
+
+function TopicFields({ routes }: { routes: Routes }) {
+  return <>
+    <p>ربات باید اجازهٔ ارسال پیام در گروه را داشته باشد. برای غیرفعال کردن هر گزارش، هر دو شناسه را خالی بگذارید.</p>
+    {topicNames.map(topic => <fieldset key={topic} className="topic-route">
+      <legend>{topicLabels[topic]}</legend>
+      <div className="field-grid">
+        <Field label="شناسهٔ گروه"><Input name={`${topic}_chat`} dir="ltr" defaultValue={routes[topic]?.chat_id} placeholder="-100…" /></Field>
+        <Field label="شناسهٔ تاپیک"><Input name={`${topic}_thread`} dir="ltr" inputMode="numeric" defaultValue={routes[topic]?.thread_id} /></Field>
+      </div>
+    </fieldset>)}
+  </>
 }
 const settingChoices: Record<string, Record<string, string>> = {
   receipt_review_mode: { manual: "دستی", assisted: "با کمک OCR", auto_approve: "تأیید خودکار طبق سیاست ریسک" },
@@ -44,14 +89,17 @@ export function Settings() {
       <ErrorNote error={query.error} />{query.isPending && <Loading />}
       {query.data && <Table rows={query.data.map(row => ({ ...row, id: row.key }))} columns={[
         { title: "تنظیم", render: row => <><strong>{settingsLabels[row.key] ?? row.key}</strong>{settingsLabels[row.key] && <small className="setting-key" dir="ltr">{row.key}</small>}</> },
-        { title: "مقدار", render: row => <bdi>{settingChoices[row.key]?.[String(row.value)] ?? display(row.value)}</bdi> },
+        { title: "مقدار", render: row => row.key === topicSetting
+          ? topicNames.filter(topic => (row.value as Routes)?.[topic]).map(topic => topicLabels[topic]).join("، ") || "تنظیم نشده"
+          : <bdi>{settingChoices[row.key]?.[String(row.value)] ?? display(row.value)}</bdi> },
         ...(write ? [{ title: "عملیات", render: (row: Model<"SettingOut">) => <EditButton onClick={() => select(row)}>ویرایش</EditButton> }] : []),
       ]} />}
     </Section>
     {setting && <Dialog title={settingsLabels[setting.key] ?? setting.key} onClose={() => select(undefined)}>
       <Form cancel={() => select(undefined)} onSave={async data => {
         let value: unknown
-        if (typeof setting.value === "boolean") value = data.has("value")
+        if (setting.key === topicSetting) value = readRoutes(data)
+        else if (typeof setting.value === "boolean") value = data.has("value")
         else if (typeof setting.value === "number") value = integer(data.get("value"))
         else if (setting.type === "string") value = string(data, "value")
         else {
@@ -61,7 +109,8 @@ export function Settings() {
         await cache.invalidateQueries({ queryKey: ["settings"] })
         select(undefined)
       }}>
-        {typeof setting.value === "boolean" ? <Check name="value" defaultChecked={setting.value}>فعال</Check> :
+        {setting.key === topicSetting ? <TopicFields routes={(setting.value ?? {}) as Routes} /> :
+          typeof setting.value === "boolean" ? <Check name="value" defaultChecked={setting.value}>فعال</Check> :
           choices ? <Field label="مقدار"><Select name="value" defaultValue={String(setting.value)}>
             {Object.entries(choices).map(([value, title]) => <option value={value} key={value}>{title}</option>)}
           </Select></Field> :

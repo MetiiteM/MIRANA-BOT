@@ -169,6 +169,16 @@ screen returns to the quote. In the service screen, remaining data and the
 expiry appear above the subscription link, QR, renewal and available add-ons.
 The QR can be closed without opening a new copy of the service screen.
 
+The admin settings include separate destinations for receipt intake, completed
+purchases and renewals, operational alerts and the daily report. Each destination
+uses the numeric supergroup ID and topic ID. The Telegram bot needs permission
+to post in the chosen topic. Blank destinations are disabled. When no errors
+topic is configured, operational alerts continue to use the existing alert
+chat list. Receipt topic messages contain the payment reference and invoice
+amount. Review images and actions use the private reviewer flow. The previous
+Tehran calendar day's report is scheduled at 00:01 local time and separates
+sales from wallet top-ups. [Telegram forum messages](https://core.telegram.org/bots/api#sendmessage)
+
 ## 10. Payments
 **Provider abstraction:**
 ```python

@@ -1,5 +1,18 @@
 # Decisions
 
+## Telegram admin reports
+
+- Receipt topic messages contain the internal payment reference and invoice
+  amount. Receipt images and review actions stay in the authorized private
+  reviewer flow and admin panel.
+- The errors topic supersedes the general alert chat destinations when it is
+  configured. Queued topic events keep their original destination and a worker
+  skips them if the route changed before processing.
+- A daily queue slot is keyed to Tehran midnight and runs one minute later.
+  Retries use the original midnight cutoff. Completed sale events and wallet
+  top-up credits are counted separately so spending a wallet credit does not
+  count the original deposit as a second sale.
+
 ## Mirana Telegram menu template
 
 - Each menu button can share the preceding row if it contains one button.

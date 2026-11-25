@@ -15,7 +15,16 @@ from app.payments.base import NOTICE_JOB, REVIEW_JOB, VERIFY_JOB, Checkout, Rece
 from app.payments.card_to_card import KEY, REVIEW_STATES, transition
 from app.payments.registry import provider_for
 from app.payments.verification.rules import Assessment
-from app.services import audit, catalog, defaults, ledger, orders, payment_admins, receipt_abuse
+from app.services import (
+    audit,
+    catalog,
+    defaults,
+    ledger,
+    orders,
+    payment_admins,
+    receipt_abuse,
+    topic_reports,
+)
 from app.services.settings import SettingsStore
 
 
@@ -241,6 +250,14 @@ async def submit_receipt(
         session, payment, image
     )
     if initial and payment.status == "receipt_submitted":
+        await topic_reports.enqueue(
+            session,
+            "receipts",
+            "topic_receipt",
+            f"receipt:{payment.id}",
+            payment=payment.id,
+            amount_rial=payment.unique_amount or payment.amount,
+        )
         mode = await SettingsStore().get(session, defaults.REVIEW_MODE)
         if mode == "manual":
             await queue_reviewers(session, payment.id)

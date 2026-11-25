@@ -4,13 +4,16 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from aiogram.methods import SendMessage
 from pydantic import SecretStr
 from sqlalchemy import func, select
 
+from app.bot import topic_delivery
+from app.bot.service_media import jalali_date
 from app.core.admin_credentials import hash_password
 from app.core.errors import InvalidOperation, NotFound
 from app.core.security import SecretBox
-from app.jobs import queue
+from app.jobs import queue, schedules
 from app.models import (
     Admin,
     AuditLog,
@@ -29,7 +32,16 @@ from app.models import (
     User,
 )
 from app.panels.base import ClientRef, ClientState, PanelHealth, PanelUnavailable
-from app.services import audit, broadcast, defaults, operations, panels, subscriptions, support
+from app.services import (
+    audit,
+    broadcast,
+    defaults,
+    operations,
+    panels,
+    subscriptions,
+    support,
+    topic_reports,
+)
 from app.services.seed import seed
 from app.services.settings import SettingsStore
 from tests.integration.test_bot_runtime import (
@@ -129,6 +141,58 @@ async def test_automatic_maintenance_outage_and_recovery(sessions: Sessions, mon
             "ops_maintenance_off",
         }
         assert (await db.get_one(Panel, panel_id)).health_state == "healthy"
+
+
+async def test_topic_routes_and_daily_midnight_cutoff(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, telegram, _ = await init_bot(sessions)
+    store = SettingsStore()
+    errors = defaults.TopicDestination(chat_id=-1001234567890, thread_id=11)
+    daily = defaults.TopicDestination(chat_id=errors.chat_id, thread_id=22)
+    route = defaults.TopicRoutes(errors=errors, daily=daily)
+    with pytest.raises(InvalidOperation, match="Invalid value"):
+        defaults.ADMIN_TOPICS.validate({"receipts": {"chat_id": CHAT, "thread_id": 0}})
+    boundary = datetime(2026, 11, 24, 20, 30, tzinfo=UTC)
+
+    async def midnight(_db) -> datetime:
+        return boundary
+
+    monkeypatch.setattr(schedules, "database_now", midnight)
+    schedule = schedules.PeriodicJob(
+        "daily-test",
+        topic_reports.DAILY,
+        timedelta(days=1),
+        daily_timezone=topic_reports.TEHRAN,
+        delay=timedelta(minutes=1),
+    )
+    async with sessions.begin() as db:
+        await store.set(db, defaults.ADMIN_TOPICS, route, actor=audit.SYSTEM)
+        await store.set(db, defaults.ALERT_CHAT_IDS, [CHAT], actor=audit.SYSTEM)
+        failure = await queue.enqueue(db, operations.PROBE, {"panel_id": 6})
+        await operations.alert(db, failure, "ops_panel_down", 6)
+        await operations.alert(db, failure, "ops_panel_down", 6)
+        assert not list(await db.scalars(select(Job).where(Job.type == operations.ALERT)))
+        (event,) = await db.scalars(select(Job).where(Job.type == topic_reports.DELIVER))
+        await topic_delivery.send_report(runtime.bot, db, event)
+        assert isinstance(telegram.requests[-1], SendMessage)
+        assert telegram.sends[-1].chat_id == errors.chat_id
+        assert telegram.sends[-1].message_thread_id == errors.thread_id
+        await store.set(
+            db, defaults.ADMIN_TOPICS, defaults.TopicRoutes(daily=daily), actor=audit.SYSTEM
+        )
+        await topic_delivery.send_report(runtime.bot, db, event)
+        assert len(telegram.sends) == 1
+        await schedules.schedule_due(db, [schedule])
+        await schedules.schedule_due(db, [schedule])
+        (summary,) = await db.scalars(select(Job).where(Job.type == topic_reports.DAILY))
+        assert summary.run_at == boundary + timedelta(minutes=1)
+        summary.run_at += timedelta(days=1)
+        await topic_delivery.send_daily(runtime.bot, db, summary)
+        message = telegram.sends[-1]
+        assert message.chat_id == daily.chat_id and message.message_thread_id == daily.thread_id
+        assert jalali_date(boundary - timedelta(days=1)) in message.text
+        assert "شارژ کیف پول" in message.text
 
 
 async def test_reconciliation_reports_and_retention_preserves_evidence(

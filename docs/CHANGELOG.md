@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Route receipt intake, completed purchases and renewals, and operational alerts to configurable Telegram forum topics.
+- Send a daily Tehran-time summary with separate counts and totals for purchases, renewals and wallet top-ups.
 - Added the editable Mirana Telegram menu template with single and paired buttons in the admin preview.
 - Show plan duration, volume and price before checkout. Keep navigation in the current message and bring subscription link, QR, remaining data and renewal together.
 - Added reversible migration `0009_menu_layout` for the stock template. Existing menu order and text customizations are preserved.

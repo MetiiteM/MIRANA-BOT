@@ -1,4 +1,30 @@
 TEXTS = {
+    "topic_receipt": {
+        "fa": "رسید برای پرداخت شمارهٔ {{ payment }} ثبت شد.\nمبلغ فاکتور: {{ amount_rial }}",
+        "en": "A receipt was submitted for payment #{{ payment }}.\nInvoice: {{ amount_rial }}",
+    },
+    "topic_sale_new": {
+        "fa": "خرید تکمیل شد. سفارش {{ order }} · سرویس {{ service }}\nمبلغ: {{ amount_rial }}",
+        "en": "Purchase completed. Order #{{ order }} · Service #{{ service }}\n{{ amount_rial }}",
+    },
+    "topic_sale_renew": {
+        "fa": "تمدید تکمیل شد. سفارش {{ order }} · سرویس {{ service }}\nمبلغ: {{ amount_rial }}",
+        "en": "Renewal completed. Order #{{ order }} · Service #{{ service }}\n{{ amount_rial }}",
+    },
+    "topic_delete_failed": {
+        "fa": "حذف سرویس پس از چند تلاش انجام نشد. شناسهٔ کار: {{ job }}",
+        "en": "Service deletion failed after retries. Job #{{ job }}.",
+    },
+    "topic_daily": {
+        "fa": "گزارش روزانهٔ {{ date }}\n\n"
+        "خرید: {{ new_count }} سفارش · {{ new_rial }}\n"
+        "تمدید: {{ renew_count }} سفارش · {{ renew_rial }}\n\n"
+        "شارژ کیف پول: {{ topup_count }} واریز · {{ topup_rial }}",
+        "en": "Daily report · {{ date }}\n\n"
+        "Purchases: {{ new_count }} orders · {{ new_rial }}\n"
+        "Renewals: {{ renew_count }} orders · {{ renew_rial }}\n\n"
+        "Wallet top-ups: {{ topup_count }} deposits · {{ topup_rial }}",
+    },
     "ops_maintenance_user": {
         "fa": "سرویس‌های ربات موقتاً در دسترس نیستند. برای پشتیبانی /support را بزنید.",
         "en": "Services are temporarily unavailable. For help, use /support.",

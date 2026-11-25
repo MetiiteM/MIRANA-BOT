@@ -93,6 +93,8 @@ summary { min-block-size: 44px; padding-block: 9px; }
 .field-grid > * { min-width: 0; }
 .choice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .choice-grid legend { padding-inline: 5px; font-weight: 630; }
+.topic-route { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.topic-route legend { padding-inline: 5px; font-weight: 630; }
 .check { display: inline-flex; min-height: 44px; align-items: center; gap: 9px; line-height: 1.4; font-size: .88rem; cursor: pointer; }
 .check input { width: 17px; height: 17px; flex: none; accent-color: var(--accent); }
 

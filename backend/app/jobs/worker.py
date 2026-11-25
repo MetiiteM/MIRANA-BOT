@@ -9,7 +9,7 @@ from uuid import uuid4
 from aiogram import Bot
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.bot import broadcast_delivery
+from app.bot import broadcast_delivery, topic_delivery
 from app.bot import support as bot_support
 from app.bot.callbacks import CallbackSigner
 from app.bot.dispatcher import make_session
@@ -36,6 +36,7 @@ from app.services import (
     receipt_verification,
     subscriptions,
     support,
+    topic_reports,
 )
 
 logger = logging.getLogger(__name__)
@@ -191,6 +192,18 @@ async def _serve(settings: Settings) -> None:
             handlers[REVIEW_JOB] = payments.review
             handlers[operations.ALERT] = partial(bot_support.send_alert, bot)
             handlers[support.NOTICE] = partial(bot_support.send_reply, bot)
+            handlers[topic_reports.DELIVER] = partial(topic_delivery.send_report, bot)
+            handlers[topic_reports.DAILY] = partial(topic_delivery.send_daily, bot)
+            schedules = (
+                *schedules,
+                PeriodicJob(
+                    "daily-admin-report",
+                    topic_reports.DAILY,
+                    timedelta(days=1),
+                    daily_timezone=topic_reports.TEHRAN,
+                    delay=timedelta(minutes=1),
+                ),
+            )
             async with bot.session:
                 await run(settings, stop, handlers, schedules, bot)
     finally:

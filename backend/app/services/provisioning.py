@@ -12,7 +12,7 @@ from app.jobs import queue
 from app.jobs.schedules import PeriodicJob
 from app.models import Job, Order, Panel, Service, User
 from app.panels.base import Capability, ClientPatch, CreateClient, PanelDriver, PanelLastClient
-from app.services import audit, defaults, orders, panels, subscriptions
+from app.services import audit, defaults, orders, panels, subscriptions, topic_reports
 from app.services.settings import SettingsStore
 from app.services.subscriptions import Notice
 
@@ -110,6 +110,16 @@ class Provisioning:
         await orders.transition(session, order, "completed", audit.SYSTEM)
         key = f"order:{order.id}"
         await subscriptions.event(session, service.id, order.kind, key, order_id=order.id)
+        if not order.is_trial and order.kind in {orders.OrderKind.NEW, orders.OrderKind.RENEW}:
+            await topic_reports.enqueue(
+                session,
+                "sales",
+                f"topic_sale_{order.kind}",
+                key,
+                order=order.id,
+                service=service.id,
+                amount_rial=order.final_amount,
+            )
         await _notify_user(
             session,
             service,
@@ -281,6 +291,15 @@ class Provisioning:
                 await self._alert(session, failed)
 
     async def _alert(self, session: AsyncSession, job: Job, *, order_id: int = 0) -> None:
+        if await topic_reports.enqueue(
+            session,
+            "errors",
+            "notice_admin" if order_id else "topic_delete_failed",
+            f"provisioning:{job.id}",
+            order=order_id,
+            job=job.id,
+        ):
+            return
         chat_ids = await SettingsStore().get(session, defaults.ALERT_CHAT_IDS)
         for chat_id in set(chat_ids):
             await subscriptions.notice(

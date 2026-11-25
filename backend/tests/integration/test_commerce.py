@@ -23,7 +23,17 @@ from app.models import Job, Order, Panel, Plan, PlanLocation, Service, ServiceEv
 from app.panels.base import PanelDriver
 from app.panels.xui.config import XuiCredentials
 from app.panels.xui.driver import open_xui
-from app.services import audit, catalog, defaults, orders, panels, provisioning, subscriptions
+from app.services import (
+    audit,
+    catalog,
+    defaults,
+    ledger,
+    orders,
+    panels,
+    provisioning,
+    subscriptions,
+    topic_reports,
+)
 from app.services.settings import SettingsStore
 from tests.integration.test_bot_runtime import (
     callback_for,
@@ -200,10 +210,19 @@ async def test_adjustments_keep_absolute_targets_and_cooldown_is_serial(sessions
     cipher = SecretBox(config)
     panel_id, plan_id, location_id, harness = await configure(sessions, cipher)
     async with sessions.begin() as session:
+        await SettingsStore().set(
+            session,
+            defaults.ADMIN_TOPICS,
+            defaults.TopicRoutes(
+                sales=defaults.TopicDestination(chat_id=-1001234567890, thread_id=7)
+            ),
+            actor=audit.SYSTEM,
+        )
         session.add_all([User(telegram_id=CHAT), User(telegram_id=CHAT + 1)])
         await session.flush()
         order = await orders.quote_new(session, CHAT, plan_id, location_id, "quote")
         order_id = order.id
+        new_rial = order.final_amount
         panel = await session.get(Panel, panel_id)
         assert panel is not None
         panel.is_staging = False
@@ -227,6 +246,7 @@ async def test_adjustments_keep_absolute_targets_and_cooldown_is_serial(sessions
         renew = await orders.quote_adjustment(
             session, CHAT, service.id, orders.OrderKind.RENEW, "renew"
         )
+        renew_rial = renew.final_amount
         await orders.mark_dev_paid(session, renew.id, config)
         with pytest.raises(CommerceError):
             await subscriptions.request_delete(session, CHAT + 1, service.id, "foreign-delete")
@@ -238,6 +258,22 @@ async def test_adjustments_keep_absolute_targets_and_cooldown_is_serial(sessions
         service = await session.get(Service, service_id)
         assert service is not None and service.expires_at == expiry + timedelta(days=30)
         assert service.traffic_total == 2 * quota
+        user = await catalog.user_for(session, CHAT)
+        await ledger.credit(session, user.id, 120_000, reason="topup", idempotency_key="live-topup")
+        await ledger.debit(session, user.id, 1_000, reason="purchase", idempotency_key="live-debit")
+        now = await queue.database_now(session)
+        totals = await topic_reports.totals(session, now - timedelta(hours=1), now)
+        assert totals == {
+            "new_count": 1,
+            "new_rial": new_rial,
+            "renew_count": 1,
+            "renew_rial": renew_rial,
+            "topup_count": 1,
+            "topup_rial": 120_000,
+        }
+        events = list(await session.scalars(select(Job).where(Job.type == topic_reports.DELIVER)))
+        assert {job.payload["template"] for job in events} == {"topic_sale_new", "topic_sale_renew"}
+        assert len(events) == 2 and all(job.payload["thread_id"] == 7 for job in events)
         trial = Plan(name="Trial", duration_days=1, traffic_bytes=1024**3, price=0, is_test=True)
         session.add(trial)
         await session.flush()

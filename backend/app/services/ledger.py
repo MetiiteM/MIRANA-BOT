@@ -9,7 +9,7 @@ from app.core.money import require_amount
 from app.jobs import queue
 from app.models import Job, User, WalletEntry
 from app.payments.base import NOTICE_JOB
-from app.services import audit, defaults
+from app.services import audit, defaults, topic_reports
 from app.services.settings import SettingsStore
 
 
@@ -43,6 +43,10 @@ async def reconcile(session: AsyncSession, job: Job) -> None:
         after={"mismatch_count": count or 0},
     )
     if not count:
+        return
+    if await topic_reports.enqueue(
+        session, "errors", "wallet_mismatch_notice", f"wallet:{job.id}", count=count
+    ):
         return
     chat_ids = await SettingsStore().get(session, defaults.ALERT_CHAT_IDS)
     for chat_id in set(chat_ids):

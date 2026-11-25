@@ -11,7 +11,7 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Job, Location, Panel, PanelInbound, Payment, Receipt, Service
 from app.panels.base import PanelError, PanelNotFound
-from app.services import audit, defaults, panels, subscriptions
+from app.services import audit, defaults, panels, subscriptions, topic_reports
 from app.services.provisioning import payload_id
 from app.services.settings import SettingsStore
 
@@ -113,6 +113,8 @@ async def refresh_maintenance(db: AsyncSession, job: Job) -> bool:
 
 
 async def alert(db: AsyncSession, job: Job, key: str, panel_id: int) -> None:
+    if await topic_reports.enqueue(db, "errors", key, f"health:{job.id}:{key}", panel=panel_id):
+        return
     recipients = await SettingsStore().get(db, defaults.ALERT_CHAT_IDS)
     for chat_id in set(recipients):
         await queue.enqueue(

@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from app.payments.verification.rules import RiskPolicy
 from app.services.operations_texts import TEXTS as OPERATIONS_TEXTS
@@ -12,6 +12,24 @@ PositiveInteger = Annotated[int, Field(gt=0, le=2**31 - 1)]
 ReceiptReviewMode = Literal["manual", "assisted", "auto_approve"]
 Language = Literal["fa", "en"]
 Currency = Literal["rial", "toman"]
+TopicKind = Literal["receipts", "sales", "errors", "daily"]
+
+
+class TopicDestination(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    chat_id: Annotated[int, Field(ge=-(2**52), lt=0)]
+    thread_id: PositiveInteger
+
+
+class TopicRoutes(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    receipts: TopicDestination | None = None
+    sales: TopicDestination | None = None
+    errors: TopicDestination | None = None
+    daily: TopicDestination | None = None
+
 
 PAYMENT_WINDOW = Definition[int](
     "payment_window_minutes", "integer", 30, TypeAdapter(PositiveInteger)
@@ -74,6 +92,9 @@ TRAFFIC_WARNING_PERCENT = Definition[int](
 ALERT_CHAT_IDS = Definition[list[int]](
     "bot_alert_chat_ids", "integer_list", [], TypeAdapter(list[int])
 )
+ADMIN_TOPICS = Definition[TopicRoutes](
+    "telegram_admin_topics", "object", TopicRoutes(), TypeAdapter(TopicRoutes)
+)
 
 SETTINGS = (
     PAYMENT_WINDOW,
@@ -94,6 +115,7 @@ SETTINGS = (
     EXPIRY_WARNING_DAYS,
     TRAFFIC_WARNING_PERCENT,
     ALERT_CHAT_IDS,
+    ADMIN_TOPICS,
 )
 
 TEXTS = {
