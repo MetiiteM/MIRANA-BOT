@@ -67,7 +67,7 @@ services:
     networks: [backend, ingress]
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--no-access-log", "--forwarded-allow-ips", "*"]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.cli.deployment", "probe-web"]
+      test: ["CMD", "python", "-m", "app.cli.health", "web"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -80,7 +80,7 @@ services:
     tmpfs: [/tmp]
     command: ["python", "-m", "app.jobs.worker"]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.cli.deployment", "probe-worker"]
+      test: &ready-file ["CMD", "python", "-m", "app.cli.health", "file"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -94,7 +94,7 @@ services:
     tmpfs: [/tmp]
     command: ["python", "-m", "app.bot"]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.cli.deployment", "probe-bot"]
+      test: *ready-file
       interval: 5s
       timeout: 5s
       retries: 12

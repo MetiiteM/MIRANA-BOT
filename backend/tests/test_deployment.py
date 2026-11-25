@@ -13,8 +13,21 @@ import pytest
 from deploy import host
 from scripts import build_bundle
 
+from app.cli import health
 from app.cli.archive import seal, unseal
 from app.core.errors import InvalidOperation
+
+
+def test_health_probe_uses_the_process_readiness_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "ready"
+    monkeypatch.delenv("MIRANA_READY_FILE", raising=False)
+    assert health.main(["file"]) == 1
+    monkeypatch.setenv("MIRANA_READY_FILE", str(marker))
+    assert health.main(["file"]) == 1
+    marker.touch()
+    assert health.main(["file"]) == 0
 
 
 def test_bundle_contains_web_and_migrations_without_local_data(tmp_path: Path) -> None:

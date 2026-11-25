@@ -1,10 +1,8 @@
-"""Internal health and Telegram commands for the Compose installation."""
+"""Internal administrative commands for the Compose installation."""
 
 import argparse
 import asyncio
 from collections.abc import Awaitable, Callable
-from urllib.error import URLError
-from urllib.request import urlopen
 
 from aiogram.exceptions import TelegramAPIError
 from pydantic import ValidationError
@@ -15,7 +13,6 @@ from app.bot.dispatcher import build_bot
 from app.core.config import Settings
 from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
 from app.core.errors import AppError, ConfigurationError, InvalidOperation
-from app.core.readiness import ready_path
 from app.models import Admin
 from app.services import audit
 
@@ -34,14 +31,6 @@ HOST_ACTIONS = (
     "start",
     "stop",
 )
-
-
-def probe_web() -> bool:
-    try:
-        with urlopen("http://127.0.0.1:8000/readyz", timeout=4) as response:
-            return bool(response.status == 200)
-    except (OSError, URLError):
-        return False
 
 
 async def transaction[T](operation: Callable[[AsyncSession], Awaitable[T]]) -> T:
@@ -105,7 +94,7 @@ async def telegram(previous: str | None, *, check_only: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("probe-web", "probe-worker", "probe-bot", "owners-exist", "validate"):
+    for name in ("owners-exist", "validate"):
         commands.add_parser(name)
     webhook = commands.add_parser("telegram")
     webhook.add_argument("--previous")
@@ -114,11 +103,6 @@ def main() -> int:
     host.add_argument("action", choices=HOST_ACTIONS)
     args = parser.parse_args()
     try:
-        if args.command == "probe-web":
-            return 0 if probe_web() else 1
-        if args.command in {"probe-worker", "probe-bot"}:
-            ready = ready_path()
-            return 0 if ready is not None and ready.is_file() else 1
         if args.command == "owners-exist":
             print("yes" if asyncio.run(transaction(owners_exist)) else "no")
         elif args.command == "validate":

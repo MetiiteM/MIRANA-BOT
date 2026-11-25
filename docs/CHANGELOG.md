@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Kept Compose readiness probes independent of application startup imports
+  so health checks finish within their timeout on single-core hosts.
 - Added an Ubuntu Compose installer and Windows bundle builder with update,
   rollback, portable encrypted archives, and localhost or public HTTPS.
 - Added a numeric Textual terminal panel and shell commands for payment

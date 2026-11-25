@@ -4,7 +4,7 @@
 
 With the Python virtual environment active and web dependencies installed,
 run `python scripts/build_bundle.py` from the project root. It creates
-`dist/mirana-0.3.0.run` and its `.sha256` file. The bundle includes the
+`dist/mirana-0.3.1.run` and its `.sha256` file. The bundle includes the
 compiled web panel, source, migrations, and deployment files. Installation
 downloads Ubuntu packages, base images, and Python packages.
 
@@ -15,9 +15,9 @@ plus swap and 3 GiB of free disk. Run these commands beside the transferred
 bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.3.0.run.sha256
-bash mirana-0.3.0.run --verify
-sudo bash mirana-0.3.0.run
+sha256sum --check mirana-0.3.1.run.sha256
+bash mirana-0.3.1.run --verify
+sudo bash mirana-0.3.1.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public
