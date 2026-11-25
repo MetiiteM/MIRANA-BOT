@@ -54,7 +54,7 @@ export function Empty({ children = "هنوز موردی برای نمایش وج
 }
 export function Status({ value }: { value: string }) {
   const tone = ["paid", "active", "captured", "healthy", "done", "approved", "completed", "succeeded"].includes(value)
-    ? "good" : ["failed", "rejected", "blocked", "dead_letter", "expired"].includes(value) ? "bad" : "neutral"
+    ? "good" : ["failed", "rejected", "blocked", "dead_letter", "expired", "down"].includes(value) ? "bad" : "neutral"
   return <span className={`status status-${tone}`}><i />{label(value)}</span>
 }
 export function PageHeader({ title, description, actions }: { title: string; description: string; actions?: ReactNode }) {

@@ -5,6 +5,7 @@ from app.models.admin_auth import (
     AdminRecoveryCode,
     AdminSession,
 )
+from app.models.broadcast import Broadcast, BroadcastClock, BroadcastTarget
 from app.models.catalog import Location, Panel, PanelInbound, Plan, PlanLocation
 from app.models.commerce import (
     BankCard,
@@ -18,6 +19,7 @@ from app.models.commerce import (
 from app.models.content import BotFSM, BotText, MenuLabel, MenuNode
 from app.models.identity import Admin, Permission, Role, RolePermission, User
 from app.models.operations import AuditLog, Job, Setting
+from app.models.support import Ticket, TicketMessage
 
 __all__ = [
     "Admin",
@@ -30,6 +32,9 @@ __all__ = [
     "BankCard",
     "BotFSM",
     "BotText",
+    "Broadcast",
+    "BroadcastClock",
+    "BroadcastTarget",
     "Job",
     "Location",
     "MenuLabel",
@@ -47,6 +52,8 @@ __all__ = [
     "Service",
     "ServiceEvent",
     "Setting",
+    "Ticket",
+    "TicketMessage",
     "User",
     "WalletEntry",
 ]

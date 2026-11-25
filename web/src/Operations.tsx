@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CircleAlert, ClipboardList, Coins, ReceiptText, Server, UsersRound } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router-dom"
+import { useOperationsOverview } from "./AdminOperations"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSecure, useSession } from "./auth"
 import { bytes, date, integer, label, money, num, string } from "./format"
@@ -10,6 +11,7 @@ import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, Loadi
 
 export function Dashboard() {
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => read(api.GET(path("/dashboard"))) })
+  const operations = useOperationsOverview()
   const session = useSession()
   const metrics = q.data && [
     { title: "کاربران", value: num(q.data.users), icon: UsersRound, to: "/users", permission: "users.read" },
@@ -29,11 +31,16 @@ export function Dashboard() {
         <Section title="کارهای در انتظار">
           <div className="dashboard-line"><ReceiptText size={18} /><span>رسیدهای نیازمند بررسی</span><b>{num(q.data.pending_reviews)}</b></div>
           <div className="dashboard-line"><CircleAlert size={18} /><span>کارهای ناموفق نیازمند پیگیری</span><b>{num(q.data.dead_letter_jobs)}</b></div>
+          {operations.data && <>
+            <div className="dashboard-line"><ClipboardList size={18} /><span>کارهای در صف</span><b>{num(operations.data.queue_pending)}</b></div>
+            <div className="dashboard-line"><span>تیکت‌های باز</span><b>{num(operations.data.open_tickets)}</b></div>
+          </>}
         </Section>
         <Section title="فروش و اتصال پنل‌ها">
           <div className="dashboard-line"><Coins size={18} /><span>مجموع سفارش‌های پرداخت‌شده</span><b>{money(q.data.paid_order_rial)}</b></div>
           <div className="dashboard-line"><Server size={18} /><span>پنل‌های ثبت‌شده</span><b>{num(Object.values(q.data.panels).reduce((sum, count) => sum + count, 0))}</b></div>
           {Object.entries(q.data.panels).map(([state, count]) => <div className="dashboard-line" key={state}><Status value={state} /><b>{num(count)}</b></div>)}
+          {operations.data && <div className="dashboard-line"><span>تعمیرات خودکار</span><Status value={operations.data.automatic_maintenance ? "active" : "disabled"} /></div>}
         </Section>
       </div>
     </>}

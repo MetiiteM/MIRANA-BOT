@@ -32,7 +32,11 @@ def _event_filter(current: admin_auth.Current) -> ColumnElement[bool]:
     if "jobs.read" in current.permissions:
         filters.append(
             or_(
-                AuditLog.action == "wallet.reconcile",
+                and_(
+                    AuditLog.action == "wallet.reconcile",
+                    AuditLog.after["mismatch_count"].as_integer() > 0,
+                ),
+                AuditLog.action.in_(("panel.health", "panel.reconcile", "maintenance.automatic")),
                 and_(
                     AuditLog.action == "order.transition",
                     AuditLog.after["status"].as_string() == "failed",

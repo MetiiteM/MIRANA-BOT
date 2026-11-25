@@ -27,6 +27,8 @@ export function bytes(value: number | null) {
 
 const labels: Record<string, string> = {
   active: "فعال", disabled: "غیرفعال", blocked: "مسدود", healthy: "سالم",
+  down: "قطع", unknown: "بررسی نشده", open: "باز", closed: "بسته",
+  scheduled: "زمان‌بندی‌شده", sending: "در حال ارسال",
   needs_review: "در انتظار بررسی", verifying: "در حال بررسی تصویر", auto_approved: "تأیید خودکار", wallet_topup: "شارژ کیف پول", order: "پرداخت سفارش",
   pending: "در انتظار", awaiting_payment: "در انتظار پرداخت", awaiting_receipt: "در انتظار رسید",
   pending_review: "در انتظار بررسی", manual_review: "بررسی دستی", receipt_submitted: "رسید بارگذاری شده",

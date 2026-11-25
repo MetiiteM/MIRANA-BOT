@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from pydantic import Field, TypeAdapter
 
 from app.payments.verification.rules import RiskPolicy
+from app.services.operations_texts import TEXTS as OPERATIONS_TEXTS
 from app.services.payment_texts import PAYMENT_TEXTS
 from app.services.receipt_texts import RECEIPT_TEXTS
 from app.services.settings import Definition
@@ -31,6 +32,19 @@ RECEIPT_RISK = Definition[RiskPolicy](
     TypeAdapter(RiskPolicy),
 )
 MAINTENANCE_MODE = Definition[bool]("maintenance_mode", "boolean", False, TypeAdapter(bool))
+AUTO_MAINTENANCE = Definition[bool]("automatic_maintenance", "boolean", False, TypeAdapter(bool))
+RECEIPT_RETENTION_DAYS = Definition[int](
+    "receipt_retention_days",
+    "integer",
+    7,
+    TypeAdapter(Annotated[int, Field(ge=1, le=365)]),
+)
+BACKUP_RETENTION_DAYS = Definition[int](
+    "backup_retention_days",
+    "integer",
+    14,
+    TypeAdapter(Annotated[int, Field(ge=1, le=365)]),
+)
 DEFAULT_LANGUAGE = Definition[Language]("default_language", "string", "fa", TypeAdapter(Language))
 CURRENCY_DISPLAY = Definition[Currency](
     "currency_display", "string", "toman", TypeAdapter(Currency)
@@ -68,6 +82,8 @@ SETTINGS = (
     REVIEW_MODE,
     RECEIPT_RISK,
     MAINTENANCE_MODE,
+    RECEIPT_RETENTION_DAYS,
+    BACKUP_RETENTION_DAYS,
     DEFAULT_LANGUAGE,
     CURRENCY_DISPLAY,
     FORCE_JOIN,
@@ -81,6 +97,7 @@ SETTINGS = (
 )
 
 TEXTS = {
+    **OPERATIONS_TEXTS,
     **PAYMENT_TEXTS,
     **RECEIPT_TEXTS,
     "main_menu": {"fa": "منوی اصلی", "en": "Main menu"},
@@ -253,7 +270,7 @@ MENU = (
     ("wallet", "action", "کیف پول", "Wallet"),
     ("profile", "action", "پروفایل من", "My profile"),
     ("language", "action", "زبان", "Language"),
-    ("support", "page", "پشتیبانی", "Support"),
+    ("support", "action", "پشتیبانی", "Support"),
     ("rules", "page", "قوانین", "Rules"),
     ("guide", "page", "راهنمای اتصال", "Connection guide"),
     ("trial", "action", "اشتراک آزمایشی", "Free trial"),
@@ -294,6 +311,10 @@ OWNER_PERMISSIONS = frozenset(
         "wallet.adjust",
         "payments.refund",
         "jobs.retry",
+        "broadcasts.read",
+        "broadcasts.write",
+        "backups.read",
+        "backups.write",
     }
     | {permission for permissions in ROLE_GRANTS.values() for permission in permissions}
 )

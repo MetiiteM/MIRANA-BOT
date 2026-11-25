@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added panel monitoring, automatic maintenance, reconciliation reports and Telegram alerts.
+- Added scheduled segmented broadcasts with delivery reporting, pacing and cancellation.
+- Added Telegram and web support tickets, encrypted backups with a tested restore, and seven-day receipt image retention.
 - Show a scannable QR and manual key for authenticator setup. Distinguish an invalid code from an expired setup in the web panel.
 - Enable password-only sign-in for the unenrolled owner on the localhost development panel and allow two-step verification from Account Security.
 - Preserve a pending authenticator setup when a mistyped code is rejected, within the enrollment attempt limit.

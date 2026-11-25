@@ -251,6 +251,49 @@ $env:MIRANA_RUN_BROWSER_TESTS = '1'
 Remove-Item Env:MIRANA_RUN_BROWSER_TESTS
 ```
 
+## Operations and support
+
+Run migrations, then restart the local API, bot and worker with the existing
+Windows commands. The operations page shows queue counts, panel latency,
+manual and automatic maintenance, and reconciliation reports.
+The worker probes panels every two minutes and reconciles issued services and
+wallet balances daily. Three consecutive failures mark a panel down and two
+successes confirm recovery. Automatic maintenance activates when every panel
+serving an enabled location is down. The operator's manual setting is managed
+separately. Set the alert chat IDs in the panel for Telegram alerts.
+
+Customers open and follow tickets through the Telegram support menu or
+`/support`. The command remains available during automatic maintenance.
+Authorized staff reply and change ticket status in the panel.
+For broadcasts, choose the audience and scheduled Tehran time in the panel.
+The recipient count is an estimate until the scheduled job takes a snapshot.
+The report shows successful, failed, uncertain and cancelled deliveries.
+
+The worker clears private receipt images seven days after approval or rejection
+by default. Reviewable receipts, hashes, extracted evidence, payments and audit
+records are retained. The image retention period is editable in the panel.
+
+Database backups include the encrypted receipt payloads stored in PostgreSQL
+and are themselves encrypted. The development default is `.local/backups`.
+Set `BACKUP_DIR` for the primary archive and `BACKUP_SECONDARY_DIR` for
+a second encrypted copy. Set `POSTGRES_BIN_DIR` if PostgreSQL client tools
+are outside PATH. The worker runs nightly backups and accepts requests from
+the panel. Archive retention defaults to 14 days. Older snapshots can contain
+receipt images until those archives expire.
+
+Restore an archive to a separate empty PostgreSQL database. Use the same
+`APP_ENCRYPTION_KEY` that encrypted the archive.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/restore_backup.py path\to\archive.mbak
+```
+
+The command prompts for the target database URL without echo and asks for
+confirmation. It authenticates the file before restoring in one transaction.
+The integration test creates disposable databases with a role that can create
+databases. It verifies the restored schema and receipt, rejects tampering
+and removes its temporary databases.
+
 ## Admin API
 
 Run `botctl migrate` and `botctl seed`. Create the first owner with

@@ -27,6 +27,7 @@ class User(IdentityMixin, CreatedMixin, Base):
     receipt_strikes: Mapped[int] = mapped_column(server_default=text("0"))
     receipt_restricted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     referred_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Role(IdentityMixin, CreatedMixin, Base):

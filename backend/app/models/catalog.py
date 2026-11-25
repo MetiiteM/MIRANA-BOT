@@ -30,6 +30,11 @@ class Panel(IdentityMixin, CreatedMixin, Base):
     version: Mapped[str | None] = mapped_column(String(64))
     capabilities_json: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    health_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    health_state: Mapped[str] = mapped_column(String(16), server_default="unknown")
+    health_failures: Mapped[int] = mapped_column(server_default=text("0"))
+    health_successes: Mapped[int] = mapped_column(server_default=text("0"))
+    health_latency_ms: Mapped[int | None]
 
 
 class PanelInbound(IdentityMixin, Base):

@@ -8,6 +8,8 @@ import { StateFilter } from "./Operations"
 import { Button, Check, Details, Dialog, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
 
 const settingsLabels: Record<string, string> = {
+  receipt_retention_days: "مدت نگهداری تصویر رسید به روز",
+  backup_retention_days: "مدت نگهداری بکاپ به روز",
   receipt_review_mode: "روش بررسی رسید", receipt_risk_policy: "سیاست ریسک رسید",
   maintenance_mode: "حالت تعمیرات", force_join_channels: "کانال‌های عضویت اجباری",
   default_language: "زبان پیش‌فرض", currency_display: "واحد نمایش مبلغ",

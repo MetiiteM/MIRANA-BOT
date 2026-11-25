@@ -3,11 +3,14 @@ import logging
 import signal
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import timedelta
+from functools import partial
 from uuid import uuid4
 
 from aiogram import Bot
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot import broadcast_delivery
+from app.bot import support as bot_support
 from app.bot.callbacks import CallbackSigner
 from app.bot.dispatcher import make_session
 from app.bot.notifications import TelegramDelivery
@@ -24,11 +27,15 @@ from app.payments.card_to_card import expire_due
 from app.payments.verification.ocr import Tesseract
 from app.services import (
     admin_auth,
+    backups,
+    broadcast,
     ledger,
+    operations,
     orders,
     provisioning,
     receipt_verification,
     subscriptions,
+    support,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,7 +53,7 @@ async def execute_claim(
     claimed: queue.Claim,
     handlers: Mapping[str, Handler],
     *,
-    timeout: float = 25,
+    timeout: float | None = None,
 ) -> bool:
     """Run one job and commit its DB changes together with completion.
 
@@ -59,7 +66,10 @@ async def execute_claim(
                 job = await queue.lock_claim(session, claimed)
                 if job is None:
                     return False
-                async with asyncio.timeout(timeout):
+                limit = (
+                    timeout if timeout is not None else (600 if job.type == backups.BACKUP else 25)
+                )
+                async with asyncio.timeout(limit):
                     await handlers[job.type](session, job)
                 queue.complete(job)
         except Exception as error:
@@ -79,10 +89,16 @@ async def run(
     stop: asyncio.Event,
     handlers: Mapping[str, Handler],
     schedules: Sequence[PeriodicJob] = (),
+    bot: Bot | None = None,
 ) -> None:
     engine = create_engine(settings)
     sessions = create_session_factory(engine)
     worker = str(uuid4())
+    broadcast_task = (
+        asyncio.create_task(broadcast_delivery.run(bot, sessions, stop))
+        if bot is not None
+        else None
+    )
     logger.info("Worker started.")
     try:
         while not stop.is_set():
@@ -101,7 +117,12 @@ async def run(
             except TimeoutError:
                 pass
     finally:
-        await engine.dispose()
+        try:
+            if broadcast_task is not None:
+                stop.set()
+                await broadcast_task
+        finally:
+            await engine.dispose()
         logger.info("Worker stopped.")
 
 
@@ -131,18 +152,33 @@ async def _serve(settings: Settings) -> None:
             admin_auth.PRUNE: admin_auth.prune_expired,
             VERIFY_JOB: verifier.verify,
             receipt_verification.FALLBACK_JOB: receipt_verification.recover_failed,
+            operations.HEALTH_WAVE: operations.health_wave,
+            operations.PROBE: partial(operations.probe, cipher=cipher),
+            operations.RECONCILE_WAVE: operations.reconcile_wave,
+            operations.RECONCILE_SERVICE: partial(operations.reconcile_service, cipher=cipher),
+            operations.RECEIPT_RETENTION: operations.purge_receipts,
+            broadcast.PREPARE: broadcast.prepare,
         }
-        schedules = (
+        schedules: tuple[PeriodicJob, ...] = (
             *provisioning.SCHEDULES,
             PeriodicJob("payment-expiry", PAYMENT_EXPIRY, timedelta(minutes=1)),
             PeriodicJob("wallet-reconcile", WALLET_RECONCILE, timedelta(days=1)),
             PeriodicJob("admin-prune-auth", admin_auth.PRUNE, timedelta(minutes=10)),
+            PeriodicJob("panel-health", operations.HEALTH_WAVE, timedelta(minutes=2)),
+            PeriodicJob("panel-reconcile", operations.RECONCILE_WAVE, timedelta(days=1)),
+            PeriodicJob("receipt-retention", operations.RECEIPT_RETENTION, timedelta(minutes=10)),
             PeriodicJob(
                 "receipt-verification-fallback",
                 receipt_verification.FALLBACK_JOB,
                 timedelta(minutes=1),
             ),
         )
+        if backups.directory(settings) is not None:
+            handlers[backups.BACKUP] = partial(backups.run, settings=settings)
+            schedules = (
+                *schedules,
+                PeriodicJob("database-backup", backups.BACKUP, timedelta(days=1)),
+            )
         if settings.telegram_bot_token is None:
             await run(settings, stop, handlers, schedules)
         else:
@@ -153,8 +189,10 @@ async def _serve(settings: Settings) -> None:
             payments = PaymentDelivery(bot, CallbackSigner(settings), cipher)
             handlers[NOTICE_JOB] = payments.notice
             handlers[REVIEW_JOB] = payments.review
+            handlers[operations.ALERT] = partial(bot_support.send_alert, bot)
+            handlers[support.NOTICE] = partial(bot_support.send_reply, bot)
             async with bot.session:
-                await run(settings, stop, handlers, schedules)
+                await run(settings, stop, handlers, schedules, bot)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

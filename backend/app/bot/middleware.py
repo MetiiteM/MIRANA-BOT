@@ -21,6 +21,7 @@ from aiogram.types import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot.support import SupportInput
 from app.bot.views import BotContext, BotViews
 from app.core.errors import InvalidOperation
 from app.core.logging import correlation_id
@@ -157,6 +158,7 @@ class BotGate(BaseMiddleware):
                 default_language=language,
             )
             maintenance = await self._settings.get(session, defaults.MAINTENANCE_MODE)
+            automatic = await self._settings.get(session, defaults.AUTO_MAINTENANCE)
             flags = await self._settings.get(session, defaults.BOT_FEATURE_FLAGS)
             channels = await self._settings.get(session, defaults.FORCE_JOIN)
 
@@ -167,8 +169,15 @@ class BotGate(BaseMiddleware):
         )
         self._throttle.remember_language(sender.id, user.language)
         data["ctx"] = ctx
-        if user.blocked or maintenance:
-            key = "blocked" if user.blocked else "maintenance"
+        auto_block = automatic and not self._support_update(event, message, ctx, data)
+        if user.blocked or maintenance or auto_block:
+            key = (
+                "blocked"
+                if user.blocked
+                else "maintenance"
+                if maintenance
+                else "ops_maintenance_user"
+            )
             await notify(event, await self._views.texts.render(key, user.language, html=False))
             return None
 
@@ -188,6 +197,25 @@ class BotGate(BaseMiddleware):
                 await self._join_prompt(event, message, ctx, missing)
                 return None
         return await handler(event, data)
+
+    def _support_update(
+        self, event: BotEvent, message: Message, ctx: BotContext, data: dict[str, Any]
+    ) -> bool:
+        if isinstance(event, Message):
+            content = event.text or ""
+            command = content.split(" ", 1)[0].split("@", 1)[0]
+            return command == "/support" or (
+                data.get("raw_state") == SupportInput.waiting.state and not content.startswith("/")
+            )
+        if message.bot is None:
+            return False
+        target = self._views.signer.resolve(
+            event.data,
+            bot_id=message.bot.id,
+            chat_id=message.chat.id,
+            user_id=ctx.user.telegram_id,
+        )
+        return target is not None and target.kind == "s"
 
     async def _join_prompt(
         self, event: BotEvent, message: Message, ctx: BotContext, channels: list[str | int]

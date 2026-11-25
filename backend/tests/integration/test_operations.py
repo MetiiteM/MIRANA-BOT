@@ -1,0 +1,343 @@
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from pydantic import SecretStr
+from sqlalchemy import func, select
+
+from app.core.admin_credentials import hash_password
+from app.core.errors import InvalidOperation, NotFound
+from app.core.security import SecretBox
+from app.jobs import queue
+from app.models import (
+    Admin,
+    AuditLog,
+    Broadcast,
+    BroadcastTarget,
+    Job,
+    Location,
+    Panel,
+    PanelInbound,
+    Payment,
+    Receipt,
+    Role,
+    Service,
+    Ticket,
+    TicketMessage,
+    User,
+)
+from app.panels.base import ClientRef, ClientState, PanelHealth, PanelUnavailable
+from app.services import audit, broadcast, defaults, operations, panels, subscriptions, support
+from app.services.seed import seed
+from app.services.settings import SettingsStore
+from tests.integration.test_bot_runtime import (
+    callback_for,
+    callback_payload,
+    command_payload,
+    feed,
+    init_bot,
+    settings,
+)
+from tests.integration.test_commerce import Sessions
+from tests.integration.test_payments import CHAT
+
+pytestmark = pytest.mark.asyncio
+
+
+async def owner(db) -> audit.Actor:
+    await seed(db)
+    role = await db.scalar(select(Role).where(Role.key == "owner"))
+    assert role is not None
+    admin = Admin(
+        username="ops-fixture",
+        role_id=role.id,
+        password_hash=await hash_password(SecretStr("synthetic-operations-password")),
+    )
+    db.add(admin)
+    await db.flush()
+    return audit.Actor("admin", admin.id)
+
+
+async def make_panel(db) -> Panel:
+    panel = Panel(
+        name="Fixture",
+        type="xui",
+        base_url="http://127.0.0.1",
+        auth_mode="fixture",
+        credentials_enc="fixture",
+    )
+    db.add(panel)
+    await db.flush()
+    inbound = PanelInbound(panel_id=panel.id, inbound_ref="1", label="Fixture")
+    db.add(inbound)
+    await db.flush()
+    db.add(Location(name="Fixture", panel_id=panel.id, panel_inbound_id=inbound.id))
+    return panel
+
+
+async def test_automatic_maintenance_outage_and_recovery(sessions: Sessions, monkeypatch) -> None:
+    available = True
+
+    class Driver:
+        async def health(self) -> PanelHealth:
+            if not available:
+                raise PanelUnavailable("fixture outage")
+            return PanelHealth(True, "running", "fixture")
+
+    @asynccontextmanager
+    async def fake(panel, cipher):
+        yield Driver()
+
+    monkeypatch.setattr(panels, "driver_for", fake)
+    runtime, telegram, config = await init_bot(sessions)
+    store, cipher = SettingsStore(), SecretBox(config)
+    async with sessions.begin() as db:
+        panel_id = (await make_panel(db)).id
+        await store.set(db, defaults.ALERT_CHAT_IDS, [CHAT + 1], actor=audit.SYSTEM)
+
+    async def probe() -> bool:
+        async with sessions.begin() as db:
+            job = await queue.enqueue(db, operations.PROBE, {"panel_id": panel_id})
+            await operations.probe(db, job, cipher)
+            return await store.get(db, defaults.AUTO_MAINTENANCE)
+
+    assert not await probe()
+    available = False
+    assert not await probe()
+    assert not await probe()
+    assert await probe()
+    await feed(runtime, command_payload(11))
+    assert telegram.screens[-1].text == defaults.TEXTS["ops_maintenance_user"]["fa"]
+    await feed(runtime, command_payload(12, "/support"))
+    assert telegram.screens[-1].text == defaults.TEXTS["support_home"]["fa"]
+    async with sessions.begin() as db:
+        await store.set(db, defaults.MAINTENANCE_MODE, True, actor=audit.SYSTEM)
+    available = True
+    assert await probe()
+    assert not await probe()
+    async with sessions() as db:
+        assert await store.get(db, defaults.MAINTENANCE_MODE) is True
+        alert_keys = await db.scalars(
+            select(Job.payload["key"].as_string()).where(Job.type == operations.ALERT)
+        )
+        assert set(alert_keys) == {
+            "ops_panel_down",
+            "ops_panel_up",
+            "ops_maintenance_on",
+            "ops_maintenance_off",
+        }
+        assert (await db.get_one(Panel, panel_id)).health_state == "healthy"
+
+
+async def test_reconciliation_reports_and_retention_preserves_evidence(
+    sessions: Sessions, monkeypatch
+) -> None:
+    cipher = SecretBox(settings())
+    now = datetime.now(UTC)
+    ref = ClientRef("1", "fixture-client", "fixture-email", "fixture-subscription")
+
+    class Driver:
+        async def get_client(self, reference: ClientRef) -> ClientState:
+            assert reference == ref
+            return ClientState(ref, now + timedelta(days=5), None, 4000, None, True)
+
+    @asynccontextmanager
+    async def fake(panel, key):
+        yield Driver()
+
+    monkeypatch.setattr(panels, "driver_for", fake)
+    async with sessions.begin() as db:
+        panel = await make_panel(db)
+        user = User(telegram_id=CHAT)
+        db.add(user)
+        await db.flush()
+        service = Service(
+            user_id=user.id,
+            panel_id=panel.id,
+            remote_ref="fixture",
+            status="active",
+            plan_snapshot={},
+            expires_at=now,
+            traffic_total=9000,
+        )
+        subscriptions.assign_client(service, ref, "https://example.invalid/", cipher)
+        db.add(service)
+        receipts = []
+        for index, status, days in (
+            (1, "approved", 8),
+            (2, "rejected", 6),
+            (3, "needs_review", 10),
+        ):
+            payment = Payment(
+                user_id=user.id,
+                kind="wallet_topup",
+                provider="card_to_card",
+                amount=10,
+                status=status,
+                idempotency_key=f"retention-{index}",
+                decided_at=now - timedelta(days=days),
+            )
+            db.add(payment)
+            await db.flush()
+            receipt = Receipt(
+                payment_id=payment.id,
+                file_path="private",
+                image_enc=cipher.seal(b"fixture"),
+                sha256=str(index) * 64,
+                risk_flags=["fixture"],
+            )
+            db.add(receipt)
+            receipts.append(receipt)
+        await db.flush()
+        ids = [receipt.id for receipt in receipts]
+        job = await queue.enqueue(db, operations.RECONCILE_SERVICE, {"service_id": service.id})
+        await operations.reconcile_service(db, job, cipher)
+        cleanup = await queue.enqueue(db, operations.RECEIPT_RETENTION, {})
+        await operations.purge_receipts(db, cleanup)
+        await operations.purge_receipts(db, cleanup)
+    async with sessions() as db:
+        for index, id in enumerate(ids):
+            image, digest, flags = (
+                await db.execute(
+                    select(Receipt.image_enc, Receipt.sha256, Receipt.risk_flags).where(
+                        Receipt.id == id
+                    )
+                )
+            ).one()
+            assert (image is None) == (index == 0)
+            assert digest == str(index + 1) * 64 and flags == ["fixture"]
+        report = await db.scalar(select(AuditLog).where(AuditLog.action == "panel.reconcile"))
+        assert report is not None and report.after == {
+            "panel_id": panel.id,
+            "differences": ["traffic", "expiry"],
+        }
+        assert (
+            await db.scalar(
+                select(func.count(AuditLog.id)).where(AuditLog.action == "receipt.retention")
+            )
+            == 1
+        )
+
+
+async def test_ticket_reply_ownership_and_replay(sessions: Sessions) -> None:
+    async with sessions.begin() as db:
+        staff = await owner(db)
+        first, second = User(telegram_id=CHAT), User(telegram_id=CHAT + 1)
+        db.add_all([first, second])
+        await db.flush()
+        actor = audit.Actor("user", first.id)
+        message = await support.post(
+            db, body="Fixture question", request_key="message-123", actor=actor
+        )
+        repeated = await support.post(
+            db, body="Fixture question", request_key="message-123", actor=actor
+        )
+        assert message.id == repeated.id
+        ticket_id = message.ticket_id
+        with pytest.raises(NotFound):
+            await support.get_ticket(db, ticket_id, second.id)
+        result = await support.post(
+            db, ticket_id=ticket_id, body="Fixture answer", request_key="reply-123", actor=staff
+        )
+        assert result.admin_id == staff.id
+        await support.set_status(db, ticket_id, "closed", staff)
+        with pytest.raises(InvalidOperation):
+            await support.post(
+                db, ticket_id=ticket_id, body="Later", request_key="message-124", actor=actor
+            )
+    async with sessions() as db:
+        assert await db.scalar(select(func.count(Ticket.id))) == 1
+        assert await db.scalar(select(func.count(TicketMessage.id))) == 2
+        assert await db.scalar(select(func.count(Job.id)).where(Job.type == support.NOTICE)) == 1
+
+
+async def test_telegram_can_open_and_read_a_ticket(sessions: Sessions) -> None:
+    runtime, telegram, _ = await init_bot(sessions)
+    await feed(runtime, command_payload(1, "/support"))
+    button = callback_for(telegram.screens[-1], defaults.TEXTS["support_new"]["fa"])
+    await feed(runtime, callback_payload(2, button))
+    await feed(runtime, command_payload(3, "Fixture question <markup>"))
+    async with sessions() as db:
+        ticket = await db.scalar(select(Ticket))
+        record = await db.scalar(select(TicketMessage))
+        assert ticket is not None and record is not None and record.ticket_id == ticket.id
+    assert "ثبت شد" in telegram.screens[-1].text
+    latest = callback_for(telegram.screens[-1], defaults.TEXTS["support_latest"]["fa"])
+    await feed(runtime, callback_payload(4, latest))
+    assert "Fixture question &lt;markup&gt;" in telegram.screens[-1].text
+
+
+async def test_broadcast_concurrent_rate_limits_and_uncertain_delivery(
+    sessions: Sessions, monkeypatch
+) -> None:
+    now = datetime(2026, 11, 25, 12, tzinfo=UTC)
+
+    async def clock(db):
+        return now
+
+    monkeypatch.setattr(
+        broadcast,
+        "queue",
+        SimpleNamespace(
+            database_now=clock,
+            enqueue=queue.enqueue,
+        ),
+    )
+    async with sessions.begin() as db:
+        actor = await owner(db)
+        db.add_all(
+            [
+                User(telegram_id=CHAT),
+                User(telegram_id=CHAT + 1),
+                User(telegram_id=CHAT + 2, status="blocked"),
+            ]
+        )
+        await db.flush()
+        ids = []
+        for index in range(2):
+            campaign = await broadcast.schedule(
+                db,
+                segment="all",
+                value=None,
+                run_at=now,
+                body="Fixture broadcast",
+                request_key=f"campaign-{index}",
+                actor=actor,
+            )
+            ids.append(campaign.id)
+            await broadcast.prepare(db, Job(payload={"broadcast_id": campaign.id}))
+
+    async def claim():
+        async with sessions.begin() as db:
+            return await broadcast.reserve(db)
+
+    deliveries = await asyncio.gather(claim(), claim(), claim())
+    first = next(item for item in deliveries if item is not None)
+    assert sum(item is not None for item in deliveries) == 1
+    assert first.campaign_id == ids[0]
+    async with sessions.begin() as db:
+        await broadcast.complete(db, first, "sent")
+
+    now += broadcast.GLOBAL_INTERVAL
+    second = await claim()
+    assert second is not None and second.user_id != first.user_id
+    now += broadcast.GLOBAL_INTERVAL
+    assert await claim() is None
+    async with sessions.begin() as db:
+        await broadcast.complete(db, second, "retry", retry_after=3)
+        await broadcast.cancel(db, ids[1], actor)
+    now += timedelta(seconds=2)
+    assert await claim() is None
+    now += timedelta(seconds=2)
+    retry = await claim()
+    assert retry is not None and retry.user_id == second.user_id and retry.attempt == 2
+    now += broadcast.LEASE + timedelta(seconds=1)
+    assert await claim() is None
+    async with sessions() as db:
+        stalled = await db.get_one(BroadcastTarget, (first.campaign_id, second.user_id))
+        assert stalled.status == "uncertain"
+        assert await db.scalar(select(func.count(BroadcastTarget.user_id))) == 4
+        assert (await db.get_one(Broadcast, ids[0])).status == "completed"
+        assert (await db.get_one(Broadcast, ids[1])).status == "cancelled"

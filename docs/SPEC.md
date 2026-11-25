@@ -271,6 +271,14 @@ Phase 0 exposes process liveness at `/healthz`. `/readyz` returns `200` when a
 PostgreSQL `SELECT 1` succeeds and `503` when PostgreSQL is unset or unavailable.
 The health responses include a generated `X-Request-ID` for request correlation.
 
+Phase 9 records latency and panel state through read-only probes. Automatic
+maintenance follows repeated failures across the enabled sales panels.
+The operations page reports remote client drift in expiry, traffic and
+enabled state, alongside wallet reconciliation. Encrypted backup archives
+include the receipts stored in PostgreSQL. An optional secondary directory
+receives a second encrypted copy. The restore command verifies the archive
+before restoring into an empty database in one transaction.
+
 ## 16. Deployment & distribution
 **Principle:** simple, compact, one command. No scattered files, no manual steps.
 

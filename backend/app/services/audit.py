@@ -60,6 +60,7 @@ async def log(
     state = after.get("status") if isinstance(after, dict) else None
     if (
         action == "wallet.reconcile"
+        or action in {"panel.health", "panel.reconcile", "maintenance.automatic"}
         or (action == "payment.transition" and state == "receipt_submitted")
         or (action == "order.transition" and state == "failed")
     ):

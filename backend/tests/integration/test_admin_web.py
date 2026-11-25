@@ -19,7 +19,7 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Admin, AdminRecoveryCode, BankCard, Payment, Role, User, WalletEntry
 from app.payments.receipts import sanitize
-from app.services import admin_auth, checkout, payment_admins
+from app.services import admin_auth, audit, checkout, payment_admins, support
 from app.services.bot_content import Audience, load_menu
 from app.services.seed import seed
 from tests.integration.test_bot_runtime import settings
@@ -82,6 +82,12 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
         )
         db.add_all([owner, user, card])
         await db.flush()
+        await support.post(
+            db,
+            body="Synthetic support thread",
+            request_key="fixture-thread",
+            actor=audit.Actor("user", user.id),
+        )
         db.add(AdminRecoveryCode(admin_id=owner.id, code_hash=admin_auth.digest(recovery)))
         now = await queue.database_now(db)
         payment = Payment(

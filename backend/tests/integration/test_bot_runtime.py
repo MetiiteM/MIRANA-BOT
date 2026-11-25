@@ -293,7 +293,7 @@ async def test_text_updates_and_html_escaping(sessions: Sessions) -> None:
     assert "&lt;Example&gt;" in stub.screens[-1].text
     callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
     await feed(runtime, callback_payload(4, callback_for(menu, defaults.MENU[5][2])))
-    assert stub.screens[-1].text == defaults.TEXTS["support"]["fa"]
+    assert stub.screens[-1].text == defaults.TEXTS["support_home"]["fa"]
     back = callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
     await feed(runtime, callback_payload(5, back))
     assert stub.screens[-1].text == defaults.TEXTS["main_menu"]["fa"]
@@ -306,7 +306,7 @@ async def test_support_and_repeated_back_edit_one_message(sessions: Sessions) ->
     await feed(runtime, callback_payload(2, support))
     screen = stub.screens[-1]
     assert isinstance(screen, EditMessageText) and screen.message_id == 100
-    assert screen.text == defaults.TEXTS["support"]["fa"]
+    assert screen.text == defaults.TEXTS["support_home"]["fa"]
     back = callback_for(screen, defaults.TEXTS["back"]["fa"])
     for update_id in (3, 4, 5):
         await feed(runtime, callback_payload(update_id, back))

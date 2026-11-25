@@ -192,3 +192,15 @@
 - Return the authenticator QR modules in the private setup response and render
   them in the browser. Keep the provisioning secret out of URLs and retain the
   existing content security policy.
+
+## Phase 9 operations
+
+- Persist the automatic maintenance flag separately from the manual flag.
+  A panel is down after three failed probes and recovered after two
+  successful probes. The automatic flag depends on the enabled sales locations.
+- Reserve broadcast attempts in PostgreSQL before delivery. The shared clock
+  limits global sends and per-user attempt history limits chat sends. Retry
+  confirmed rate limits. Record interrupted sends as uncertain.
+- Encrypt the PostgreSQL custom-format stream with authenticated encryption.
+  Validate it into a private temporary directory before calling pg_restore.
+  Archive retention and live receipt image retention are independent.

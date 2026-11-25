@@ -1,9 +1,10 @@
 import { QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
-import { Activity, CircleDollarSign, ClipboardList, CreditCard, LayoutDashboard, ListTree, LogOut, MapPin, Menu, Moon, Package, ReceiptText, Server, Settings2, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react"
+import { Activity, CircleDollarSign, ClipboardList, CreditCard, HardDrive, LayoutDashboard, LifeBuoy, ListTree, LogOut, MapPin, Megaphone, Menu, Moon, Package, ReceiptText, Server, Settings2, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react"
 import { StrictMode, useEffect, useState, type ComponentType } from "react"
 import { createRoot } from "react-dom/client"
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
 import "@fontsource-variable/vazirmatn"
+import { Backups, Broadcasts, OperationsCenter, Tickets } from "./AdminOperations"
 import { api, ApiError, currentSession, path, read, rememberSession, type Session } from "./api/client"
 import { Brand, can, LoginPage, SecureProvider, sessionKey, SessionProvider } from "./auth"
 import { BotBuilder } from "./BotBuilder"
@@ -42,6 +43,7 @@ const groups: { title: string; links: Destination[] }[] = [
     { href: "/services", title: "سرویس‌ها", permissions: ["services.read"], icon: Server, View: Services },
     { href: "/payments", title: "پرداخت‌ها و رسیدها", permissions: ["payments.read"], icon: ReceiptText, View: Payments },
     { href: "/users", title: "کاربران", permissions: ["users.read"], icon: UsersRound, View: Users },
+    { href: "/tickets", title: "تیکت‌های پشتیبانی", permissions: ["support.write"], icon: LifeBuoy, View: Tickets },
   ] },
   { title: "مدیریت ربات", links: [
     { href: "/plans", title: "پلن‌ها", permissions: ["catalog.read", "catalog.write"], icon: Package, View: Plans },
@@ -50,8 +52,11 @@ const groups: { title: string; links: Destination[] }[] = [
     { href: "/builder", title: "منوساز ربات", permissions: ["menus.read", "menus.write"], icon: ListTree, View: BotBuilder },
     { href: "/settings", title: "تنظیمات ربات", permissions: ["settings.read"], icon: Settings2, View: Settings },
     { href: "/cards", title: "کارت‌های بانکی", permissions: ["cards.read"], icon: CreditCard, View: Cards },
+    { href: "/broadcasts", title: "ارسال گروهی", permissions: ["broadcasts.read"], icon: Megaphone, View: Broadcasts },
   ] },
   { title: "سیستم", links: [
+    { href: "/operations", title: "وضعیت عملیات", permissions: ["dashboard.read", "jobs.read"], icon: Activity, View: OperationsCenter },
+    { href: "/backups", title: "نسخه‌های پشتیبان", permissions: ["backups.read"], icon: HardDrive, View: Backups },
     { href: "/jobs", title: "صف کارها", permissions: ["jobs.read"], icon: Activity, View: Jobs },
     { href: "/audit", title: "گزارش تغییرات", permissions: ["audit.read"], icon: CircleDollarSign, View: Audit },
     { href: "/admins", title: "مدیران", permissions: ["admins.read"], icon: UserCog, View: Admins },
@@ -94,6 +99,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
     stream.addEventListener("alert", () => {
       void queryClient.invalidateQueries({ queryKey: ["jobs"] })
       void queryClient.invalidateQueries({ queryKey: ["dashboard"] })
+      void queryClient.invalidateQueries({ queryKey: ["operations"] })
     })
     return () => stream.close()
   }, [watchEvents])

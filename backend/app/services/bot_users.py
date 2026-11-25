@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,7 +29,11 @@ async def upsert_user(
     username: str | None,
     default_language: defaults.Language,
 ) -> BotUser:
-    identity = {"name": name[:256], "username": username[:64] if username else None}
+    identity = {
+        "name": name[:256],
+        "username": username[:64] if username else None,
+        "last_seen_at": func.clock_timestamp(),
+    }
     statement = insert(User).values(telegram_id=telegram_id, lang=default_language, **identity)
     stored = (
         await session.execute(

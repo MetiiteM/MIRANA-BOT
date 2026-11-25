@@ -12,6 +12,7 @@ from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, Messa
 from app.bot.commerce import CommerceView
 from app.bot.middleware import notify, private_message
 from app.bot.payments import PaymentView, ReceiptInput, accept_receipt
+from app.bot.support import SupportInput, SupportView
 from app.bot.views import BotContext, BotViews
 from app.core.errors import CommerceError, IdempotencyConflict, TrialCooldown
 from app.core.logging import correlation_id
@@ -65,6 +66,11 @@ async def _wallet(message: Message, ctx: BotContext, views: BotViews, state: FSM
     await PaymentView(message, ctx, views, state).callback("h")
 
 
+@action("support")
+async def _support(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
+    await SupportView(message, ctx, views, state).home()
+
+
 @action("language")
 async def _language(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
     await state.set_state(LanguageChoice.selecting)
@@ -114,11 +120,23 @@ def create_router() -> Router:
     ) -> None:
         await PaymentView(message, ctx, views, state).callback("k:0")
 
+    @router.message(Command("support"))
+    async def support_command(
+        message: Message, ctx: BotContext, views: BotViews, state: FSMContext
+    ) -> None:
+        await _support(message, ctx, views, state)
+
     @router.message(ReceiptInput.waiting, F.photo | F.document)
     async def receipt(
         message: Message, ctx: BotContext, views: BotViews, state: FSMContext
     ) -> None:
         await accept_receipt(message, ctx, views, state)
+
+    @router.message(SupportInput.waiting)
+    async def support_message(
+        message: Message, ctx: BotContext, views: BotViews, state: FSMContext
+    ) -> None:
+        await SupportView(message, ctx, views, state).submit()
 
     @router.callback_query()
     async def callback(
@@ -171,6 +189,12 @@ async def handle_callback(
     if target is None:
         await _unavailable(query, ctx, views)
         return
+    if target.kind == "s":
+        await query.answer()
+        await SupportView(message, ctx, views, state).callback(target.value)
+        return
+    if await state.get_state() == SupportInput.waiting.state:
+        await state.clear()
     if target.kind == "l":
         if await state.get_state() != LanguageChoice.selecting.state:
             await _unavailable(query, ctx, views)

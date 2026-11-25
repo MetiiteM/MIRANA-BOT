@@ -11,7 +11,7 @@ type Node = Model<"MenuOut">
 type Kind = Model<"MenuValue">["type"]
 type Language = "fa" | "en"
 const kinds: Record<Kind, string> = { submenu: "زیرمنو", page: "صفحهٔ متنی", url: "پیوند", action: "عملیات ربات", webapp: "وب‌اپ تلگرام" }
-const actions = { buy: "خرید اشتراک", my_services: "سرویس‌های من", wallet: "کیف پول", profile: "پروفایل", language: "زبان", trial: "اشتراک آزمایشی" }
+const actions = { buy: "خرید اشتراک", my_services: "سرویس‌های من", wallet: "کیف پول", profile: "پروفایل", language: "زبان", trial: "اشتراک آزمایشی", support: "پشتیبانی" }
 const name = (node: Node, lang: Language = "fa") => node.labels?.[lang] || node.labels?.fa || node.key
 export function reordered(ids: number[], from: number, to: number) {
   const start = ids.indexOf(from)

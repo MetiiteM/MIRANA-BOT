@@ -159,6 +159,7 @@ class Payment(IdentityMixin, CreatedMixin, Base):
     captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("admins.id"))
     decision_reason: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Receipt(IdentityMixin, CreatedMixin, Base):

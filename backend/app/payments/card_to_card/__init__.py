@@ -38,6 +38,8 @@ async def transition(
     if target not in _TRANSITIONS.get(previous, set()):
         raise PaymentError("The payment cannot move to this state.")
     payment.status = target
+    if target in {"approved", "auto_approved", "rejected"}:
+        payment.decided_at = await queue.database_now(session)
     await audit.log(
         session,
         actor=actor,

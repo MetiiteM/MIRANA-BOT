@@ -34,16 +34,16 @@ async def reconcile(session: AsyncSession, job: Job) -> None:
         .having(User.balance_cached != func.coalesce(func.sum(WalletEntry.delta), 0))
     ).subquery()
     count = await session.scalar(select(func.count()).select_from(mismatches))
-    if not count:
-        return
     await audit.log(
         session,
         actor=audit.SYSTEM,
         action="wallet.reconcile",
         entity="wallet_ledger",
         entity_id=job.id,
-        after={"mismatch_count": count},
+        after={"mismatch_count": count or 0},
     )
+    if not count:
+        return
     chat_ids = await SettingsStore().get(session, defaults.ALERT_CHAT_IDS)
     for chat_id in set(chat_ids):
         await queue.enqueue(

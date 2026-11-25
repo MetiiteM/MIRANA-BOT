@@ -169,6 +169,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
       ["plans", "پلن‌ها"], ["locations", "موقعیت‌ها"], ["panels", "پنل‌های اتصال"],
       ["settings", "تنظیمات ربات"], ["cards", "کارت‌های بانکی"], ["jobs", "صف کارها"],
       ["audit", "گزارش تغییرات"], ["admins", "مدیران"], ["roles", "نقش‌ها و دسترسی‌ها"],
+      ["broadcasts", "ارسال گروهی"], ["backups", "نسخه‌های پشتیبان"],
     ] as const
     for (const [resource, title] of routes) {
       const data = page.waitForResponse(value => new URL(value.url()).pathname === `/api/admin/${resource}`)
@@ -176,6 +177,23 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
       expect((await data).status()).toBe(200)
       await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible()
     }
+  })
+  await test.step("operations reports and ticket reply", async () => {
+    await page.getByRole("link", { name: "وضعیت عملیات", exact: true }).click()
+    await expect(page.getByRole("heading", { name: "پایش پنل‌ها" })).toBeVisible()
+    await capture(page, "operations-desktop")
+    await page.getByRole("link", { name: "تیکت‌های پشتیبانی", exact: true }).click()
+    await page.getByRole("button", { name: "گفت‌وگو" }).click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog.getByText("Synthetic support thread")).toBeVisible()
+    await dialog.getByLabel("پاسخ به کاربر").fill("Synthetic reply from the admin panel")
+    await dialog.getByRole("button", { name: "ارسال پاسخ" }).click()
+    await expect(dialog.getByText("Synthetic reply from the admin panel")).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+    await capture(page, "support-thread-mobile")
+    await dialog.getByRole("button", { name: "بستن", exact: true }).click()
+    await page.setViewportSize({ width: 1440, height: 900 })
   })
 
   await test.step("re-authenticate, enroll a Passkey, and sign in with it", async () => {
