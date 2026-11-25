@@ -1,5 +1,17 @@
 # Decisions
 
+## Mirana Telegram menu template
+
+- Each menu button can share the preceding row if it contains one button.
+  Both the bot and web preview group siblings by saved order and then
+  apply visibility. Hiding a button keeps a visible sibling on its row.
+- Migration `0009_menu_layout` installs the template order on menus with
+  the original root sibling order and sort positions. It refreshes text
+  values that still match the old stock copy and have no editor recorded.
+- Subscription links up to Telegram's copy-button limit can be copied
+  directly. Longer links open a text screen. The QR opens separately and
+  has a close button so the user's service screen stays in the chat.
+
 ## Phase 7
 
 - Web authentication uses the same Argon2id credentials and TOTP counter as

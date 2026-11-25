@@ -10,7 +10,8 @@ from app.api.admin.deps import DB, require, signed_in
 from app.api.admin.query import PathId, Slice, page
 from app.models import BotText, MenuLabel, MenuNode
 from app.schemas import admin as schema
-from app.services import admin_auth, admin_content
+from app.services import admin_auth, admin_content, defaults
+from app.services.settings import SettingsStore
 
 router = APIRouter(dependencies=[Depends(signed_in)])
 SettingsRead = Annotated[admin_auth.Current, Depends(require("settings.read"))]
@@ -65,8 +66,16 @@ async def _with_labels(db: AsyncSession, nodes: Sequence[MenuNode]) -> list[sche
     all_labels: dict[int, dict[str, str]] = defaultdict(dict)
     for label in await db.scalars(select(MenuLabel).where(MenuLabel.node_id.in_(ids))):
         all_labels[label.node_id][label.lang] = label.label
+    trial_available = any(node.action_ref == "trial" for node in nodes) and (
+        await SettingsStore().get(db, defaults.TRIAL_PLAN_ID) is not None
+    )
     return [
-        schema.MenuOut.model_validate(node).model_copy(update={"labels": all_labels[node.id]})
+        schema.MenuOut.model_validate(node).model_copy(
+            update={
+                "labels": all_labels[node.id],
+                "available": node.action_ref != "trial" or trial_available,
+            }
+        )
         for node in nodes
     ]
 

@@ -232,7 +232,9 @@ td time { display: inline-block; }
 .chat-header { font-size: .88rem; display: flex; align-items: center; gap: 8px; color: var(--accent-ink); margin-bottom: 9px; }
 .chat-bubble { background: var(--surface); border-radius: 12px 12px 4px 12px; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-buttons { display: grid; gap: 4px; margin-top: 7px; }
+.chat-button-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
 .chat-buttons button { min-height: 44px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; color: var(--accent-ink); }
+.chat-button-row button { overflow-wrap: anywhere; }
 .chat-buttons button:hover { background: var(--surface-soft); }
 .preview-audience { padding: 0 15px 11px; }
 .text-preview { display: block; min-width: 140px; max-inline-size: 600px; white-space: pre-wrap; overflow-wrap: anywhere; }

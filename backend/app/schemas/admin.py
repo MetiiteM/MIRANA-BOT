@@ -282,6 +282,7 @@ class MenuValue(Input):
     url: Annotated[str, Field(max_length=2048)] | None = None
     labels: dict[Language, Name]
     sort: SmallInt = 0
+    same_row: bool | None = None
     enabled: bool = True
     visibility: Visibility = Field(default_factory=Visibility)
     icon: Annotated[str, Field(max_length=32)] | None = None
@@ -301,6 +302,8 @@ class MenuOut(Record):
     payload_json: dict[str, JsonValue]
     labels: dict[str, str] = Field(default_factory=dict)
     sort: int
+    same_row: bool
+    available: bool = True
     enabled: bool
     visibility_json: dict[str, JsonValue]
     icon: str | None

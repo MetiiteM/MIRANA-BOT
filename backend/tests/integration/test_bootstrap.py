@@ -51,6 +51,42 @@ async def test_seed_idempotent_preserves_operator_edits(sessions: Sessions) -> N
         assert await session.scalar(select(func.count()).select_from(AuditLog)) == 1
 
 
+async def test_menu_upgrade_refreshes_stock_layout_and_preserves_edited_copy(
+    sessions: Sessions,
+) -> None:
+    def migrate(connection: Connection, *, upgrade: bool) -> None:
+        config = Config(str(ROOT / "alembic.ini"), attributes={"connection": connection})
+        if upgrade:
+            command.upgrade(config, "0009_menu_layout")
+        else:
+            command.downgrade(config, "0008_operations")
+
+    async with sessions.begin() as session:
+        assert await seed(session)
+        text = await session.get_one(BotText, ("welcome", "en"))
+        text.value = "Operator welcome"
+    async with sessions.begin() as session:
+        connection = await session.connection()
+        await connection.run_sync(migrate, upgrade=False)
+        assert (await session.get_one(BotText, ("welcome", "fa"))).value == "خوش آمدید."
+        await connection.run_sync(migrate, upgrade=True)
+    async with sessions() as session:
+        children = await session.scalars(
+            select(MenuNode).where(MenuNode.parent_id.is_not(None)).order_by(MenuNode.sort)
+        )
+        assert [(child.key, child.same_row) for child in children][:5] == [
+            ("buy", False),
+            ("my_services", False),
+            ("wallet", True),
+            ("guide", False),
+            ("support", True),
+        ]
+        assert (await session.get_one(BotText, ("welcome", "fa"))).value == defaults.TEXTS[
+            "welcome"
+        ]["fa"]
+        assert (await session.get_one(BotText, ("welcome", "en"))).value == "Operator welcome"
+
+
 async def test_typed_settings_cache_observes_commits_and_rollbacks(sessions: Sessions) -> None:
     store, other = SettingsStore(), SettingsStore()
     definition = defaults.PAYMENT_WINDOW

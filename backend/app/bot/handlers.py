@@ -212,6 +212,8 @@ async def handle_callback(
         return
     if target.kind == "c":
         await query.answer()
+        if await state.get_state() == ReceiptInput.waiting.state:
+            await state.clear()
         if target.value == "h":
             await show_home(message, ctx, views)
         else:

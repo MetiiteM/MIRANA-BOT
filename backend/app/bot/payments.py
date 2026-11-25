@@ -230,6 +230,11 @@ class PaymentView:
             )
         await self.state.set_data({"payment_id": payment_id})
         await self.state.set_state(ReceiptInput.waiting)
+        back = (
+            await self.order_back(info.order_id)
+            if info.order_id is not None
+            else await self.action("back", "l:0")
+        )
         await self.send(
             "payment_instructions",
             {
@@ -241,7 +246,7 @@ class PaymentView:
                 "amount": await self.currency(info.amount),
                 "toman": await self.currency(info.amount, "toman"),
             },
-            [await self.action("back", "l:0")],
+            [back],
         )
 
     async def begin_payment(self, command: str, target: int, key: str) -> None:
@@ -279,9 +284,19 @@ class PaymentView:
             },
             [
                 await self.action("confirm", f"p:{compact_id(order.id)}"),
-                await self.views.back_button(self.message, self.ctx),
+                await self.order_back(order.id),
             ],
         )
+
+    async def order_back(self, order_id: int) -> list[InlineKeyboardButton]:
+        return [
+            InlineKeyboardButton(
+                text=clip_text(await self.text("back"), 64),
+                callback_data=self.views.sign(
+                    self.message, self.ctx, "c", f"o:{compact_id(order_id)}"
+                ),
+            )
+        ]
 
     async def review_action(self, command: str, payment_id: int, reason: str | None) -> None:
         if command in {"y", "n"}:

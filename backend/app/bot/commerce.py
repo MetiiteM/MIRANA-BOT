@@ -2,7 +2,9 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from secrets import token_urlsafe
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from sqlalchemy import select
 
 from app.bot.payments import payment_button
 from app.bot.service_media import compact_id, gibibytes, jalali_date, qr_photo
@@ -101,6 +103,7 @@ class CommerceView:
                     {
                         "name": offer.name,
                         "days": offer.days,
+                        "quota": await self.quota(offer.traffic_bytes),
                         "price": await self.price(offer.price, currency),
                     },
                 )
@@ -156,8 +159,24 @@ class CommerceView:
                     self.message, self.ctx, self.views, await self.text(label), command
                 )
                 rows.append([button])
-        rows.append(await self.action("back", "h"))
+        back = "h"
+        if order.kind in _KINDS.values() and order.service_id is not None:
+            back = f"s:{compact_id(order.service_id)}"
+        elif order.kind == orders.OrderKind.NEW and not order.is_trial:
+            back = f"p:{compact_id(offer.plan_id)}:0"
+        rows.append(await self.action("back", back))
         await self.send(key, values, rows)
+
+    async def show_quote(self, order_id: int) -> None:
+        async with self.views.sessions() as session:
+            user = await catalog.user_for(session, self.telegram_id)
+            order = await session.scalar(
+                select(Order).where(Order.id == order_id, Order.user_id == user.id)
+            )
+            currency = await SettingsStore().get(session, defaults.CURRENCY_DISPLAY)
+        if order is None:
+            raise CommerceError("The order is unavailable.")
+        await self.quote(order, currency)
 
     async def services(self, page: int = 0) -> None:
         async with self.views.sessions() as session:
@@ -168,7 +187,7 @@ class CommerceView:
             label = await self.text(
                 "service_name", {"id": service.id, "plan": await self.plan_name(service)}
             )
-            rows.append([self.button(label, f"s:{compact_id(service.id)}")])
+            rows.append([self.button(label, f"s:{compact_id(service.id)}:{page}")])
         rows.extend(await self.page_rows(page, len(items) > _PAGE, lambda index: f"v:{index}"))
         rows.append(await self.action("back", "h"))
         await self.send("services_list" if items or page else "services_empty", rows=rows)
@@ -177,21 +196,30 @@ class CommerceView:
         name = service.plan_snapshot.get("name")
         return name if isinstance(name, str) else await self.text("subscription")
 
-    async def show_service(self, service_id: int, command: str) -> None:
+    async def show_service(self, service_id: int, command: str, page: int = 0) -> None:
         async with self.views.sessions() as session:
             user = await catalog.user_for(session, self.telegram_id)
             service = await orders.owned_service(session, user.id, service_id)
         ref = compact_id(service_id)
         url = subscriptions.subscription_url(service, self.views.cipher)
+        if command == "u":
+            if not url:
+                raise CommerceError("The subscription link is unavailable.")
+            await self.send(
+                "subscription_link",
+                {"url": url},
+                [await self.action("back", f"s:{ref}:{page}")],
+            )
+            return
         if command == "q":
             if not url:
                 raise CommerceError("The subscription link is unavailable.")
             await self.message.answer_photo(
                 await qr_photo(url),
-                caption=url,
+                caption=url if len(url.encode("utf-16-le")) <= 2048 else None,
                 parse_mode=None,
                 reply_markup=InlineKeyboardMarkup(
-                    inline_keyboard=[await self.action("back", f"s:{ref}")]
+                    inline_keyboard=[await self.action("close_qr", "z")]
                 ),
             )
             return
@@ -203,13 +231,21 @@ class CommerceView:
                 {"id": service_id},
                 [
                     await self.action("confirm", f"d:{ref}:{token_urlsafe(6)}"),
-                    await self.action("back", f"s:{ref}"),
+                    await self.action("back", f"s:{ref}:{page}"),
                 ],
             )
             return
         rows = []
         if url:
-            rows.append(await self.action("show_qr", f"q:{ref}"))
+            connection = await self.action("show_qr", f"q:{ref}")
+            if len(url.encode("utf-16-le")) <= 512:
+                link = InlineKeyboardButton(
+                    text=clip_text(await self.text("copy_subscription"), 64),
+                    copy_text=CopyTextButton(text=url),
+                )
+            else:
+                (link,) = await self.action("show_subscription", f"u:{ref}:{page}")
+            rows.append([link, *connection])
         expiry = service.expires_at
         status = service.status
         if service.deletion_requested:
@@ -217,15 +253,21 @@ class CommerceView:
         elif status == "active" and expiry is not None and expiry <= datetime.now(UTC):
             status = "expired"
         if status in {"active", "expired"} and service.location_id and expiry:
-            rows.append(await self.action("operation_renew", f"r:{ref}:{token_urlsafe(6)}"))
-            rows.append(await self.action("operation_add_days", f"a:{ref}:{token_urlsafe(6)}"))
+            renew = await self.action("operation_renew", f"r:{ref}:{token_urlsafe(6)}")
             if service.traffic_total:
-                rows.append(
+                renew.extend(
                     await self.action("operation_add_traffic", f"g:{ref}:{token_urlsafe(6)}")
                 )
+            rows.append(renew)
+            rows.append(await self.action("operation_add_days", f"a:{ref}:{token_urlsafe(6)}"))
         if service.client_ref_enc and not service.deletion_requested:
-            rows.append(await self.action("delete_service", f"x:{ref}"))
-        rows.append(await self.action("back", "v:0"))
+            rows.append(await self.action("delete_service", f"x:{ref}:{page}"))
+        rows.append(await self.action("back", f"v:{page}"))
+        remaining = (
+            None
+            if service.traffic_total is None
+            else max(0, service.traffic_total - service.traffic_used_cached)
+        )
         await self.send(
             "service_summary",
             {
@@ -236,9 +278,29 @@ class CommerceView:
                 "expires": jalali_date(expiry) if expiry else await self.text("unlimited"),
                 "used": await self.quota(service.traffic_used_cached),
                 "total": await self.quota(service.traffic_total),
+                "remaining": await self.quota(remaining),
             },
             rows,
         )
+
+    async def close_qr(self) -> None:
+        message = self.message
+        if (
+            not message.photo
+            or not message.bot
+            or not message.from_user
+            or message.from_user.id != message.bot.id
+        ):
+            return
+        try:
+            await message.delete()
+        except TelegramBadRequest as error:
+            reason = error.message.casefold()
+            if "message to delete not found" in reason:
+                return
+            if "message can't be deleted" not in reason:
+                raise
+            await message.edit_reply_markup(reply_markup=None)
 
     async def trial(self) -> None:
         async with self.views.sessions() as session:
@@ -283,8 +345,12 @@ class CommerceView:
             await self.plans(int(args[1]), plan_id=_id(args[0]))
         elif command == "v" and len(args) == 1:
             await self.services(int(args[0]))
-        elif command in {"s", "q", "x"} and len(args) == 1:
-            await self.show_service(_id(args[0]), command)
+        elif command in {"s", "q", "u", "x"} and 1 <= len(args) <= 2:
+            await self.show_service(_id(args[0]), command, int(args[1]) if len(args) == 2 else 0)
+        elif command == "z" and not args:
+            await self.close_qr()
+        elif command == "o" and len(args) == 1:
+            await self.show_quote(_id(args[0]))
         elif command == "d" and len(args) == 2:
             service_id = _id(args[0])
             async with self.views.sessions.begin() as session:

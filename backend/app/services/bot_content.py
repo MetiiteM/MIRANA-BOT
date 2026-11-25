@@ -105,9 +105,15 @@ class MenuItem:
     visibility: Visibility | None
     enabled: bool
     labels: dict[str, str] = field(default_factory=dict)
+    same_row: bool = False
+    icon: str | None = None
 
     def label(self, language: defaults.Language) -> str:
         return clip_text(self.labels.get(language) or self.labels.get("fa") or "", 64)
+
+    def button_label(self, language: defaults.Language) -> str:
+        label = self.label(language)
+        return clip_text(f"{self.icon} {label}", 64) if self.icon and label else label
 
     def page_key(self) -> str | None:
         candidate = self.payload.get("text_key")
@@ -168,6 +174,17 @@ class MenuTree:
             if node.parent_id == parent_id and self.resolve(node.id, audience) is not None
         ]
 
+    def button_rows(self, parent_id: int) -> list[list[MenuItem]]:
+        rows: list[list[MenuItem]] = []
+        for node in self.items.values():
+            if node.parent_id != parent_id:
+                continue
+            if node.same_row and rows and len(rows[-1]) == 1:
+                rows[-1].append(node)
+            else:
+                rows.append([node])
+        return rows
+
 
 async def load_menu(session: AsyncSession) -> MenuTree:
     result = await session.execute(
@@ -195,6 +212,8 @@ async def load_menu(session: AsyncSession) -> MenuTree:
                 node.payload_json,
                 rules,
                 node.enabled,
+                same_row=node.same_row,
+                icon=node.icon,
             )
             if node.key == "main":
                 root_id = node.id

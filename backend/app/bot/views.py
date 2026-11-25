@@ -121,35 +121,44 @@ class BotViews:
         welcome: bool = False,
     ) -> None:
         rows = []
-        for child in tree.children(node.id, ctx.audience):
-            label = child.label(ctx.user.language)
-            if not label:
-                continue
-            if child.action == "trial":
-                async with self.sessions() as session:
-                    if await SettingsStore().get(session, defaults.TRIAL_PLAN_ID) is None:
+        visible = {child.id for child in tree.children(node.id, ctx.audience)}
+        trial_available: bool | None = None
+        for group in tree.button_rows(node.id):
+            buttons = []
+            for child in group:
+                label = child.button_label(ctx.user.language)
+                if child.id not in visible or not label:
+                    continue
+                if child.action == "trial":
+                    if trial_available is None:
+                        async with self.sessions() as session:
+                            trial_available = (
+                                await SettingsStore().get(session, defaults.TRIAL_PLAN_ID)
+                                is not None
+                            )
+                    if not trial_available:
                         continue
-            if child.kind == "url":
-                url = child.url()
-                if url:
-                    rows.append([InlineKeyboardButton(text=label, url=url)])
-            elif (
-                child.kind == "submenu"
-                or (child.kind == "page" and child.page_key())
-                or (child.kind == "action" and child.action in actions)
-            ):
-                rows.append(
-                    [
+                if child.kind == "url":
+                    url = child.url()
+                    if url:
+                        buttons.append(InlineKeyboardButton(text=label, url=url))
+                elif (
+                    child.kind == "submenu"
+                    or (child.kind == "page" and child.page_key())
+                    or (child.kind == "action" and child.action in actions)
+                ):
+                    buttons.append(
                         InlineKeyboardButton(
                             text=label, callback_data=self.sign(message, ctx, "m", str(child.id))
                         )
-                    ]
-                )
+                    )
+            if buttons:
+                rows.append(buttons)
         if node.parent_id is not None:
             rows.append(await self.back_button(message, ctx, node.parent_id))
         if welcome:
             await self.send(message, ctx, "welcome", {"name": ctx.user.name}, rows)
-        elif not node.label(ctx.user.language):
+        elif node.parent_id is None or not node.label(ctx.user.language):
             await self.send(message, ctx, "main_menu", rows=rows)
         else:
             await self.present(message, ctx, node.label(ctx.user.language), rows)

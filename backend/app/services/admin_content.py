@@ -148,6 +148,8 @@ async def save_menu(
     ):
         raise InvalidOperation("Move this submenu's children first.")
     fields = data.model_dump(exclude={"labels", "visibility", "text_key", "url"})
+    if data.same_row is None:
+        fields.pop("same_row")
     fields["payload_json"] = _node_payload(data)
     fields["visibility_json"] = data.visibility.model_dump(mode="json")
     if current is None:
@@ -167,7 +169,7 @@ async def save_menu(
         action="menu.update" if node_id else "menu.create",
         entity="menu_node",
         entity_id=current.id,
-        after={"key": current.key, "parent_id": current.parent_id},
+        after={"key": current.key, "parent_id": current.parent_id, "same_row": current.same_row},
     )
     return current
 

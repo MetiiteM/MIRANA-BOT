@@ -10,6 +10,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.methods import (
     AnswerCallbackQuery,
+    DeleteMessage,
     EditMessageReplyMarkup,
     EditMessageText,
     GetChatMember,
@@ -55,6 +56,7 @@ class StubTelegram(BaseSession):
         self.unchanged = 0
         self._edits: dict[tuple[int | str | None, int | None], EditMessageText] = {}
         self._retired: set[tuple[int | str | None, int | None]] = set()
+        self._deleted: set[tuple[int | str, int]] = set()
 
     async def make_request(
         self, bot: Bot, method: TelegramMethod[Any], timeout: int | None = None
@@ -84,6 +86,12 @@ class StubTelegram(BaseSession):
                 raise TelegramBadRequest(method=method, message="synthetic-private-error")
             return Message.model_validate({"message_id": 100, "date": 1760000000, "chat": _CHAT})
         if isinstance(method, AnswerCallbackQuery):
+            return True
+        if isinstance(method, DeleteMessage):
+            target = (method.chat_id, method.message_id)
+            if target in self._deleted:
+                raise TelegramBadRequest(method=method, message="Message to delete not found")
+            self._deleted.add(target)
             return True
         if isinstance(method, GetChatMember):
             user = TelegramUser.model_validate(_SENDER)
@@ -190,7 +198,13 @@ async def test_live_edit_of_menu_labels_order_visibility_and_old_callback(
     runtime, stub, _ = await init_bot(sessions)
     await feed(runtime, command_payload(1))
     first = stub.sends[-1]
-    old_wallet = callback_for(first, defaults.MENU[2][2])
+    old_wallet = callback_for(first, "کیف پول")
+    assert isinstance(first.reply_markup, InlineKeyboardMarkup)
+    assert [[button.text for button in row] for row in first.reply_markup.inline_keyboard][:3] == [
+        ["خرید اشتراک"],
+        ["سرویس‌های من", "کیف پول"],
+        ["راهنمای اتصال", "پشتیبانی"],
+    ]
     assert stub.correlation[-1]
 
     async with sessions.begin() as session:
@@ -210,7 +224,8 @@ async def test_live_edit_of_menu_labels_order_visibility_and_old_callback(
     menu = stub.sends[-1].reply_markup
     assert isinstance(menu, InlineKeyboardMarkup)
     assert menu.inline_keyboard[0][0].text == "Edited item"
-    assert all(button.text != defaults.MENU[2][2] for row in menu.inline_keyboard for button in row)
+    assert [button.text for button in menu.inline_keyboard[2]] == ["سرویس‌های من"]
+    assert [button.text for button in menu.inline_keyboard[3]] == ["راهنمای اتصال", "پشتیبانی"]
     before = len(stub.sends)
     await feed(runtime, callback_payload(3, old_wallet))
     assert len(stub.sends) == before
@@ -223,7 +238,7 @@ async def test_live_edit_of_menu_labels_order_visibility_and_old_callback(
 async def test_language_choice_survives_dispatcher_restart(sessions: Sessions) -> None:
     runtime, stub, config = await init_bot(sessions)
     await feed(runtime, command_payload(1))
-    language_button = callback_for(stub.sends[-1], defaults.MENU[4][2])
+    language_button = callback_for(stub.sends[-1], "زبان")
     await feed(runtime, callback_payload(2, language_button))
     english = callback_for(stub.screens[-1], "English")
     key = StorageKey(bot_id=runtime.bot.id, chat_id=_CHAT["id"], user_id=_SENDER["id"])
@@ -289,10 +304,10 @@ async def test_text_updates_and_html_escaping(sessions: Sessions) -> None:
     await feed(runtime, command_payload(2))
     assert stub.sends[-1].text == "Edited &lt;script&gt;&lt;Example&gt;&lt;/script&gt;"
     menu = stub.sends[-1]
-    await feed(runtime, callback_payload(3, callback_for(menu, defaults.MENU[3][2])))
+    await feed(runtime, callback_payload(3, callback_for(menu, "پروفایل من")))
     assert "&lt;Example&gt;" in stub.screens[-1].text
     callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
-    await feed(runtime, callback_payload(4, callback_for(menu, defaults.MENU[5][2])))
+    await feed(runtime, callback_payload(4, callback_for(menu, "پشتیبانی")))
     assert stub.screens[-1].text == defaults.TEXTS["support_home"]["fa"]
     back = callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
     await feed(runtime, callback_payload(5, back))
@@ -302,7 +317,7 @@ async def test_text_updates_and_html_escaping(sessions: Sessions) -> None:
 async def test_support_and_repeated_back_edit_one_message(sessions: Sessions) -> None:
     runtime, stub, _ = await init_bot(sessions)
     await feed(runtime, command_payload(1))
-    support = callback_for(stub.sends[-1], defaults.MENU[5][2])
+    support = callback_for(stub.sends[-1], "پشتیبانی")
     await feed(runtime, callback_payload(2, support))
     screen = stub.screens[-1]
     assert isinstance(screen, EditMessageText) and screen.message_id == 100

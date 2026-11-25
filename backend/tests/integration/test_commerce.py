@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from aiogram.methods import EditMessageText, SendMessage, SendPhoto
+from aiogram.methods import DeleteMessage, EditMessageText, SendMessage, SendPhoto
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 from pydantic import SecretStr
 from sqlalchemy import func, select, update
@@ -115,12 +115,22 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     await feed(runtime, command_payload(1))
     home = stub.screens[-1]
     await feed(runtime, callback_payload(2, callback_for(home, "خرید اشتراک")))
+    plans = stub.screens[-1].reply_markup
+    assert isinstance(plans, InlineKeyboardMarkup)
+    assert "روز" in plans.inline_keyboard[0][0].text
+    assert "گیبی‌بایت" in plans.inline_keyboard[0][0].text
+    assert "تومان" in plans.inline_keyboard[0][0].text
     await feed(runtime, callback_payload(3, first_callback(stub.screens[-1])))
     location = first_callback(stub.screens[-1])
     await feed(runtime, callback_payload(4, location))
     await feed(runtime, callback_payload(5, location))
     assert stub.screens[-1].text == stub.screens[-2].text
     assert "در انتظار پرداخت" in stub.screens[-1].text
+    quote_back = callback_for(stub.screens[-1], "بازگشت")
+    await feed(runtime, callback_payload(10, quote_back))
+    assert "لوکیشن" in stub.screens[-1].text
+    await feed(runtime, callback_payload(11, quote_back))
+    assert len(stub.sends) == 1
     async with sessions.begin() as session:
         (order,) = list(await session.scalars(select(Order)))
         assert await orders.mark_dev_paid(session, order.id, config) == "paid"
@@ -144,7 +154,24 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     await feed(runtime, callback_payload(6, callback_for(home, "سرویس‌های من")))
     await feed(runtime, callback_payload(7, first_callback(stub.screens[-1])))
     detail = stub.screens[-1]
-    assert "مصرف" in detail.text and "فعال" in detail.text
+    assert "حجم باقی‌مانده" in detail.text and "فعال" in detail.text
+    keyboard = detail.reply_markup
+    assert isinstance(keyboard, InlineKeyboardMarkup)
+    copy, qr = keyboard.inline_keyboard[0]
+    assert copy.copy_text is not None and copy.copy_text.text.startswith(
+        "https://subscription.example.invalid/"
+    )
+    assert qr.callback_data is not None
+    await feed(runtime, callback_payload(12, qr.callback_data))
+    photo_screen = stub.requests[-1]
+    assert isinstance(photo_screen, SendPhoto)
+    assert isinstance(photo_screen.reply_markup, InlineKeyboardMarkup)
+    close = photo_screen.reply_markup.inline_keyboard[0][0].callback_data
+    assert close is not None
+    await feed(runtime, callback_payload(13, close, photo=True))
+    await feed(runtime, callback_payload(14, close, photo=True))
+    assert isinstance(stub.requests[-1], DeleteMessage)
+    assert len(stub.sends) == 1
     await feed(runtime, callback_payload(8, callback_for(detail, "حذف سرویس")))
     async with sessions() as session:
         service = await session.get(Service, service_id)

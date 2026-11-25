@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added the editable Mirana Telegram menu template with single and paired buttons in the admin preview.
+- Show plan duration, volume and price before checkout. Keep navigation in the current message and bring subscription link, QR, remaining data and renewal together.
+- Added reversible migration `0009_menu_layout` for the stock template. Existing menu order and text customizations are preserved.
 - Added panel monitoring, automatic maintenance, reconciliation reports and Telegram alerts.
 - Added scheduled segmented broadcasts with delivery reporting, pacing and cancellation.
 - Added Telegram and web support tickets, encrypted backups with a tested restore, and seven-day receipt image retention.

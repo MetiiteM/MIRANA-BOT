@@ -1599,6 +1599,13 @@ export interface components {
             };
             /** Sort */
             sort: number;
+            /** Same Row */
+            same_row: boolean;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
             /** Enabled */
             enabled: boolean;
             /** Visibility Json */
@@ -1641,6 +1648,8 @@ export interface components {
              * @default 0
              */
             sort: number;
+            /** Same Row */
+            same_row?: boolean | null;
             /**
              * Enabled
              * @default true

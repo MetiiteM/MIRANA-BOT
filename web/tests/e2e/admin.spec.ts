@@ -150,6 +150,28 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
 
   await test.step("change a menu label, reorder, and verify preview", async () => {
     await page.getByRole("link", { name: "منوساز ربات" }).click()
+    const preview = page.locator(".chat-buttons")
+    const walletRow = preview.locator(".chat-button-row").filter({ hasText: "کیف پول" })
+    await expect(walletRow.getByRole("button")).toHaveText(["سرویس‌های من", "کیف پول"])
+    await expect(preview.getByRole("button", { name: "اشتراک آزمایشی" })).toHaveCount(0)
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height })
+      await expect(walletRow.getByRole("button", { name: "کیف پول" })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await capture(page, `menu-template-${width}`)
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.getByRole("button", { name: "ویرایش کیف پول" }).click()
+    await page.getByLabel("چیدمان دکمه").selectOption("single")
+    await expect(walletRow.locator("button")).toHaveText(["کیف پول"])
+    await page.getByRole("button", { name: "ذخیره" }).click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(walletRow.getByRole("button")).toHaveText(["کیف پول"])
+    await page.getByRole("button", { name: "ویرایش کیف پول" }).click()
+    await page.getByLabel("چیدمان دکمه").selectOption("paired")
+    await page.getByRole("button", { name: "ذخیره" }).click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(walletRow.getByRole("button")).toHaveText(["سرویس‌های من", "کیف پول"])
     await page.getByRole("button", { name: "ویرایش خرید اشتراک" }).click()
     const name = "خرید از مرورگر آزمایشی"
     await page.getByLabel("برچسب فارسی").fill(name)

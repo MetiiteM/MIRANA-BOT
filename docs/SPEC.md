@@ -148,6 +148,12 @@ keeps the same message. When a button leads from a photo to a text screen, the
 bot removes the photo's inline keyboard before opening the text screen and
 keeps the photo in the chat. [Telegram message editing](https://core.telegram.org/bots/api#updating-messages)
 
+The Mirana template starts with Buy subscription, pairs My services with
+Wallet and Connection guide with Support, and shows the trial button only
+when a trial plan is configured. In Bot Builder, edit a button and choose
+whether it starts a row or shares the preceding row. Rows hold at most two
+buttons. The preview shows the current layout and visibility before publishing.
+
 Phase 4 resolves each catalog location to an enabled inbound. Service details
 show cached usage and the Jalali expiry date in Asia/Tehran. Subscription links
 and panel client references are encrypted at rest. Paid provisioning delivers
@@ -156,6 +162,12 @@ requires confirmation. Renewal, traffic and duration changes use server-side
 quotes. Trial availability depends on a configured, published trial plan and
 the member's cooldown. The worker syncs usage about every five minutes and
 queues expiry or traffic notifications with a signed renewal button.
+
+Plan buttons include the duration, data allowance and price. Back from the
+purchase quote returns to location selection. Back from the payment method
+screen returns to the quote. In the service screen, remaining data and the
+expiry appear above the subscription link, QR, renewal and available add-ons.
+The QR can be closed without opening a new copy of the service screen.
 
 ## 10. Payments
 **Provider abstraction:**

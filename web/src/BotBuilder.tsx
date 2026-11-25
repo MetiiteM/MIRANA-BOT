@@ -10,6 +10,7 @@ import { Button, Check, Dialog, Empty, ErrorNote, Field, Form, Input, Loading, P
 type Node = Model<"MenuOut">
 type Kind = Model<"MenuValue">["type"]
 type Language = "fa" | "en"
+type Draft = Pick<Node, "id" | "labels" | "enabled" | "same_row">
 const kinds: Record<Kind, string> = { submenu: "زیرمنو", page: "صفحهٔ متنی", url: "پیوند", action: "عملیات ربات", webapp: "وب‌اپ تلگرام" }
 const actions = { buy: "خرید اشتراک", my_services: "سرویس‌های من", wallet: "کیف پول", profile: "پروفایل", language: "زبان", trial: "اشتراک آزمایشی", support: "پشتیبانی" }
 const name = (node: Node, lang: Language = "fa") => node.labels?.[lang] || node.labels?.fa || node.key
@@ -41,7 +42,7 @@ function MenuBuilder({ write }: { write: boolean }) {
   const [parentId, setParent] = useState<number>()
   const [previewId, setPreview] = useState<number>()
   const [editor, edit] = useState<Node | "new">()
-  const [draft, setDraft] = useState<{ id: number; labels: Node["labels"]; enabled: boolean }>()
+  const [draft, setDraft] = useState<Draft>()
   const dragId = useRef<number | null>(null)
   const query = useQuery({ queryKey: ["menus"], queryFn: () => read(api.GET(path("/menus"))) })
   const nodes = query.data ?? []
@@ -60,7 +61,7 @@ function MenuBuilder({ write }: { write: boolean }) {
     setParent(id ?? undefined)
     setPreview(id ?? undefined)
   }
-  const previewNodes = draft ? nodes.map(node => node.id === draft.id ? { ...node, labels: draft.labels, enabled: draft.enabled } : node) : nodes
+  const previewNodes = draft ? nodes.map(node => node.id === draft.id ? { ...node, ...draft } : node) : nodes
   return <div className="builder-grid">
     <Section title={parent ? name(parent) : "دکمه‌های منو"} actions={write && parent && <Button onClick={() => edit("new")}>دکمهٔ جدید</Button>}>
       {parent && parent.id !== root?.id && <Button variant="ghost" onClick={() => enter(parent.parent_id)}><ChevronRight size={18} /> منوی بالاتر</Button>}
@@ -78,7 +79,7 @@ function MenuBuilder({ write }: { write: boolean }) {
             event.dataTransfer.effectAllowed = "move"
             event.dataTransfer.setData("text/plain", String(node.id))
           }} onDragEnd={() => { dragId.current = null }}><GripVertical size={19} /></span>}
-          <div className="menu-row-name"><strong>{node.icon} {name(node)}</strong><small>{kinds[node.type as Kind] ?? node.type}</small></div>
+          <div className="menu-row-name"><strong>{node.icon} {name(node)}</strong><small>{kinds[node.type as Kind] ?? node.type}{node.same_row && " · کنار دکمهٔ قبلی"}</small></div>
           {!node.enabled && <Status value="disabled" />}
           <div className="menu-row-actions">
             {node.type === "submenu" && <Button variant="ghost" onClick={() => enter(node.id)}>باز کردن</Button>}
@@ -102,7 +103,7 @@ function Preview({ menu, selected, onSelect }: { menu: Node[]; selected?: number
   const [roles, setRoles] = useState("user")
   const [flags, setFlags] = useState("")
   const open = menu.find(node => node.id === selected)
-  const key = open?.type === "page" ? String(open.payload_json.text_key ?? "") : "main_menu"
+  const key = open?.type === "page" ? String(open.payload_json.text_key ?? "") : open?.parent_id === null ? "main_menu" : ""
   const texts = useQuery({
     queryKey: ["texts", "preview", lang],
     queryFn: async () => {
@@ -118,18 +119,28 @@ function Preview({ menu, selected, onSelect }: { menu: Node[]; selected?: number
   })
   const value = texts.data?.find(item => item.key === key)?.value
   const split = (value: string) => value.split(/[,،]/).map(item => item.trim())
-  const list = menu.filter(node => {
-    if (!node.enabled || !open || node.parent_id !== open.id || node.type === "webapp") return false
+  const rows: [Node, ...Node[]][] = []
+  for (const node of menu) {
+    if (!open || node.parent_id !== open.id) continue
+    const previous = rows.at(-1)
+    if (node.same_row && previous?.length === 1) previous.push(node)
+    else rows.push([node])
+  }
+  function visible(node: Node) {
+    if (!node.enabled || !node.available || node.type === "webapp" || (!node.labels?.[lang] && !node.labels?.fa)) return false
     const { flags: needed, roles: allowed, trust: min } = node.visibility_json
     return (!Array.isArray(needed) || needed.every(flag => split(flags).includes(String(flag)))) &&
       (!Array.isArray(allowed) || !allowed.length || allowed.some(role => split(roles).includes(String(role)))) &&
       (typeof min !== "number" || min <= Number(trust))
-  })
+  }
+  const visibleRows = rows.map(row => row.filter(visible)).filter(row => row.length > 0)
   return <Section title="پیش‌نمایش تلگرام" actions={<Select aria-label="زبان پیش‌نمایش" value={lang} onChange={event => setLang(event.target.value as Language)}><option value="fa">فارسی</option><option value="en">English</option></Select>}>
     <div className="chat-preview" dir={lang === "fa" ? "rtl" : "ltr"}>
       <div className="chat-header"><MessageCircle size={21} /><strong>{lang === "fa" ? "ربات میر‌انا" : "Mirana bot"}</strong></div>
       <div className="chat-bubble">{open?.type === "action" || open?.type === "url" ? name(open, lang) : value ?? (open ? name(open, lang) : "—")}</div>
-      <div className="chat-buttons">{list.map(node => <button key={node.id} onClick={() => onSelect(node.id)}>{node.icon} {name(node, lang)}</button>)}
+      <div className="chat-buttons">{visibleRows.map(row => <div key={row.map(node => node.id).join("-")} className="chat-button-row">
+        {row.map(node => <button key={node.id} onClick={() => onSelect(node.id)}>{node.icon} {name(node, lang)}</button>)}
+      </div>)}
         {open?.parent_id != null && <button onClick={() => onSelect(open.parent_id!)}>{lang === "fa" ? "بازگشت" : "Back"}</button>}
       </div>
     </div>
@@ -142,11 +153,12 @@ function Preview({ menu, selected, onSelect }: { menu: Node[]; selected?: number
   </Section>
 }
 
-function NodeEditor({ node, parent, menu, close, onDraft }: { node?: Node; parent: Node; menu: Node[]; close: () => void; onDraft: (value: { id: number; labels: Node["labels"]; enabled: boolean }) => void }) {
+function NodeEditor({ node, parent, menu, close, onDraft }: { node?: Node; parent: Node; menu: Node[]; close: () => void; onDraft: (value: Draft) => void }) {
   const [type, setType] = useState<Kind>((node?.type as Kind | undefined) ?? "page")
   const [fa, setFa] = useState(node?.labels?.fa ?? "")
   const [en, setEn] = useState(node?.labels?.en ?? "")
   const [enabled, setEnabled] = useState(node?.enabled ?? true)
+  const [sameRow, setSameRow] = useState(node?.same_row ?? false)
   const [remove, setRemove] = useState(false)
   const cache = useQueryClient()
   const childless = !menu.some(x => x.parent_id === node?.id)
@@ -172,7 +184,7 @@ function NodeEditor({ node, parent, menu, close, onDraft }: { node?: Node; paren
         if (en.trim()) labels.en = en.trim()
         if (!labels.fa && !labels.en) throw new Error("برچسب دکمه را دست‌کم به یک زبان وارد کنید.")
         const body: Model<"MenuValue"> = {
-          labels, type, enabled, key: string(data, "key"), parent_id: optionalInteger(data.get("parent")),
+          labels, type, enabled, same_row: sameRow, key: string(data, "key"), parent_id: optionalInteger(data.get("parent")),
           icon: string(data, "icon") || null, sort: integer(data.get("sort")), visibility: visibility(data),
           action_ref: type === "action" ? string(data, "action") : null,
           text_key: type === "page" ? string(data, "text") : null,
@@ -184,8 +196,8 @@ function NodeEditor({ node, parent, menu, close, onDraft }: { node?: Node; paren
         close()
       }}>
         <div className="field-grid">
-          <Field label="برچسب فارسی"><Input value={fa} maxLength={64} onChange={event => { setFa(event.target.value); if (node) onDraft({ id: node.id, enabled, labels: { fa: event.target.value, en } }) }} /></Field>
-          <Field label="برچسب انگلیسی"><Input value={en} maxLength={64} dir="ltr" onChange={event => { setEn(event.target.value); if (node) onDraft({ id: node.id, enabled, labels: { fa, en: event.target.value } }) }} /></Field>
+          <Field label="برچسب فارسی"><Input value={fa} maxLength={64} onChange={event => { setFa(event.target.value); if (node) onDraft({ id: node.id, enabled, same_row: sameRow, labels: { fa: event.target.value, en } }) }} /></Field>
+          <Field label="برچسب انگلیسی"><Input value={en} maxLength={64} dir="ltr" onChange={event => { setEn(event.target.value); if (node) onDraft({ id: node.id, enabled, same_row: sameRow, labels: { fa, en: event.target.value } }) }} /></Field>
           <Field label="شناسهٔ دکمه"><Input name="key" required defaultValue={node?.key} pattern="[a-z][a-z0-9_.\-]*" dir="ltr" /></Field>
           <Field label="منوی والد"><Select name="parent" required defaultValue={node?.parent_id ?? parent.id}>{submenus.map(item => <option key={item.id} value={item.id}>{name(item)}</option>)}</Select></Field>
           <Field label="نوع دکمه"><Select name="kind" value={type} onChange={event => setType(event.target.value as Kind)}>
@@ -197,7 +209,12 @@ function NodeEditor({ node, parent, menu, close, onDraft }: { node?: Node; paren
         {type === "page" && <Field label="شناسهٔ متن"><Input name="text" dir="ltr" required defaultValue={String(node?.payload_json.text_key ?? "")} /></Field>}
         {(type === "url" || type === "webapp") && <Field label="نشانی مقصد"><Input name="url" dir="ltr" type="url" required defaultValue={String(node?.payload_json.url ?? "")} /></Field>}
         <Field label="ترتیب"><Input name="sort" required dir="ltr" inputMode="numeric" defaultValue={node?.sort ?? ((menu.filter(child => child.parent_id === parent.id).at(-1)?.sort ?? 0) + 10)} /></Field>
-        <Check checked={enabled} onChange={event => { setEnabled(event.target.checked); if (node) onDraft({ id: node.id, enabled: event.target.checked, labels: { fa, en } }) }}>نمایش در ربات</Check>
+        <Field label="چیدمان دکمه"><Select value={sameRow ? "paired" : "single"} onChange={event => {
+          const paired = event.target.value === "paired"
+          setSameRow(paired)
+          if (node) onDraft({ id: node.id, enabled, same_row: paired, labels: { fa, en } })
+        }}><option value="single">شروع ردیف جدید</option><option value="paired">کنار دکمهٔ قبلی، اگر جا باشد</option></Select></Field>
+        <Check checked={enabled} onChange={event => { setEnabled(event.target.checked); if (node) onDraft({ id: node.id, enabled: event.target.checked, same_row: sameRow, labels: { fa, en } }) }}>نمایش در ربات</Check>
         <details><summary>شرایط نمایش</summary><div className="form"><VisibilityFields value={node?.visibility_json} /></div></details>
       </Form>
       {node && childless && <Button variant="danger" onClick={() => setRemove(true)}>حذف دکمه</Button>}

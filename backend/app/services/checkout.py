@@ -29,6 +29,7 @@ class Rejection(StrEnum):
 @dataclass(frozen=True, slots=True)
 class Instructions:
     payment_id: int
+    order_id: int | None
     number: SecretStr
     holder: str
     bank: str
@@ -168,6 +169,7 @@ async def instructions(
         raise PaymentError("The payment card is unavailable.")
     return Instructions(
         payment.id,
+        payment.order_id,
         cipher.decrypt(card.number_enc),
         card.holder,
         card.bank,

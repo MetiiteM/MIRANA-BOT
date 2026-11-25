@@ -40,6 +40,7 @@ class MenuNode(IdentityMixin, CreatedMixin, Base):
         JSONB, server_default=text("'{}'::jsonb")
     )
     sort: Mapped[int] = mapped_column(server_default=text("0"))
+    same_row: Mapped[bool] = mapped_column(server_default=text("false"))
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
     visibility_json: Mapped[dict[str, object]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb")

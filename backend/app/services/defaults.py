@@ -125,7 +125,11 @@ TEXTS = {
     },
     "join_channel": {"fa": "عضویت در {{ channel }}", "en": "Join {{ channel }}"},
     "join_check": {"fa": "بررسی عضویت", "en": "Check membership"},
-    "welcome": {"fa": "خوش آمدید.", "en": "Welcome."},
+    "welcome": {
+        "fa": "به میرانا خوش آمدید!\n"
+        "از اینجا می‌توانید اشتراک بگیرید یا سرویس‌هایتان را مدیریت کنید.",
+        "en": "Welcome to Mirana!\nBuy a subscription or manage your existing services here.",
+    },
     "coming_soon": {"fa": "این بخش به‌زودی فعال می‌شود.", "en": "This feature is coming soon."},
     "maintenance": {"fa": "ربات موقتاً در حال تعمیر است.", "en": "The bot is under maintenance."},
     "support": {
@@ -137,8 +141,10 @@ TEXTS = {
         "en": "The service rules will be added soon.",
     },
     "guide": {
-        "fa": "راهنمای اتصال به‌زودی اضافه می‌شود.",
-        "en": "The connection guide will be added soon.",
+        "fa": "در «سرویس‌های من»، سرویس دلخواه را باز کنید. لینک اشتراک را در برنامهٔ اتصال "
+        "وارد کنید یا کد QR را اسکن کنید. سپس فهرست اتصال‌ها را در برنامه به‌روزرسانی کنید.",
+        "en": "Open your subscription under My services. Paste its link into your VPN app or "
+        "scan the QR code, then refresh your connections.",
     },
     "connection_guide": {
         "fa": "در برنامهٔ اتصال، افزودن اشتراک را انتخاب کنید. لینک را وارد کنید یا کد QR را "
@@ -146,24 +152,27 @@ TEXTS = {
         "en": "Add a subscription in your VPN app. Paste the link or scan the QR code, then "
         "refresh the subscription. Keep your link and QR code private.",
     },
-    "choose_plan": {"fa": "پلن موردنظرتان را انتخاب کنید.", "en": "Choose a plan."},
+    "choose_plan": {
+        "fa": "خرید اشتراک\nپلن دلخواهتان را انتخاب کنید. مدت، حجم و قیمت روی هر دکمه آمده است.",
+        "en": "Buy a subscription\nChoose a plan by duration, data allowance and price.",
+    },
     "no_plans": {
         "fa": "در حال حاضر پلنی برای خرید موجود نیست.",
         "en": "There are no plans available right now.",
     },
     "plan_choice": {
-        "fa": "{{ name }} · {{ days }} روز · {{ price }}",
-        "en": "{{ name }} · {{ days }} days · {{ price }}",
+        "fa": "{{ days }} روز · {{ quota }} · {{ price }} | {{ name }}",
+        "en": "{{ days }} days · {{ quota }} · {{ price }} | {{ name }}",
     },
     "choose_location": {
         "fa": "{{ name }}\n{{ description }}\n\nلوکیشن اشتراک را انتخاب کنید.",
         "en": "{{ name }}\n{{ description }}\n\nChoose the subscription location.",
     },
     "order_quote": {
-        "fa": "سفارش #{{ id }} · {{ operation }}\n{{ plan }} · {{ location }}\n"
-        "{{ days }} روز · {{ quota }}\nمبلغ {{ price }}\nوضعیت {{ status }}",
-        "en": "Order #{{ id }} · {{ operation }}\n{{ plan }} · {{ location }}\n"
-        "{{ days }} days · {{ quota }}\nTotal {{ price }}\n{{ status }}",
+        "fa": "خلاصهٔ سفارش #{{ id }} · {{ operation }}\n\n{{ plan }} · {{ location }}\n"
+        "{{ days }} روز · {{ quota }}\nمبلغ پرداخت: {{ price }}\n{{ status }}",
+        "en": "Order summary #{{ id }} · {{ operation }}\n\n{{ plan }} · {{ location }}\n"
+        "{{ days }} days · {{ quota }}\nTotal: {{ price }}\n{{ status }}",
     },
     "order_status_awaiting_payment": {"fa": "در انتظار پرداخت", "en": "Awaiting payment"},
     "order_status_paid": {"fa": "پرداخت تأیید شد", "en": "Payment confirmed"},
@@ -194,14 +203,17 @@ TEXTS = {
     "currency_rial": {"fa": "ریال", "en": "IRR"},
     "currency_toman": {"fa": "تومان", "en": "toman"},
     "services_list": {"fa": "سرویس‌های من", "en": "My services"},
-    "services_empty": {"fa": "هنوز سرویسی ندارید.", "en": "You have no services yet."},
+    "services_empty": {
+        "fa": "هنوز اشتراکی ندارید. بعد از خرید، لینک اتصال و تمدید از همین‌جا در دسترس است.",
+        "en": "You have no subscriptions yet. After purchase, find your link and renew here.",
+    },
     "service_name": {"fa": "#{{ id }} · {{ plan }}", "en": "#{{ id }} · {{ plan }}"},
     "subscription": {"fa": "اشتراک", "en": "Subscription"},
     "service_summary": {
-        "fa": "اشتراک #{{ id }} · {{ plan }}\nلوکیشن {{ location }}\n"
-        "وضعیت {{ status }}\nانقضا {{ expires }}\nمصرف {{ used }} از {{ total }}",
-        "en": "Subscription #{{ id }} · {{ plan }}\nLocation {{ location }}\n"
-        "Status {{ status }}\nExpiry {{ expires }}\nUsage {{ used }} of {{ total }}",
+        "fa": "#{{ id }} · {{ plan }}\n{{ status }} · {{ location }}\n\n"
+        "حجم باقی‌مانده: {{ remaining }}\nانقضا: {{ expires }}\nمصرف: {{ used }} از {{ total }}",
+        "en": "#{{ id }} · {{ plan }}\n{{ status }} · {{ location }}\n\n"
+        "Data left: {{ remaining }}\nExpires: {{ expires }}\nUsage: {{ used }} of {{ total }}",
     },
     "service_status_active": {"fa": "فعال", "en": "Active"},
     "service_status_expired": {"fa": "منقضی", "en": "Expired"},
@@ -209,7 +221,14 @@ TEXTS = {
     "service_status_deleting": {"fa": "در صف حذف", "en": "Deletion queued"},
     "service_status_failed": {"fa": "آماده‌سازی ناموفق", "en": "Provisioning failed"},
     "service_status_provisioning": {"fa": "در حال آماده‌سازی", "en": "Provisioning"},
-    "show_qr": {"fa": "لینک و کد QR", "en": "Link and QR code"},
+    "show_qr": {"fa": "کد اتصال QR", "en": "Connection QR"},
+    "copy_subscription": {"fa": "کپی لینک اشتراک", "en": "Copy subscription link"},
+    "show_subscription": {"fa": "نمایش لینک اشتراک", "en": "Show subscription link"},
+    "subscription_link": {
+        "fa": "این لینک را کپی کنید و در برنامهٔ اتصال وارد کنید.\n\n{{ url }}",
+        "en": "Copy this link and paste it into your VPN app.\n\n{{ url }}",
+    },
+    "close_qr": {"fa": "بستن کد اتصال", "en": "Close QR code"},
     "delete_service": {"fa": "حذف سرویس", "en": "Delete service"},
     "confirm_delete": {
         "fa": "اشتراک #{{ id }} حذف شود؟ بعد از حذف، اتصال و لینک این سرویس از کار می‌افتد.",
@@ -268,13 +287,14 @@ MENU = (
     ("buy", "action", "خرید اشتراک", "Buy subscription"),
     ("my_services", "action", "سرویس‌های من", "My services"),
     ("wallet", "action", "کیف پول", "Wallet"),
+    ("guide", "page", "راهنمای اتصال", "Connection guide"),
+    ("support", "action", "پشتیبانی", "Support"),
+    ("trial", "action", "اشتراک آزمایشی", "Free trial"),
     ("profile", "action", "پروفایل من", "My profile"),
     ("language", "action", "زبان", "Language"),
-    ("support", "action", "پشتیبانی", "Support"),
     ("rules", "page", "قوانین", "Rules"),
-    ("guide", "page", "راهنمای اتصال", "Connection guide"),
-    ("trial", "action", "اشتراک آزمایشی", "Free trial"),
 )
+MENU_PAIRED = frozenset({"wallet", "support", "language"})
 
 ROLE_GRANTS = {
     "manager": (
