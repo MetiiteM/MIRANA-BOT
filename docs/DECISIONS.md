@@ -1,5 +1,22 @@
 # Decisions
 
+## Phase 11 packaging
+
+- The bundle contains the Vite build so the production build does not need
+  a Node registry. The host controller uses the Ubuntu system Python.
+- Polling mode uses Caddy's local CA over the SSH tunnel. Public mode
+  requires a trusted HTTPS response from the same installation before
+  registering the webhook.
+- The compose database has a separate maintenance role. Restores stage the
+  dump in a fresh database and promote it in a single rename transaction.
+  An encrypted snapshot and durable recovery record precede migrations.
+  Caddy, polling, and the worker hold new work until the checks commit.
+- Move archives use scrypt and authenticated encryption. The destination
+  keeps its installation identity, routing, and PostgreSQL credentials.
+- First-owner setup uses an expiring one-time code printed at the trusted
+  shell. Recovery replaces second factors only after verifying the new
+  authenticator and invalidates the old factors and sessions.
+
 ## Phase 10 marketing
 
 - A discount is reserved against one order. PostgreSQL locks serialize the

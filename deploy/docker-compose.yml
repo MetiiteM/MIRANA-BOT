@@ -1,0 +1,135 @@
+name: mirana
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: "mirana-app:${MIRANA_RELEASE:?Release is required}"
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+    target: runtime
+    args:
+      WEB_SOURCE: web-prebuilt
+  restart: unless-stopped
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: *logging
+  environment: &app-env
+    APP_ENVIRONMENT: production
+    APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?Application key is required}"
+    DATABASE_URL: "postgresql+asyncpg://mirana:${POSTGRES_PASSWORD:?Database password is required}@postgres:5432/mirana"
+    TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:?Telegram token is required}"
+    TELEGRAM_MODE: "${TELEGRAM_MODE:-polling}"
+    TELEGRAM_WEBHOOK_SECRET: "${TELEGRAM_WEBHOOK_SECRET:?Webhook secret is required}"
+    TELEGRAM_PROXY_URL: "${TELEGRAM_PROXY_URL:-}"
+    TELEGRAM_API_BASE_URL: "${TELEGRAM_API_BASE_URL:-https://api.telegram.org}"
+    ADMIN_ORIGIN: "${ADMIN_ORIGIN:-http://localhost:8000}"
+    ADMIN_IP_ALLOWLIST: "${ADMIN_IP_ALLOWLIST:-[]}"
+    LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    BACKUP_DIR: /var/lib/mirana/backups
+    WEB_DIST_DIR: /opt/mirana-app/web/dist
+    MIRANA_PAUSE_FILE: /etc/mirana/paused
+  depends_on:
+    postgres:
+      condition: service_healthy
+  volumes:
+    - backups:/var/lib/mirana/backups
+    - "${MIRANA_ROOT:?Installation directory is required}/state:/etc/mirana:ro"
+  networks: [backend]
+
+services:
+  postgres:
+    image: postgres:15-bookworm
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: mirana
+      POSTGRES_USER: mirana_maintenance
+      POSTGRES_PASSWORD: "${POSTGRES_ADMIN_PASSWORD:?Database maintenance password is required}"
+      POSTGRES_APP_PASSWORD: "${POSTGRES_PASSWORD:?Database password is required}"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/10-mirana.sql:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U mirana -d mirana"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+  web:
+    <<: *app
+    networks: [backend, ingress]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--no-access-log", "--forwarded-allow-ips", "*"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.cli.deployment", "probe-web"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+  worker:
+    <<: *app
+    environment:
+      <<: *app-env
+      MIRANA_READY_FILE: /tmp/mirana-worker-ready
+    tmpfs: [/tmp]
+    command: ["python", "-m", "app.jobs.worker"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.cli.deployment", "probe-worker"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+  bot:
+    <<: *app
+    profiles: [polling]
+    environment:
+      <<: *app-env
+      MIRANA_READY_FILE: /tmp/mirana-bot-ready
+    tmpfs: [/tmp]
+    command: ["python", "-m", "app.bot"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.cli.deployment", "probe-bot"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+  caddy:
+    image: "mirana-proxy:${MIRANA_RELEASE:?Release is required}"
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: proxy
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    logging: *logging
+    depends_on:
+      web:
+        condition: service_healthy
+    volumes:
+      - "${MIRANA_ROOT:?Installation directory is required}/state:/etc/mirana:ro"
+      - caddy_data:/data
+      - caddy_config:/config
+    command: ["caddy", "run", "--config", "/etc/mirana/Caddyfile", "--adapter", "caddyfile"]
+    ports:
+      - "${MIRANA_HTTP_MAPPING:-127.0.0.1:8000:80}"
+      - "${MIRANA_HTTPS_MAPPING:-127.0.0.1:8443:443}"
+    networks: [ingress]
+
+networks:
+  backend:
+  ingress:
+
+volumes:
+  postgres:
+  backups:
+  caddy_data:
+  caddy_config:

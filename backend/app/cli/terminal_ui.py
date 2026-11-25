@@ -1,0 +1,735 @@
+"""Numeric Textual terminal panel for the Mirana shell operator."""
+
+import os
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from functools import partial
+from importlib.metadata import version
+from typing import Literal
+
+import pyotp
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession
+from textual import events, on
+from textual.app import App, ComposeResult
+from textual.containers import VerticalScroll
+from textual.widgets import Input, Static
+
+from app.cli import control
+from app.cli.deployment import transaction
+from app.core.config import Settings
+from app.core.errors import AppError, InvalidOperation
+from app.core.security import SecretBox
+from app.panels.base import PanelError
+from app.panels.xui.config import XuiCredentials, base_url
+from app.schemas.admin import UserUpdate
+from app.services import admin_data, audit, checkout, orders, panels, terminal
+
+type Action = Callable[[], Awaitable[None]]
+type Submit = Callable[[str], Awaitable[None]]
+type Mutation = Callable[[AsyncSession], Awaitable[object]]
+type Pick = Callable[[int], Awaitable[None]]
+type Option = tuple[str, Action]
+
+PAGE_SIZE = 7
+WALLET_REASONS = ("Support adjustment", "Service compensation", "Manual correction")
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    label: str
+    submit: Submit
+    password: bool = False
+    value: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class View:
+    title: str
+    lines: tuple[str, ...] = ()
+    options: dict[str, Option] = field(default_factory=dict)
+    entry: Entry | None = None
+    enter: Action | None = None
+
+
+def _line(text: str) -> str:
+    return "".join(character for character in text if character.isprintable())[:76]
+
+
+class TerminalPanel(App[int]):
+    CSS = """
+    Screen { background: $surface; }
+    #header { height: 2; padding: 0 1; background: $primary; color: $text; text-style: bold; }
+    #scroll { height: 1fr; padding: 0 1; }
+    #body { height: auto; }
+    #entry { height: 3; margin: 0 1; }
+    #status { height: 2; padding: 0 1; color: $warning; }
+    #footer { height: 1; padding: 0 1; background: $panel; }
+    """
+    ENABLE_COMMAND_PALETTE = False
+
+    def __init__(self, *, hosted: bool | None = None) -> None:
+        super().__init__()
+        self.hosted = bool(os.environ.get("MIRANA_HOST_PANEL")) if hosted is None else hosted
+        self.history: list[View] = []
+        self.current = self.home()
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="header", markup=False)
+        with VerticalScroll(id="scroll"):
+            yield Static(id="body", markup=False)
+        yield Input(id="entry", max_length=512)
+        yield Static(id="status", markup=False)
+        yield Static(id="footer", markup=False)
+
+    def on_mount(self) -> None:
+        self.redraw()
+
+    def redraw(self, notice: str = "") -> None:
+        view = self.current
+        mode = "server" if self.hosted else "local"
+        self.query_one("#header", Static).update(
+            f"Mirana {version('mirana-bot')}   •   {view.title}   •   {mode}"
+        )
+        rows = [""]
+        rows.extend(_line(row) for row in view.lines)
+        if view.lines and (view.options or view.entry):
+            rows.append("")
+        rows.extend(_line(f"{key}) {label}") for key, (label, _) in view.options.items())
+        if view.entry is not None:
+            rows.append(_line(view.entry.label))
+        self.query_one("#body", Static).update("\n".join(rows))
+        self.query_one("#status", Static).update(_line(notice))
+        self.query_one("#footer", Static).update(
+            "Enter submit   Esc back"
+            if view.entry
+            else "0 Back   8 Previous   9 Next"
+            if "8" in view.options or "9" in view.options
+            else "0 Back"
+            if self.history
+            else "0 Exit"
+        )
+        prompt = self.query_one("#entry", Input)
+        prompt.display = view.entry is not None
+        if view.entry is None:
+            prompt.value = ""
+            self.set_focus(None)
+        else:
+            prompt.password = view.entry.password
+            prompt.value = view.entry.value
+            prompt.focus()
+
+    def navigate(self, view: View, *, replace: bool = False) -> None:
+        if not replace:
+            self.history.append(self.current)
+        self.current = view
+        self.redraw()
+
+    async def back(self) -> None:
+        if not self.history:
+            self.exit(0)
+            return
+        self.current = self.history.pop()
+        self.redraw()
+
+    async def act(self, action: Action) -> None:
+        try:
+            await action()
+        except (AppError, PanelError) as error:
+            self.redraw(str(error))
+        except control.CONSOLE_ERRORS as error:
+            self.redraw(f"Operation failed ({type(error).__name__}).")
+
+    async def on_key(self, event: events.Key) -> None:
+        if event.key == "escape" or (event.key == "0" and self.current.entry is None):
+            event.stop()
+            event.prevent_default()
+            await self.back()
+        elif self.current.entry is None:
+            choice = self.current.options.get(event.key)
+            action = self.current.enter if event.key == "enter" else choice[1] if choice else None
+            if action is not None:
+                event.stop()
+                event.prevent_default()
+                await self.act(action)
+
+    @on(Input.Submitted)
+    async def submitted(self, event: Input.Submitted) -> None:
+        entry = self.current.entry
+        if entry is not None:
+            await self.act(partial(entry.submit, event.value))
+
+    def home(self) -> View:
+        return View(
+            "Main menu",
+            options={
+                "1": ("Dashboard", self.dashboard),
+                "2": ("Payment review", partial(self.listing, "payments")),
+                "3": ("Users", self.users),
+                "4": ("Orders", partial(self.listing, "orders")),
+                "5": ("Panels and servers", self.panel_menu),
+                "6": ("Logs", self.logs),
+                "7": ("Jobs and health", self.jobs),
+                "8": ("Backups and updates", self.backups),
+                "9": ("Settings and admins", self.settings),
+            },
+        )
+
+    async def dashboard(self) -> None:
+        lines = await transaction(terminal.dashboard)
+        self.navigate(
+            View(
+                "Dashboard",
+                lines,
+                {"1": ("Service status and uptime", partial(self.host_action, 20))},
+            )
+        )
+
+    async def users(self) -> None:
+        self.navigate(
+            View(
+                "Users",
+                options={
+                    "1": ("Recent users", partial(self.listing, "users")),
+                    "2": ("Find a user", self.search_users),
+                },
+            )
+        )
+
+    async def search_users(self) -> None:
+        async def search(raw: str) -> None:
+            await self.listing("users", search=raw.strip())
+
+        self.navigate(View("Find a user", entry=Entry("Name, username or ID", search)))
+
+    async def listing(
+        self,
+        kind: control.Listing,
+        offset: int = 0,
+        *,
+        search: str | None = None,
+        user_id: int | None = None,
+        pick: Pick | None = None,
+        replace: bool = False,
+    ) -> None:
+        rows = await transaction(
+            partial(control.records, kind=kind, offset=offset, search=search, user_id=user_id)
+        )
+        select_item = pick or partial(self.detail, kind)
+        options: dict[str, Option] = {
+            str(index): (row.label, partial(select_item, row.id))
+            for index, row in enumerate(rows[:PAGE_SIZE], 1)
+        }
+        for key, change, label, show in (
+            ("8", -PAGE_SIZE, "Previous page", offset > 0),
+            ("9", PAGE_SIZE, "Next page", len(rows) > PAGE_SIZE),
+        ):
+            if show:
+                options[key] = (
+                    label,
+                    partial(
+                        self.listing,
+                        kind,
+                        offset + change,
+                        search=search,
+                        user_id=user_id,
+                        pick=pick,
+                        replace=True,
+                    ),
+                )
+        self.navigate(
+            View(
+                kind.capitalize(),
+                (f"Page {offset // PAGE_SIZE + 1}",) if rows else ("No records.",),
+                options,
+            ),
+            replace=replace,
+        )
+
+    async def detail(self, kind: control.Listing, item_id: int) -> None:
+        lines = await transaction(partial(control.describe, kind=kind, item_id=item_id))
+        options: dict[str, Option] = {}
+        match kind:
+            case "payments":
+                options = {
+                    "1": ("Approve", partial(self.review, item_id, None)),
+                    "2": ("Reject", partial(self.reject, item_id)),
+                    "3": (
+                        "Ask for a new receipt",
+                        partial(self.review, item_id, checkout.Rejection.UNREADABLE),
+                    ),
+                    "4": (
+                        "Open receipt review in the web panel",
+                        partial(self.web_receipt, item_id),
+                    ),
+                }
+            case "users":
+                options = {
+                    "1": ("Block", partial(self.user_status, item_id, "blocked")),
+                    "2": ("Unblock", partial(self.user_status, item_id, "active")),
+                    "3": ("Credit the wallet", partial(self.wallet, item_id)),
+                    "4": ("Services", partial(self.listing, "services", user_id=item_id)),
+                }
+            case "jobs":
+                options = {"1": ("Retry eligible job", partial(self.retry_job, item_id))}
+            case "panels":
+                options = {"1": ("Queue panel refresh", partial(self.refresh_panel, item_id))}
+            case "services":
+                options = {
+                    "1": (
+                        "Gift service days",
+                        partial(self.adjustment, item_id, orders.OrderKind.ADD_DAYS),
+                    ),
+                    "2": (
+                        "Gift traffic",
+                        partial(self.adjustment, item_id, orders.OrderKind.ADD_TRAFFIC),
+                    ),
+                }
+            case _:
+                pass
+        self.navigate(View("Record details", lines, options))
+
+    async def mutate(self, message: str, change: Mutation) -> None:
+        async def apply() -> None:
+            await transaction(change)
+            await self.back()
+            self.redraw("Saved.")
+
+        self.navigate(
+            View(
+                "Confirm",
+                (message,),
+                {
+                    "1": ("Yes", apply),
+                    "2": ("No [default]", self.back),
+                },
+                enter=self.back,
+            )
+        )
+
+    async def accept(self, message: str, action: Action) -> None:
+        async def apply() -> None:
+            await self.back()
+            await action()
+
+        self.navigate(
+            View(
+                "Confirm",
+                (message,),
+                {
+                    "1": ("Yes", apply),
+                    "2": ("No [default]", self.back),
+                },
+                enter=self.back,
+            )
+        )
+
+    async def review(self, payment_id: int, reason: checkout.Rejection | None) -> None:
+        action = "Approve" if reason is None else f"Reject ({reason.value})"
+        await self.mutate(
+            f"{action} payment #{payment_id}?",
+            partial(
+                checkout.review_as,
+                payment_id=payment_id,
+                actor=audit.SYSTEM,
+                rejection=reason,
+            ),
+        )
+
+    async def reject(self, payment_id: int) -> None:
+        self.navigate(
+            View(
+                "Rejection reason",
+                options={
+                    str(index): (
+                        reason.value.capitalize(),
+                        partial(self.review, payment_id, reason),
+                    )
+                    for index, reason in enumerate(checkout.Rejection, 1)
+                },
+            )
+        )
+
+    async def web_receipt(self, payment_id: int) -> None:
+        config = Settings()
+        origin = str(config.admin_origin or f"http://localhost:{config.api_port}").rstrip("/")
+        self.navigate(
+            View("Private receipt", (f"{origin}/payments", f"Select payment #{payment_id}."))
+        )
+
+    async def user_status(self, user_id: int, status: Literal["active", "blocked"]) -> None:
+        await self.mutate(
+            f"Set user #{user_id} to {status}?",
+            partial(
+                admin_data.update_user,
+                user_id=user_id,
+                change=UserUpdate(status=status),
+                actor=audit.SYSTEM,
+            ),
+        )
+
+    async def wallet(self, user_id: int) -> None:
+        async def custom(raw: str) -> None:
+            await self.credit_reason(user_id, control.rial_value(raw))
+
+        self.navigate(
+            View(
+                "Credit amount in Rial",
+                options={
+                    "1": ("100,000", partial(self.credit_reason, user_id, 100_000)),
+                    "2": ("500,000", partial(self.credit_reason, user_id, 500_000)),
+                    "3": ("1,000,000", partial(self.credit_reason, user_id, 1_000_000)),
+                    "4": (
+                        "Enter a different amount",
+                        partial(
+                            self.prompt,
+                            "Credit amount",
+                            Entry("Positive Rial amount", custom),
+                        ),
+                    ),
+                },
+            )
+        )
+
+    async def credit_reason(self, user_id: int, amount: int) -> None:
+        async def credit(reason: str) -> None:
+            await self.mutate(
+                f"Credit {amount:,} Rial to user #{user_id}?",
+                partial(
+                    terminal.credit,
+                    user_id=user_id,
+                    amount=amount,
+                    reason=reason,
+                    key=control.adjustment_key(),
+                ),
+            )
+
+        self.navigate(
+            View(
+                "Adjustment reason",
+                options={
+                    str(index): (reason, partial(credit, reason))
+                    for index, reason in enumerate(WALLET_REASONS, 1)
+                },
+            )
+        )
+
+    async def adjustment(
+        self,
+        service_id: int,
+        kind: Literal[orders.OrderKind.ADD_DAYS, orders.OrderKind.ADD_TRAFFIC],
+    ) -> None:
+        days = kind == orders.OrderKind.ADD_DAYS
+        amounts = (30, 60, 90) if days else (5, 10, 20)
+        unit = "days" if days else "GiB"
+
+        async def choose(amount: int) -> None:
+            await self.mutate(
+                f"Gift {amount} {unit} to service #{service_id}?",
+                partial(
+                    terminal.extend,
+                    service_id=service_id,
+                    kind=kind,
+                    amount=amount if days else amount * 1024**3,
+                    key=f"terminal-{control.adjustment_key()}",
+                ),
+            )
+
+        self.navigate(
+            View(
+                "Service adjustment",
+                options={
+                    str(index): (f"{amount} {unit}", partial(choose, amount))
+                    for index, amount in enumerate(amounts, 1)
+                },
+            )
+        )
+
+    async def retry_job(self, job_id: int) -> None:
+        await self.mutate(
+            f"Retry job #{job_id}?",
+            partial(admin_data.retry_job, job_id=job_id, actor=audit.SYSTEM),
+        )
+
+    async def refresh_panel(self, panel_id: int) -> None:
+        await self.mutate(
+            f"Queue refresh for panel #{panel_id}?",
+            partial(
+                admin_data.sync_panel,
+                panel_id=panel_id,
+                actor=audit.SYSTEM,
+            ),
+        )
+
+    async def prompt(self, title: str, entry: Entry) -> None:
+        self.navigate(View(title, entry=entry))
+
+    async def panel_menu(self) -> None:
+        self.navigate(
+            View(
+                "Panels and servers",
+                options={
+                    "1": ("List panels and cached health", partial(self.listing, "panels")),
+                    "2": ("Register a 3x-ui panel", self.new_panel),
+                },
+            )
+        )
+
+    async def new_panel(self) -> None:
+        async def name(raw: str) -> None:
+            if not raw.strip() or len(raw.strip()) > 128:
+                raise InvalidOperation("Enter a panel name of 1–128 characters.")
+            await self.panel_credentials(raw.strip())
+
+        await self.prompt("Register a panel", Entry("Panel name", name))
+
+    async def panel_credentials(self, name: str) -> None:
+        async def finish(values: Sequence[str]) -> None:
+            url, username, password, totp = values
+            credentials = XuiCredentials(
+                username=SecretStr(username.strip()),
+                password=SecretStr(password),
+                totp_secret=SecretStr(totp.strip()) if totp.strip() else None,
+                identity_key=SecretStr(control.adjustment_key()),
+            )
+            normalized = base_url(url.strip())
+            cipher = SecretBox(Settings())
+            await self.mutate(
+                f"Save panel {name!r} and encrypt its credentials?",
+                partial(
+                    panels.register_xui,
+                    name=name,
+                    url=normalized,
+                    credentials=credentials,
+                    cipher=cipher,
+                    actor=audit.SYSTEM,
+                    is_staging=False,
+                ),
+            )
+
+        fields = (
+            ("Panel base URL", True),
+            ("Panel username", True),
+            ("Panel password", True),
+            ("Panel TOTP key, or Enter to skip", True),
+        )
+        await self.fields("Register a panel", fields, finish)
+
+    async def fields(
+        self,
+        title: str,
+        fields: Sequence[tuple[str, bool]],
+        submit: Callable[[Sequence[str]], Awaitable[None]],
+        values: tuple[str, ...] = (),
+    ) -> None:
+        if not fields:
+            await submit(values)
+            return
+        label, hidden = fields[0]
+
+        async def next_field(value: str) -> None:
+            await self.fields(title, fields[1:], submit, (*values, value))
+
+        await self.prompt(title, Entry(label, next_field, password=hidden))
+
+    async def logs(self) -> None:
+        self.navigate(
+            View(
+                "Logs",
+                options=self.host_options(
+                    (
+                        (21, "Live, all services"),
+                        (22, "Web"),
+                        (23, "Worker"),
+                        (24, "Recent errors"),
+                    )
+                ),
+            )
+        )
+
+    async def jobs(self) -> None:
+        self.navigate(
+            View(
+                "Jobs and health",
+                options={
+                    "1": ("Queue and failed jobs", partial(self.listing, "jobs")),
+                    "2": ("Panel health", partial(self.listing, "panels")),
+                    "3": ("Service status and uptime", partial(self.host_action, 20)),
+                    "4": ("Restart services", partial(self.host_action, 33)),
+                },
+            )
+        )
+
+    async def backups(self) -> None:
+        self.navigate(
+            View(
+                "Backups and updates",
+                options=self.host_options(
+                    (
+                        (25, "Create a backup"),
+                        (26, "List and restore backups"),
+                        (27, "Export"),
+                        (28, "Import"),
+                        (29, "Update from a bundle"),
+                        (30, "Rollback"),
+                    )
+                ),
+            )
+        )
+
+    def host_options(self, options: Iterable[tuple[int, str]]) -> dict[str, Option]:
+        return {
+            str(index): (label, partial(self.host_action, code))
+            for index, (code, label) in enumerate(options, 1)
+        }
+
+    async def host_action(self, code: int) -> None:
+        if not self.hosted:
+            self.redraw("This operation is available from botctl on the Linux installation.")
+            return
+        self.exit(code)
+
+    async def settings(self) -> None:
+        self.navigate(
+            View(
+                "Settings and admins",
+                options={
+                    "1": ("Maintenance", self.maintenance),
+                    "2": ("Administrator accounts", self.admins),
+                    "3": ("Domain and TLS", partial(self.host_action, 31)),
+                    "4": ("Telegram token and networking", partial(self.host_action, 32)),
+                },
+            )
+        )
+
+    async def maintenance(self) -> None:
+        async def enable(enabled: bool) -> None:
+            await self.mutate(
+                f"Turn manual maintenance {'on' if enabled else 'off'}?",
+                partial(
+                    terminal.maintenance,
+                    enabled=enabled,
+                ),
+            )
+
+        self.navigate(
+            View(
+                "Manual maintenance",
+                options={
+                    "1": ("Turn on", partial(enable, True)),
+                    "2": ("Turn off", partial(enable, False)),
+                },
+            )
+        )
+
+    async def admins(self) -> None:
+        self.navigate(
+            View(
+                "Administrator accounts",
+                options={
+                    "1": (
+                        "Choose an administrator",
+                        partial(self.listing, "admins", pick=self.admin_actions),
+                    ),
+                    "2": (
+                        "Create an administrator",
+                        partial(self.listing, "roles", pick=self.new_admin),
+                    ),
+                },
+            )
+        )
+
+    async def admin_actions(self, admin_id: int) -> None:
+        async def password(value: SecretStr) -> None:
+            await self.mutate(
+                f"Reset password for administrator #{admin_id} and revoke sessions?",
+                partial(
+                    terminal.recover_admin,
+                    admin_id=admin_id,
+                    password=value,
+                ),
+            )
+
+        async def factor(seed: SecretStr, code: SecretStr) -> None:
+            await self.mutate(
+                f"Replace factors for administrator #{admin_id} and revoke sessions?",
+                partial(
+                    terminal.recover_admin,
+                    admin_id=admin_id,
+                    authenticator=(SecretBox(Settings()), seed, code),
+                ),
+            )
+
+        async def revoke() -> None:
+            await self.mutate(
+                f"Revoke all sessions for administrator #{admin_id}?",
+                partial(
+                    terminal.recover_admin,
+                    admin_id=admin_id,
+                ),
+            )
+
+        self.navigate(
+            View(
+                f"Administrator #{admin_id}",
+                options={
+                    "1": ("Reset password", partial(self.choose_password, password)),
+                    "2": ("Reset two-factor authentication", partial(self.choose_factor, factor)),
+                    "3": ("Revoke sessions", revoke),
+                },
+            )
+        )
+
+    async def new_admin(self, role_id: int) -> None:
+        async def username(name: str) -> None:
+            async def password(value: SecretStr) -> None:
+                async def factor(seed: SecretStr, code: SecretStr) -> None:
+                    await self.mutate(
+                        f"Create {name!r} with role #{role_id}?",
+                        partial(
+                            terminal.create_admin,
+                            cipher=SecretBox(Settings()),
+                            username=name.strip(),
+                            role_id=role_id,
+                            password=value,
+                            seed=seed,
+                            code=code,
+                        ),
+                    )
+
+                await self.choose_factor(factor)
+
+            await self.choose_password(password)
+
+        await self.prompt("Create administrator", Entry("Administrator username", username))
+
+    async def choose_password(
+        self,
+        callback: Callable[[SecretStr], Awaitable[None]],
+    ) -> None:
+        async def finish(values: Sequence[str]) -> None:
+            password, repeated = values
+            if len(password) < 12 or len(password) > 128 or password != repeated:
+                raise InvalidOperation("Use matching passwords of 12–128 characters.")
+            await callback(SecretStr(password))
+
+        await self.fields("New password", (("Password", True), ("Repeat password", True)), finish)
+
+    async def choose_factor(
+        self,
+        callback: Callable[[SecretStr, SecretStr], Awaitable[None]],
+    ) -> None:
+        seed = SecretStr(pyotp.random_base32())
+
+        async def verify(value: str) -> None:
+            if len(value) != 6 or not value.isascii() or not value.isdecimal():
+                raise InvalidOperation("Enter a six-digit authenticator code.")
+            await callback(seed, SecretStr(value))
+
+        self.navigate(
+            View(
+                "New authenticator",
+                ("Add a time-based account using this key.", seed.get_secret_value()),
+                entry=Entry("Authenticator code", verify, password=True),
+            )
+        )

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+usage() {
+    cat <<'EOF'
+Usage: sudo bash mirana-VERSION.run [--domain NAME] [--bot-token TOKEN] [--non-interactive]
+       bash mirana-VERSION.run --verify
+
+Install or update Mirana on Ubuntu 22.04 or 24.04. Supply a token interactively
+for a first install, or set MIRANA_BOT_TOKEN for automated installation.
+EOF
+}
+
+case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+esac
+
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+archive="$stage/source.tar.gz"
+line=$(awk '/^# __MIRANA_ARCHIVE__$/ { print NR + 1; exit }' "$0")
+tail -n +"$line" "$0" > "$archive"
+if ! printf '%s  %s\n' '@ARCHIVE_SHA256@' "$archive" | sha256sum --check --status; then
+    printf 'The installer is incomplete or its checksum does not match.\n' >&2
+    exit 1
+fi
+if [[ "${1:-}" == '--verify' ]]; then
+    tar -tzf "$archive" > /dev/null
+    printf 'Mirana bundle checksum verified.\n'
+    exit 0
+fi
+
+if [[ $EUID != 0 ]]; then
+    printf 'Run the installer as root on the designated Ubuntu host.\n' >&2
+    exit 1
+fi
+. /etc/os-release
+if [[ ${ID:-} != ubuntu || ! ${VERSION_ID:-} =~ ^(22\.04|24\.04)$ ]]; then
+    printf 'Mirana requires Ubuntu 22.04 or 24.04 LTS.\n' >&2
+    exit 1
+fi
+if [[ ! -d /run/systemd/system ]]; then
+    printf 'A systemd Ubuntu host is required.\n' >&2
+    exit 1
+fi
+(umask 022; tar --extract --gzip --file "$archive" --directory "$stage" --no-same-owner --no-same-permissions)
+if ! python3 "$stage/deploy/host.py" preflight "$@"; then
+    exit 1
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+if ! command -v docker > /dev/null || ! docker compose version > /dev/null 2>&1; then
+    apt-get update
+    apt-get install -y ca-certificates curl gnupg
+    install -m 0755 -d /etc/apt/keyrings
+    curl --fail --silent --show-error --location https://download.docker.com/linux/ubuntu/gpg \
+        --output "$stage/docker.asc"
+    fingerprint=$(gpg --batch --with-colons --show-keys "$stage/docker.asc" | awk -F: '$1 == "fpr" {print $10; exit}')
+    if [[ $fingerprint != 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 ]]; then
+        printf 'The Docker APT signing key does not match the expected fingerprint.\n' >&2
+        exit 1
+    fi
+    install -m 0644 "$stage/docker.asc" /etc/apt/keyrings/mirana-docker.asc
+    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/mirana-docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' \
+        "$(dpkg --print-architecture)" "$VERSION_CODENAME" > /etc/apt/sources.list.d/mirana-docker.list
+    apt-get update
+    if command -v docker > /dev/null; then
+        apt-get install -y docker-buildx-plugin docker-compose-plugin
+    else
+        apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    fi
+fi
+if ! command -v ufw > /dev/null; then
+    apt-get update
+    apt-get install -y ufw
+fi
+systemctl enable --now docker.service
+docker compose version > /dev/null
+python3 "$stage/deploy/host.py" apply --source "$stage" "$@"
+exit $?
+# __MIRANA_ARCHIVE__

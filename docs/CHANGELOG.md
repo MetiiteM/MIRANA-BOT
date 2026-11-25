@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added an Ubuntu Compose installer and Windows bundle builder with update,
+  rollback, portable encrypted archives, and localhost or public HTTPS.
+- Added a numeric Textual terminal panel and shell commands for payment
+  review, operations, and audited administrator recovery.
+
 - Added fixed and percentage discount codes, a configurable first-purchase offer, and time-bound Telegram membership campaigns.
 - Added referral links, one-time wallet or service-day rewards for qualifying purchases, and a referral rewards report.
 - Added a protected operator role with assigned-user visibility, scoped discounts, optional price and budget limits, and its own activity history.

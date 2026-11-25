@@ -15,6 +15,7 @@ from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cli import control
 from app.core.config import Settings
 from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
 from app.core.doctor import run_doctor
@@ -31,7 +32,7 @@ from app.services import audit, bank_cards, catalog, defaults, orders, panels, p
 from app.services.seed import seed as seed_defaults
 from app.services.settings import SettingsStore
 
-app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
+app = typer.Typer(add_completion=False, pretty_exceptions_enable=False)
 config_app = typer.Typer(no_args_is_help=True)
 app.add_typer(config_app, name="config", help="Inspect and edit local environment settings.")
 panel_app = typer.Typer(no_args_is_help=True)
@@ -42,6 +43,15 @@ payments_app = typer.Typer(no_args_is_help=True)
 app.add_typer(payments_app, name="payments", help="Set up temporary Telegram payment reviewers.")
 cards_app = typer.Typer(no_args_is_help=True)
 app.add_typer(cards_app, name="cards", help="Manage bank cards for card-to-card checkout.")
+control.register(app, panel_app, payments_app)
+
+
+@app.callback(invoke_without_command=True)
+def open_terminal(ctx: typer.Context) -> None:
+    if ctx.invoked_subcommand is None:
+        from app.cli.terminal_ui import TerminalPanel
+
+        raise typer.Exit(TerminalPanel().run() or 0)
 
 
 class SettingKey(StrEnum):

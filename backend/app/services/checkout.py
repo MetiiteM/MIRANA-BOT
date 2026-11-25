@@ -314,13 +314,18 @@ async def decide_as(
     rejection: Rejection | None = None,
 ) -> Payment:
     reviewer = await payment_admins.reviewer_by_id(session, admin_id)
+    return await review_as(session, payment_id, audit.Actor("admin", reviewer.id), rejection)
+
+
+async def review_as(
+    session: AsyncSession, payment_id: int, actor: audit.Actor, rejection: Rejection | None
+) -> Payment:
     payment, order = await locked_payment(session, payment_id)
     if payment.status in {"approved", "auto_approved", "rejected"}:
         return payment
     if payment.status not in {"receipt_submitted", "needs_review"}:
         raise PaymentError("This payment is unavailable for manual review.")
     receipt = await receipt_for(session, payment.id)
-    actor = audit.Actor("admin", reviewer.id)
     if rejection is None:
         await _settle(session, payment, order, receipt, actor)
     else:

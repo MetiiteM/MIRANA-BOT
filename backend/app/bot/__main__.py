@@ -7,6 +7,7 @@ from app.core.config import Settings
 from app.core.db import create_engine, create_session_factory
 from app.core.errors import ConfigurationError
 from app.core.logging import configure_logging
+from app.core.readiness import mark_ready, waiting_for_release
 
 
 async def poll(settings: Settings) -> None:
@@ -21,6 +22,9 @@ async def poll(settings: Settings) -> None:
                 raise ConfigurationError(
                     "The configured bot has a Telegram webhook. Use a separate polling bot."
                 )
+            await mark_ready()
+            while await waiting_for_release():
+                await asyncio.sleep(1)
             await runtime.dispatcher.start_polling(
                 runtime.bot,
                 allowed_updates=runtime.dispatcher.resolve_used_update_types(),

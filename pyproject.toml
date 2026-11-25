@@ -26,7 +26,9 @@ dependencies = [
     "pyotp==2.9.0",
     "python-dotenv==1.2.4",
     "qrcode==8.2",
+    "rich==15.0.0",
     "sqlalchemy[asyncio]==2.1.9",
+    "textual==8.2.8",
     "typer==0.29.2",
     "tzdata==2026.6",
     "uvicorn==0.54.0",
@@ -59,6 +61,9 @@ src = ["backend"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.per-file-target-version]
+"deploy/host.py" = "py310"
 
 [tool.mypy]
 python_version = "3.12"

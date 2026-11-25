@@ -1,0 +1,26 @@
+# The installer substitutes the validated site address and installation ID.
+{
+	admin off
+	skip_install_trust
+}
+
+@SITE@ {
+	@TLS@
+	@paused {
+		not path /healthz /readyz
+		file {
+			root /etc/mirana
+			try_files /paused
+		}
+	}
+	header @paused Retry-After 10
+	respond @paused "Maintenance in progress" 503
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Mirana-Instance "@INSTANCE@"
+		-Server
+	}
+	encode zstd gzip
+	reverse_proxy web:8000
+}

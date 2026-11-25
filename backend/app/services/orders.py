@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import Exists, and_, func, or_, select
@@ -393,9 +394,26 @@ async def _confirm(
 async def gift_days(
     session: AsyncSession, telegram_id: int, service_id: int, days: int, key: str
 ) -> Order:
-    service, offer = await adjustment_offer(session, telegram_id, service_id, OrderKind.ADD_DAYS)
-    gift = offer.model_copy(update={"days": days, "price": 0})
-    order = await _quote(session, service.user_id, gift, key, OrderKind.ADD_DAYS, service.id)
+    return await gift_adjustment(session, telegram_id, service_id, OrderKind.ADD_DAYS, days, key)
+
+
+async def gift_adjustment(
+    session: AsyncSession,
+    telegram_id: int,
+    service_id: int,
+    kind: Literal[OrderKind.ADD_DAYS, OrderKind.ADD_TRAFFIC],
+    quantity: int,
+    key: str,
+) -> Order:
+    require_amount(quantity)
+    if not quantity:
+        raise CommerceError("Enter a positive adjustment.")
+    service, offer = await adjustment_offer(session, telegram_id, service_id, kind)
+    field = "days" if kind == OrderKind.ADD_DAYS else "traffic_bytes"
+    gift = offer.model_copy(update={field: quantity, "price": 0})
+    order = await _quote(session, service.user_id, gift, key, kind, service.id)
+    if order.status in {*ACTIVE_ADJUSTMENT, "completed"}:
+        return order
     await confirm_funded(
         session, order, audit.SYSTEM, received_at=await queue.database_now(session)
     )

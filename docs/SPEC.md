@@ -325,19 +325,25 @@ before restoring into an empty database in one transaction.
 
 **Build (on the dev host):** `python scripts/build_bundle.py` produces **one file**: `dist/<name>-<version>.run` (+ `.sha256`). It is a self-extracting installer containing the source, prebuilt web UI, migrations, `docker-compose.yml`, `Caddyfile` template, Dockerfile and `install.sh`. Version comes from a `VERSION` file.
 
+See the [operations runbook](RUNBOOK.md) for the deployed command syntax
+and the installation, recovery, and migration procedures.
+
 **Install on the foreign Linux server (one command):**
 ```
 scp dist/<name>-1.0.0.run root@SERVER:/tmp/ && ssh root@SERVER 'bash /tmp/<name>-1.0.0.run'
 ```
 (or an optional `botctl deploy user@host` helper that does exactly this after confirmation.) The installer is idempotent and:
 1. checks Ubuntu version/resources, installs Docker + compose plugin if missing, sets firewall (22/80/443 only);
-2. creates `/opt/<name>` with a single `.env` (secrets generated randomly, file mode 600) and named volumes for DB, receipts, backups;
+2. creates `/opt/<name>` with a private `.env` and named volumes for PostgreSQL, backups, and TLS state. Encrypted receipts travel with the PostgreSQL database.
 3. asks only for what cannot be chosen from a list: bot token and (optionally) domain, using numbered choices for everything else (e.g. `1) set domain now  2) later`); flags `--bot-token`, `--domain`, `--non-interactive` exist for scripting; panel URL/credentials can be added later from the terminal panel or web panel;
 4. builds/starts the stack (web, worker, postgres, caddy), runs migrations, health-checks;
 5. creates the first owner and prints a **one-time setup link/code** to enroll password + TOTP/Passkey;
 6. installs the `botctl` command in PATH and prints a short summary.
 
-**Without a domain:** bot runs in polling mode and the web panel listens on `127.0.0.1` only (reach it via SSH tunnel). **With a domain:** `botctl domain set example.com` verifies DNS, configures Caddy (automatic certificates), switches to webhook, opens the panel on HTTPS, verifies.
+Without a domain the bot polls and Caddy serves `https://localhost:8443`
+over a loopback binding. Access the panel through SSH using the CA certificate
+from `botctl domain certificate`. For a public domain, `botctl domain set`
+verifies DNS and TLS before registering the Telegram webhook.
 
 **Update:** run the newer `.run` file on the server. It does: backup -> load new version -> migrate -> restart -> health check -> **automatic rollback** if unhealthy. Previous version is kept for `botctl rollback`.
 

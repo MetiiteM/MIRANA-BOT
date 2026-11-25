@@ -1,0 +1,152 @@
+import ast
+import hashlib
+import io
+import secrets
+import shutil
+import tarfile
+from argparse import Namespace
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+from deploy import host
+from scripts import build_bundle
+
+from app.cli.archive import seal, unseal
+from app.core.errors import InvalidOperation
+
+
+def test_bundle_contains_web_and_migrations_without_local_data(tmp_path: Path) -> None:
+    root = tmp_path / "source"
+    for name in build_bundle.SOURCE_FILES:
+        destination = root / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(build_bundle.ROOT / name, destination)
+    for name in (
+        "backend/app/main.py",
+        "backend/app/.env",
+        "backend/app/__pycache__/main.pyc",
+        "backend/migrations/env.py",
+        "web/src/main.tsx",
+        "web/dist/index.html",
+        "web/dist/assets/main.js",
+        ".env",
+    ):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name, encoding="utf-8")
+    output = build_bundle.build(root, tmp_path / "dist", build_web=False)
+    contents = output.read_bytes()
+    header, payload = contents.split(b"# __MIRANA_ARCHIVE__\n", 1)
+    assert hashlib.sha256(payload).hexdigest().encode() in header
+    checksum = Path(f"{output}.sha256").read_bytes()
+    assert checksum == f"{hashlib.sha256(contents).hexdigest()}  {output.name}\n".encode()
+    assert build_bundle.build(root, output.parent, build_web=False).read_bytes() == contents
+    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
+        names = archive.getnames()
+        assert "web/dist/assets/main.js" in names
+        assert "web/src/main.tsx" in names
+        assert "backend/migrations/env.py" in names
+        assert "deploy/install.sh" in names
+        assert all(Path(name).name != ".env" and "__pycache__" not in name for name in names)
+    ast.parse((root / "deploy/host.py").read_text(encoding="utf-8"), feature_version=(3, 10))
+
+
+def test_transfer_requires_authentic_archive_before_releasing_plaintext() -> None:
+    phrase = secrets.token_bytes(32)
+    payload = secrets.token_bytes(1024 * 1024 + 5)
+    archive = io.BytesIO()
+    seal(io.BytesIO(payload), archive, phrase)
+    encrypted = archive.getvalue()
+    assert payload[:64] not in encrypted
+    extracted = io.BytesIO()
+    unseal(io.BytesIO(encrypted), extracted, phrase)
+    assert extracted.getvalue() == payload
+    output = io.BytesIO()
+    for data, password in (
+        (encrypted, secrets.token_bytes(32)),
+        (encrypted[:-1], phrase),
+        (encrypted[:-1] + bytes([encrypted[-1] ^ 1]), phrase),
+    ):
+        with pytest.raises(InvalidOperation):
+            unseal(io.BytesIO(data), output, password)
+        assert not output.getvalue()
+
+
+def test_loopback_and_public_bindings_use_one_validated_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    values = host.new_env("test", "")
+    monkeypatch.setenv("DOCKER_HOST", "tcp://example.test:2375")
+    monkeypatch.setenv("MIRANA_HTTP_MAPPING", "80:80")
+    stack = host.Stack(tmp_path, "0.3.0", values)
+    assert stack.environment()["MIRANA_HTTP_MAPPING"] == "127.0.0.1:8000:80"
+    assert stack.environment()["MIRANA_HTTPS_MAPPING"] == "127.0.0.1:8443:443"
+    assert stack.environment()["ADMIN_ORIGIN"] == "https://localhost:8443"
+    assert "DOCKER_HOST" not in stack.environment()
+    assert "--profile" in stack.arguments("up")
+    public = host.Stack(tmp_path, "0.3.0", {**values, "MIRANA_DOMAIN": "example.test"})
+    assert public.environment()["MIRANA_HTTPS_MAPPING"] == "443:443"
+    assert public.webhook == "https://example.test/tg/webhook"
+    assert "--profile" not in public.arguments("up")
+    env = host.format_env(values).decode()
+    assert host.parse_env(env) == values
+    with pytest.raises(host.OperationError):
+        host.parse_env(env + "DOCKER_HOST='tcp://example.test:2375'\n")
+    with pytest.raises(host.OperationError):
+        host.domain_name("example.test { reverse_proxy elsewhere }")
+
+
+def test_broken_candidate_recovers_pre_update_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed, bundle = tmp_path / "installed", tmp_path / "bundle"
+    for directory in ("releases", "history", "state"):
+        (installed / directory).mkdir(parents=True)
+    bundle.mkdir()
+    (bundle / "VERSION").write_text("0.4.0\n", encoding="ascii")
+    old = host.Stack(installed, "0.3.0", host.new_env("test", ""))
+    host.save_env(old)
+    host.mark_active(old)
+    order = []
+
+    def run(stack: host.Stack, *args: str, **_options: object) -> None:
+        order.append((stack.release, args[0]))
+
+    def start(stack: host.Stack, _previous: str = "") -> None:
+        order.append((stack.release, "start"))
+        if stack.release == "0.4.0":
+            raise host.OperationError("Candidate readiness test failed.")
+
+    def snapshot(stack: host.Stack, path: Path, _password: str) -> None:
+        order.append((stack.release, "snapshot"))
+        path.write_bytes(b"test")
+
+    @contextmanager
+    def unpack(
+        stack: host.Stack, path: Path, _password: str
+    ) -> Iterator[tuple[Path, dict[str, str], str]]:
+        assert path.is_file()
+        yield path, old.values, stack.release
+
+    monkeypatch.setattr(host.Stack, "run", run)
+    monkeypatch.setattr(host.Stack, "start", start)
+    monkeypatch.setattr(
+        host.Stack, "migrate", lambda stack: order.append((stack.release, "migrate"))
+    )
+    monkeypatch.setattr(
+        host.Stack, "audit", lambda stack, action: order.append((stack.release, action))
+    )
+    monkeypatch.setattr(host, "firewall", lambda **_: None)
+    monkeypatch.setattr(host, "install_entry", lambda _: None)
+    monkeypatch.setattr(host, "snapshot", snapshot)
+    monkeypatch.setattr(host, "unpack", unpack)
+    monkeypatch.setattr(host, "replace_database", lambda s, _: order.append((s.release, "restore")))
+    args = Namespace(domain=None, bot_token=None, non_interactive=True)
+    with pytest.raises(host.OperationError, match="Candidate readiness"):
+        host.apply_release(installed, bundle, args)
+    assert order.index(("0.3.0", "snapshot")) < order.index(("0.4.0", "migrate"))
+    assert order[-3:] == [("0.3.0", "restore"), ("0.3.0", "start"), ("0.3.0", "rollback")]
+    assert host.active(installed) == old
+    assert not (installed / "pending.json").exists()

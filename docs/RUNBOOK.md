@@ -1,0 +1,153 @@
+# Mirana operations
+
+## Build on Windows
+
+With the Python virtual environment active and web dependencies installed,
+run `python scripts/build_bundle.py` from the project root. It creates
+`dist/mirana-0.3.0.run` and its `.sha256` file. The bundle includes the
+compiled web panel, source, migrations, and deployment files. Installation
+downloads Ubuntu packages, base images, and Python packages.
+
+## Install on Ubuntu
+
+Use a dedicated Ubuntu 22.04 or 24.04 systemd host with at least 1 GiB of RAM
+plus swap and 3 GiB of free disk. Run these commands beside the transferred
+bundle and checksum.
+
+```bash
+sha256sum --check mirana-0.3.0.run.sha256
+bash mirana-0.3.0.run --verify
+sudo bash mirana-0.3.0.run
+```
+
+The installer prompts privately for a Telegram token and offers a public
+domain or an SSH tunnel. For automation, use `--non-interactive` and set
+`MIRANA_BOT_TOKEN` in the installer's environment from your secret store.
+`--bot-token` and `--domain` are also available. The private prompt and
+environment option keep the token out of shell history.
+
+Use the printed enrollment code within 15 minutes.
+
+```bash
+sudo botctl admin enroll
+sudo botctl status
+```
+
+Choose an owner username and password, then verify an authenticator code.
+`sudo botctl admin enrollment-code` can issue a fresh code while the
+database has no administrator. Save web recovery codes from Account
+Security after signing in.
+
+### Local panel over SSH
+
+The tunnel mode runs the polling bot and binds the panel to loopback.
+Obtain the local CA certificate through SSH and trust it in the browser
+profile or workstation certificate store used for administration.
+
+```bash
+ssh YOUR_HOST 'sudo botctl domain certificate' > mirana-local-ca.crt
+ssh -N -L 8443:127.0.0.1:8443 YOUR_HOST
+```
+
+Open `https://localhost:8443`. This origin is used for cookies, origin
+checks, and passkeys. Production password and second-factor requirements
+apply over the tunnel.
+
+### Public domain and Telegram webhook
+
+Point the DNS records to the server and allow inbound TCP 80 and 443 at
+the provider firewall. Run `sudo botctl domain set YOUR_DOMAIN`. Mirana
+checks public DNS, waits for a trusted certificate and its own health
+response, and registers the Telegram webhook. Use `botctl domain status`
+to check the active address or `sudo botctl domain clear` to return to
+loopback TLS and polling.
+
+## Update and roll back
+
+Transfer and verify the newer bundle. Run
+`sudo bash mirana-NEW_VERSION.run --non-interactive` or
+`sudo botctl update /path/to/mirana-NEW_VERSION.run`. The installer builds
+the candidate before pausing application services and making an encrypted
+snapshot. It then migrates, starts the candidate, and checks PostgreSQL,
+the worker, Caddy, and Telegram configuration. A failure after the
+snapshot triggers restoration of the previous release and database.
+An interrupted update with a pending recovery record is also recovered
+at reboot or when the operator next runs `botctl`.
+
+`sudo botctl rollback` restores the last pre-update snapshot. Export newer
+data you need to retain before confirming the restore.
+
+## Back up or move to another host
+
+- `sudo botctl backup` creates an encrypted restore point under
+  `/opt/mirana/history`. Use `sudo botctl restore FILE` to restore a
+  same-release archive from that installation.
+- `sudo botctl export [FILE]` produces one passphrase-protected archive.
+  It includes PostgreSQL, encrypted receipt images, settings, and the
+  environment secrets needed to decrypt existing data. The worker also
+  creates nightly database backups with its configured retention policy.
+- Install the same release on the destination in SSH tunnel mode with a
+  separate temporary bot token. When ready to cut over, run `sudo botctl stop` and then
+  `sudo botctl export` on the source. Copy the final export, keep its
+  passphrase separate, and run `sudo botctl import FILE` on the destination.
+  The destination keeps its
+  database credentials, local archive key, and domain configuration.
+  Import restores the source bot token and application encryption key.
+  Set the public domain on the destination after import if needed.
+- Check the destination's `botctl status`, web login, receipt access, and
+  Telegram delivery before retiring the source. To resume the source,
+  clear the domain on the destination if it has a webhook, stop the
+  destination, and run `sudo botctl start` on the source.
+
+For numeric file menus, place move archives and update bundles under
+`/opt/mirana/transfer` as root.
+
+## Terminal panel and lost access
+
+Run `sudo botctl` in an 80×24 or larger terminal. Use `ssh -t` when invoking
+the menu as a remote command. Use 0 to go back, 8 and 9 for pages, and 1 or
+2 to confirm or decline a change. Mutations write to the application audit
+trail. The private web panel displays receipt images.
+
+If an administrator loses access, use trusted shell access and select the
+account under **Settings and admins**. The corresponding commands are
+
+```text
+sudo botctl admin list
+sudo botctl admin reset-password ADMIN_ID
+sudo botctl admin reset-2fa ADMIN_ID
+sudo botctl admin revoke-sessions ADMIN_ID
+```
+
+The 2FA reset verifies a new authenticator code before replacing factors.
+It invalidates old passkeys, recovery codes, pending challenges, and
+sessions. Root shell access is privileged access to the deployment.
+
+## Rotate credentials and respond to incidents
+
+- For a Telegram token rotation, switch to polling with `botctl domain clear`
+  if needed, revoke the old token in BotFather, and set the replacement with
+  `botctl config set TELEGRAM_BOT_TOKEN`. Re-enable the domain once the
+  replacement works.
+- Reset administrator credentials using the recovery procedure above.
+  Rotate a VPN panel credential on that panel, then store the replacement
+  in Mirana's encrypted configuration.
+- The application key protects stored panel credentials, receipts, and
+  administrator factors. Keep it with encrypted off-host exports. A key
+  compromise requires re-encrypting stored data before changing the key.
+- During an outage, use `botctl maintenance on` when purchases should pause.
+  Check service status, logs, jobs, and panel health before deciding on a
+  restore or rollback.
+
+## Host controls to verify
+
+- Only Caddy publishes application ports. The Python application runs
+  unprivileged and uses a PostgreSQL role without cluster administration
+  privileges.
+- Protect `/opt/mirana`, exported archives, and the Docker socket.
+  The installer creates a root-owned `.env` with mode `0600`.
+- Check provider firewall rules. Docker's published ports are controlled by
+  its port bindings and packet filtering.
+  [Docker firewall documentation](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+- Verify backups, Caddy TLS renewal, log rotation, and restart behavior
+  on the designated test host.

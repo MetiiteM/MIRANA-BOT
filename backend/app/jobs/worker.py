@@ -16,8 +16,9 @@ from app.bot.dispatcher import make_session
 from app.bot.notifications import TelegramDelivery
 from app.bot.payment_delivery import PaymentDelivery
 from app.core.config import Settings
-from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
+from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory, database_is_ready
 from app.core.logging import configure_logging, correlation_id
+from app.core.readiness import mark_ready, waiting_for_release
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.jobs.schedules import PeriodicJob, schedule_due
@@ -96,19 +97,28 @@ async def run(
     engine = create_engine(settings)
     sessions = create_session_factory(engine)
     worker = str(uuid4())
-    broadcast_task = (
-        asyncio.create_task(broadcast_delivery.run(bot, sessions, stop))
-        if bot is not None
-        else None
-    )
+    broadcast_task = None
     logger.info("Worker started.")
+    ready = False
     try:
+        while await waiting_for_release():
+            if stop.is_set():
+                return
+            if not ready and await database_is_ready(engine):
+                await mark_ready()
+                ready = True
+            await asyncio.sleep(1)
+        if bot is not None:
+            broadcast_task = asyncio.create_task(broadcast_delivery.run(bot, sessions, stop))
         while not stop.is_set():
             try:
                 async with sessions.begin() as session:
                     if schedules:
                         await schedule_due(session, schedules)
                     claimed = await queue.claim(session, worker, handlers.keys())
+                if not ready:
+                    await mark_ready()
+                    ready = True
                 if claimed is not None:
                     await execute_claim(sessions, claimed, handlers)
                     continue
