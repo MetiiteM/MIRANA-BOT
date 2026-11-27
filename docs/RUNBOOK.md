@@ -37,28 +37,14 @@ checkout. On GitHub, attach the server's public SSH key under **Settings →
 Deploy keys** and leave write access disabled. The private key stays on the
 server. [GitHub deploy keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
 
-Replace `OWNER` with your GitHub username or use the SSH URL of your private
-repository. Run this compound command as your regular Linux user. It uses
-`sudo` for host dependencies and the installer and uses your SSH key for Git.
+Run the [Quick start command](../README.md#quick-start) as your regular Linux
+user in an interactive terminal. If you are using a fork, substitute the SSH
+URL of your private repository. The command uses your SSH key for Git and
+`sudo` for host dependencies, installation, and first-owner enrollment.
 
-```bash
-(
-  set -e
-  repo='git@github.com:OWNER/MIRANA-BOT.git'
-  ref='v0.5.0'
-  command -v git >/dev/null || { sudo apt-get update && sudo apt-get install -y git; }
-  work=$(mktemp -d)
-  trap 'rm -rf -- "$work"' EXIT
-  git clone --depth 1 --single-branch --branch "$ref" -- "$repo" "$work/source"
-  sudo bash "$work/source/deploy/install.sh" --from-source
-)
-```
-
-The installer checks Ubuntu, installs Docker and its plugins as needed,
-builds the web interface in Docker, validates the stack, and installs it
-under `/opt/mirana`. On an existing installation, use a newer release tag in
-the same command. It preserves host settings and uses the same encrypted
-backup and automatic rollback as a bundle update.
+On an existing installation, replace the release tag at the end of the command.
+It preserves host settings and uses the same encrypted backup and automatic
+rollback as a bundle update. Enrollment runs only when a setup code is pending.
 
 ## Install on Ubuntu from a bundle
 
@@ -80,8 +66,9 @@ environment option keep the token out of shell history.
 If you reuse the development bot token, stop its Windows polling process
 before enabling polling or a webhook on Ubuntu.
 
-The token prompt and owner enrollment below apply to both installation
-methods.
+The token prompt and one-time owner code apply to both installation methods.
+Quick Start opens the enrollment prompt and checks status automatically.
+For bundle installs or to resume a canceled setup, run the commands below.
 
 Use the printed enrollment code within 15 minutes.
 

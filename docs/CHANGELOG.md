@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added a one-line Quick Start for private repository installs and upgrades,
+  including first-owner enrollment and a service status check.
+
 ## 0.5.0
 
 - Plan volume is entered in decimal gigabytes in web administration.
