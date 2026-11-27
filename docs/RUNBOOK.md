@@ -5,7 +5,7 @@
 The source repository uses a version tag for each release. The local
 `release` Git remote is a private bare repository. Keep it on the
 development host or point that remote at a private repository you control.
-The Ubuntu installation uses the release bundle.
+Ubuntu can install directly from a private Git remote or a release bundle.
 
 For each release, increment `VERSION` and update `docs/CHANGELOG.md`. With
 the Python virtual environment active, run the following from the project
@@ -13,12 +13,10 @@ root. Run `npm ci --prefix web` first on a fresh checkout.
 
 ```powershell
 python scripts/check.py
-python scripts/build_bundle.py
 ```
 
-The build writes `dist/mirana-<version>.run` and its `.sha256` file. Commit
-the release changes, then tag that commit and push the version to the private
-remote. Use the version from `VERSION` in the tag.
+Commit the release changes, then tag that commit and push the version to the
+private remote. Use the version from `VERSION` in the tag.
 
 ```powershell
 $version = (Get-Content VERSION -Raw).Trim()
@@ -26,13 +24,43 @@ git tag -a "v$version" -m "Mirana $version"
 git push release main "v$version"
 ```
 
-Keep each released bundle and checksum together. Create a new version for
-each subsequent update so each tag corresponds to a single bundle. The
-bundle includes the compiled web panel, source, migrations, and deployment
-files. Local settings and database contents are excluded. Installation
-downloads Ubuntu packages, base images, and Python packages.
+Create a new version for each subsequent update. If you need an offline
+source bundle, run `python scripts/build_bundle.py` from the corresponding
+tag and keep the resulting `dist/mirana-<version>.run` and `.sha256` together.
+The bundle includes the compiled web panel, source, migrations, and
+deployment files. Local settings and database contents are excluded.
 
-## Install on Ubuntu
+## Install from a private Git repository
+
+Use a private repository with read access for the Linux account doing the
+checkout. On GitHub, attach the server's public SSH key under **Settings →
+Deploy keys** and leave write access disabled. The private key stays on the
+server. [GitHub deploy keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
+
+Replace `OWNER` with your GitHub username or use the SSH URL of your private
+repository. Run this compound command as your regular Linux user. It uses
+`sudo` for host dependencies and the installer and uses your SSH key for Git.
+
+```bash
+(
+  set -e
+  repo='git@github.com:OWNER/MIRANA-BOT.git'
+  ref='v0.5.0'
+  command -v git >/dev/null || { sudo apt-get update && sudo apt-get install -y git; }
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  git clone --depth 1 --single-branch --branch "$ref" -- "$repo" "$work/source"
+  sudo bash "$work/source/deploy/install.sh" --from-source
+)
+```
+
+The installer checks Ubuntu, installs Docker and its plugins as needed,
+builds the web interface in Docker, validates the stack, and installs it
+under `/opt/mirana`. On an existing installation, use a newer release tag in
+the same command. It preserves host settings and uses the same encrypted
+backup and automatic rollback as a bundle update.
+
+## Install on Ubuntu from a bundle
 
 Use a dedicated Ubuntu 22.04 or 24.04 systemd host with at least 1 GiB of RAM
 plus swap and 3 GiB of free disk. Run these commands beside the transferred
@@ -51,6 +79,9 @@ domain or an SSH tunnel. For automation, use `--non-interactive` and set
 environment option keep the token out of shell history.
 If you reuse the development bot token, stop its Windows polling process
 before enabling polling or a webhook on Ubuntu.
+
+The token prompt and owner enrollment below apply to both installation
+methods.
 
 Use the printed enrollment code within 15 minutes.
 
@@ -165,6 +196,10 @@ Persian or English bot message. The confirmation shows the proposed change.
    within three minutes. Use `/admin` to reopen the active panel.
 4. Choose **End access** in Telegram or **Revoke access** in Account Security
    to close the session. Signing out of its issuing web session also revokes it.
+
+Under **Bot settings** choose the language, display currency, payment window
+or reminder thresholds and confirm the proposed value. Payment window and
+maintenance changes require recent identity verification.
 
 In a forum group, `/admin` offers a link to the bot's private chat. Continue
 to use **Telegram report topics** in Bot Settings for operational reports.

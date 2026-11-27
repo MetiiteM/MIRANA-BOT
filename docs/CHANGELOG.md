@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.5.0
+
+- Plan volume is entered in decimal gigabytes in web administration.
+- Owners can see full saved card numbers. Other roles receive masked numbers.
+- Grouped bot settings offer direct editors, and Telegram administration
+  can change supported operational settings with confirmation.
+- Added web interface language and theme preferences and authenticated
+  password changes with revocation of existing sessions.
+- Added direct installation and upgrades from a private tagged Git checkout.
+
 ## 0.4.2
 
 - Prepared the Linux installer and documented the private release and update

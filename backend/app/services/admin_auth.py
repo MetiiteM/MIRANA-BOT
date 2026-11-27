@@ -11,8 +11,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.admin_credentials import totp_counter, verify_password
-from app.core.errors import AuthorizationError
+from app.core.admin_credentials import hash_password, totp_counter, verify_password
+from app.core.errors import AuthorizationError, InvalidOperation
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import (
@@ -423,6 +423,22 @@ async def _complete(
         )
     )
     return SignIn(raw, admin.id)
+
+
+async def change_password(db: AsyncSession, active: Current, password: SecretStr) -> None:
+    payment_admins.validate_owner_password(password)
+    admin = await db.get_one(Admin, active.admin.id, with_for_update=True, populate_existing=True)
+    if admin.status != "active" or admin.security_version != active.session.security_version:
+        raise AuthorizationError("Administrator authentication is no longer valid.")
+    if await verify_password(password, admin.password_hash):
+        raise InvalidOperation("The new password must differ from the existing password.")
+    admin.password_hash = await hash_password(password)
+    # The security version invalidates sessions and challenges without
+    # acquiring other session locks while this request holds its own.
+    admin.security_version += 1
+    await audit.log(
+        db, actor=active.actor, action="admin.password_changed", entity="admin", entity_id=admin.id
+    )
 
 
 async def rotate_recovery(db: AsyncSession, active: Current) -> list[str]:

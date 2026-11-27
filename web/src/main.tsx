@@ -13,6 +13,7 @@ import { label } from "./format"
 import { Marketing, OperatorArea, Operators } from "./Marketing"
 import { Dashboard, Orders, Services, Users } from "./Operations"
 import { Payments } from "./Payments"
+import { Preferences, usePreferences, useWording, type InterfaceLanguage, type InterfaceTheme } from "./preferences"
 import { Admins, Roles, Security } from "./Security"
 import { Audit, Jobs, Settings } from "./System"
 import { Button, Dialog, ErrorNote, Loading, PageHeader } from "./ui"
@@ -71,22 +72,37 @@ const groups: { title: string; links: Destination[] }[] = [
   ] },
 ]
 
+const englishDestinations: Record<string, string> = {
+  "/": "Overview", "/orders": "Orders", "/services": "Subscriptions", "/payments": "Payments and receipts",
+  "/users": "Customers", "/tickets": "Support tickets", "/plans": "Plans", "/locations": "Locations",
+  "/panels": "Connection panels", "/builder": "Bot menu editor", "/settings": "Bot settings",
+  "/cards": "Bank cards", "/broadcasts": "Broadcasts", "/marketing": "Marketing and discounts",
+  "/operator": "My customers", "/operations": "Operations status", "/backups": "Backups", "/jobs": "Jobs",
+  "/audit": "Audit log", "/admins": "Administrators", "/operators": "Operators",
+  "/roles": "Roles and permissions", "/security": "Account settings",
+}
+const englishGroups = ["Operations", "Bot management", "System"]
+
 function ThemeButton({ dark, toggle }: { dark: boolean; toggle: () => void }) {
-  return <Button variant="secondary" size="icon" aria-label={dark ? "حالت روشن" : "حالت تیره"} onClick={toggle}>{dark ? <Sun size={19} /> : <Moon size={19} />}</Button>
+  const word = useWording()
+  return <Button variant="secondary" size="icon" aria-label={dark ? word("حالت روشن", "Light mode") : word("حالت تیره", "Dark mode")} onClick={toggle}>{dark ? <Sun size={19} /> : <Moon size={19} />}</Button>
 }
 
 function Navigation({ session, close }: { session: Session; close?: () => void }) {
-  return <nav className="navigation" aria-label="مسیرهای پنل">
-    {groups.map(group => {
+  const word = useWording()
+  return <nav className="navigation" aria-label={word("مسیرهای پنل", "Admin navigation")}>
+    {groups.map((group, index) => {
       const links = group.links.filter(link => available(link, session))
-      return links.length ? <div className="nav-group" key={group.title}><h2>{group.title}</h2>
-        {links.map(({ href, title, icon: Icon }) => <NavLink key={href} to={href} end={href === "/"} onClick={close}><Icon size={19} /><span>{title}</span></NavLink>)}
+      return links.length ? <div className="nav-group" key={group.title}><h2>{word(group.title, englishGroups[index])}</h2>
+        {links.map(({ href, title, icon: Icon }) => <NavLink key={href} to={href} end={href === "/"} onClick={close}><Icon size={19} /><span>{word(title, englishDestinations[href])}</span></NavLink>)}
       </div> : null
     })}
   </nav>
 }
 
 function Workspace({ session, dark, toggle }: { session: Session; dark: boolean; toggle: () => void }) {
+  const word = useWording()
+  const { language } = usePreferences()
   const [menu, setMenu] = useState(false)
   const [logoutError, setLogoutError] = useState<unknown>()
   const [loggingOut, setLoggingOut] = useState(false)
@@ -127,46 +143,67 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
       <div className="workspace-main">
         <header className="topbar">
           <div className="topbar-title">
-            <Button className="mobile-menu" size="icon" variant="secondary" aria-label="باز کردن منوی پنل" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22} /></Button>
-            <span>{current?.title ?? "پنل مدیریت میر‌انا"}</span>
+            <Button className="mobile-menu" size="icon" variant="secondary" aria-label={word("باز کردن منوی پنل", "Open admin menu")} aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22} /></Button>
+            <span>{current ? word(current.title, englishDestinations[current.href]) : word("پنل مدیریت میر‌انا", "Mirana administration")}</span>
           </div>
           <div className="topbar-actions">
             <div className="account"><span>{session.username.slice(0, 2).toUpperCase()}</span><div><bdi>{session.username}</bdi><small>{label(session.role)}</small></div></div>
             <ThemeButton dark={dark} toggle={toggle} />
-            <Button title="خروج از حساب" aria-label="خروج از حساب" size="icon" variant="secondary" disabled={loggingOut} onClick={() => void logout()}><LogOut size={18} /></Button>
+            <Button title={word("خروج از حساب", "Sign out")} aria-label={word("خروج از حساب", "Sign out")} size="icon" variant="secondary" disabled={loggingOut} onClick={() => void logout()}><LogOut size={18} /></Button>
           </div>
         </header>
         <main className="workspace-content" id="main-content">
           <ErrorNote error={logoutError} />
           <Routes>
-            {visible.map(({ href, View }) => <Route key={href} path={href} element={<View />} />)}
+            {visible.map(({ href, View }) => <Route key={href} path={href} element={language === "en" && href !== "/security" && href !== "/settings"
+              ? <div className="page-content" lang="fa" dir="rtl"><View /></div> : <View />} />)}
             {!visible.some(link => link.href === "/") && <Route path="/" element={<Navigate to={visible[0]?.href ?? "/security"} replace />} />}
             <Route path="*" element={<PageHeader title="صفحه در دسترس نیست" description="از منوی پنل یکی از صفحه‌های مجاز را انتخاب کنید." />} />
           </Routes>
         </main>
       </div>
-      {menu && <Dialog title="منوی پنل" onClose={() => setMenu(false)}><div className="drawer-nav"><Navigation session={session} close={() => setMenu(false)} /></div></Dialog>}
+      {menu && <Dialog title={word("منوی پنل", "Admin menu")} onClose={() => setMenu(false)}><div className="drawer-nav"><Navigation session={session} close={() => setMenu(false)} /></div></Dialog>}
     </div>
   </SecureProvider></SessionProvider>
 }
 function App() {
-  const [dark, setDark] = useState(() => {
+  const [language, changeLanguage] = useState<InterfaceLanguage>(() => localStorage.getItem("mirana-language") === "en" ? "en" : "fa")
+  const [theme, changeTheme] = useState<InterfaceTheme>(() => {
     const saved = localStorage.getItem("mirana-theme")
-    return saved === "dark" || (!saved && matchMedia("(prefers-color-scheme: dark)").matches)
+    return saved === "dark" || saved === "light" ? saved : "system"
   })
+  const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches)
+  useEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)")
+    const update = () => setSystemDark(media.matches)
+    media.addEventListener("change", update)
+    return () => media.removeEventListener("change", update)
+  }, [])
+  const dark = theme === "dark" || (theme === "system" && systemDark)
   useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light" }, [dark])
-  function toggle() {
-    localStorage.setItem("mirana-theme", dark ? "light" : "dark")
-    setDark(!dark)
+  useEffect(() => {
+    document.documentElement.lang = language
+    document.documentElement.dir = language === "fa" ? "rtl" : "ltr"
+  }, [language])
+  function setLanguage(value: InterfaceLanguage) {
+    localStorage.setItem("mirana-language", value)
+    changeLanguage(value)
   }
+  function setTheme(value: InterfaceTheme) {
+    localStorage.setItem("mirana-theme", value)
+    changeTheme(value)
+  }
+  function toggle() { setTheme(dark ? "light" : "dark") }
   const session = useQuery({ queryKey: sessionKey, queryFn: ({ signal }) => currentSession(signal) })
   useEffect(() => {
     if (session.data === null) queryClient.removeQueries({ predicate: query => query.queryKey[0] !== "session" })
   }, [session.data])
   if (session.isPending) return <main className="boot"><Loading /></main>
   if (session.isError && !session.data) return <main className="boot"><ErrorNote error={session.error} /><Button onClick={() => void session.refetch()}>تلاش دوباره</Button></main>
-  return session.data ? <Workspace session={session.data} dark={dark} toggle={toggle} /> :
-    <><div className="public-theme"><ThemeButton dark={dark} toggle={toggle} /></div><LoginPage /></>
+  return <Preferences.Provider value={{ language, theme, setLanguage, setTheme }}>
+    {session.data ? <Workspace session={session.data} dark={dark} toggle={toggle} /> :
+      <><div className="public-theme"><ThemeButton dark={dark} toggle={toggle} /></div><LoginPage /></>}
+  </Preferences.Provider>
 }
 
 createRoot(document.getElementById("root")!).render(

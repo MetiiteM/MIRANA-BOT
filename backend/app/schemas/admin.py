@@ -244,6 +244,7 @@ class CardUpdate(Input):
 
 
 class CardOut(Record):
+    number: str | None = None
     id: int
     label: str
     holder: str

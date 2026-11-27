@@ -1,4 +1,19 @@
 TEXTS = {
+    "ta_settings": {"fa": "⚙️ تنظیمات ربات", "en": "⚙️ Bot settings"},
+    "ta_default_language": {"fa": "زبان پیش‌فرض کاربران", "en": "Default customer language"},
+    "ta_currency": {"fa": "واحد نمایش مبلغ", "en": "Display currency"},
+    "ta_payment_window": {"fa": "مهلت پرداخت (دقیقه)", "en": "Payment window (minutes)"},
+    "ta_expiry_days": {"fa": "هشدار انقضا (روز)", "en": "Expiry reminder (days)"},
+    "ta_traffic_percent": {"fa": "هشدار مصرف (درصد)", "en": "Usage reminder (percent)"},
+    "ta_setting_fa": {"fa": "فارسی", "en": "Persian"},
+    "ta_setting_en": {"fa": "انگلیسی", "en": "English"},
+    "ta_setting_toman": {"fa": "تومان", "en": "Toman"},
+    "ta_setting_rial": {"fa": "ریال", "en": "Rial"},
+    "ta_setting_current": {"fa": "مقدار فعلی: {{ value }}", "en": "Current value: {{ value }}"},
+    "ta_setting_change": {
+        "fa": "«{{ title }}» به «{{ value }}» تغییر کند؟",
+        "en": "Change {{ title }} to {{ value }}?",
+    },
     "ta_title": {"fa": "مدیریت میرانا", "en": "Mirana admin"},
     "ta_home": {"fa": "پنل مدیریت", "en": "Admin home"},
     "ta_private": {

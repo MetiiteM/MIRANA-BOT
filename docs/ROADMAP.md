@@ -171,6 +171,9 @@ How to use:
 ---
 
 ## Phase 11: Packaging, one-command deployment and terminal panel
+
+Follow-up: a private tagged Git checkout can install or update the same
+`/opt/mirana` stack with the repository installer.
 **Goal:** move the finished project from the Windows dev host to the foreign Linux server with **one file and one command**, and manage it from a tidy terminal panel.
 **Tasks**
 - `deploy/Dockerfile` (multi-stage: build web UI, slim Python runtime with Tesseract `fas`), `docker-compose.yml` (web, worker, postgres, caddy; healthchecks; named volumes; only Caddy exposes ports), `Caddyfile.tmpl`.

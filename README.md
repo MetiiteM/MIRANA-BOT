@@ -6,19 +6,14 @@ panel driver and database-driven menus.
 
 ## Install and update on Ubuntu
 
-The release bundle installs Mirana with Docker Compose under `/opt/mirana`
-on Ubuntu 22.04 or 24.04 LTS. Use a dedicated host with at least 1 GiB of RAM
-plus swap and 3 GiB of free disk.
+The repository installer uses Docker Compose under `/opt/mirana` on Ubuntu
+22.04 or 24.04 LTS. Use a dedicated host with at least 1 GiB of RAM plus swap
+and 3 GiB of free disk. Give the Linux user read access to your private Git
+remote first.
 
-```bash
-sha256sum -c mirana-0.4.2.run.sha256
-sudo bash mirana-0.4.2.run
-```
-
-For a later release, transfer its bundle and run
-`sudo botctl update /path/to/mirana-NEW_VERSION.run`. See the
-[operations runbook](docs/RUNBOOK.md) for admin setup, the SSH tunnel,
-backups, and the source release workflow.
+Follow the [one-command Git installation](docs/RUNBOOK.md#install-from-a-private-git-repository).
+To update, run the same command with a newer release tag. The runbook covers
+admin setup, HTTPS, the SSH tunnel, backup and rollback.
 
 ## Local setup
 

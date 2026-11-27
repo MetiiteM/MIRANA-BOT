@@ -13,7 +13,7 @@ x-app: &app
     dockerfile: deploy/Dockerfile
     target: runtime
     args:
-      WEB_SOURCE: web-prebuilt
+      WEB_SOURCE: "${MIRANA_WEB_SOURCE:-web-prebuilt}"
   restart: unless-stopped
   init: true
   cap_drop: [ALL]

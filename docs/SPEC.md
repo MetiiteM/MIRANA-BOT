@@ -18,7 +18,7 @@ Status: v1 draft. Source of truth for *what* we build and *why*. Order of work l
 | Platform | Telegram only now. Messenger layer kept separate for future platforms |
 | Users | Mostly Iranian users; bot hosted on a foreign server |
 | Hosts | **Dev:** Windows Server in Iran, native (no Docker). **Prod:** foreign Linux server, Docker Compose. Code is cross-platform. No Redis |
-| Distribution | Private project. **One self-extracting bundle file** + one command to install, update or move. No GitHub dependency |
+| Distribution | Private tagged Git checkout for one-command install and update. A self-extracting bundle is available for offline source delivery. |
 | Terminal tool | `botctl` CLI + compact **fully numeric** terminal panel (TUI): choose by number, type only when unavoidable (domain, token, names). Also the break-glass recovery path |
 | Production OS | Ubuntu (22.04/24.04 LTS) |
 | Telegram access | Dev host reaches Telegram directly; proxy support stays optional and off by default |
@@ -284,6 +284,13 @@ The owner, manager, sales, support, viewer, and operator roles map to
 fine-grained RBAC permissions. Access is denied by default, and the owner
 role is protected from removal.
 
+Plan volume is entered as a decimal number of gigabytes with 1,024
+megabytes per gigabyte and converted to whole bytes for the API and panel.
+Only the owner role receives complete saved card numbers from the card
+listing. Other roles authorized to read cards receive the final four digits.
+Account settings use a browser preference for language and theme. Password
+changes require step-up and invalidate existing web and Telegram sessions.
+
 Create an account with the Operator role from Admins, then assign users and
 configure optional limits from Operators. After step-up authentication, an
 administrator with admin management permission can set the per-order discount
@@ -346,6 +353,11 @@ before restoring into an empty database in one transaction.
 **Principle:** simple, compact, one command. No scattered files, no manual steps.
 
 **Build (on the dev host):** `python scripts/build_bundle.py` produces **one file**: `dist/<name>-<version>.run` (+ `.sha256`). It is a self-extracting installer containing the source, prebuilt web UI, migrations, `docker-compose.yml`, `Caddyfile` template, Dockerfile and `install.sh`. Version comes from a `VERSION` file.
+
+For a repository installation, clone the chosen private release tag and run
+`sudo bash deploy/install.sh --from-source`. The installer stages committed
+files and builds the web UI in Docker. The release directory and update
+transaction are shared with bundle installation.
 
 See the [operations runbook](RUNBOOK.md) for the deployed command syntax
 and the installation, recovery, and migration procedures.

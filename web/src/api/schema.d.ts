@@ -142,6 +142,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Password */
+        put: operations["update_password_api_admin_auth_password_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/auth/step-up/finish": {
         parameters: {
             query?: never;
@@ -1498,6 +1515,8 @@ export interface components {
         };
         /** CardOut */
         CardOut: {
+            /** Number */
+            number?: string | null;
             /** Id */
             id: number;
             /** Label */
@@ -1866,6 +1885,14 @@ export interface components {
             visibility?: components["schemas"]["Visibility"];
             /** Icon */
             icon?: string | null;
+        };
+        /** NewPassword */
+        NewPassword: {
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
         };
         /** OperationsOut */
         OperationsOut: {
@@ -3060,6 +3087,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChallengeOut"] | components["schemas"]["StepUpOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_password_api_admin_auth_password_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

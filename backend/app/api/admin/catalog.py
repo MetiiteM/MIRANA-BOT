@@ -213,7 +213,9 @@ async def panel_delete(panel_id: PathId, db: DB, ctx: PanelManage) -> None:
 
 
 @router.get("/cards", tags=["admin cards"])
-async def cards(db: DB, options: Slice, client: Client, _: CardRead) -> schema.Page[schema.CardOut]:
+async def cards(
+    db: DB, options: Slice, client: Client, ctx: CardRead
+) -> schema.Page[schema.CardOut]:
     result = await page(db, select(BankCard), BankCard.id, schema.CardOut, options)
     ids = {item.id: item for item in result.items}
     if ids:
@@ -221,7 +223,10 @@ async def cards(db: DB, options: Slice, client: Client, _: CardRead) -> schema.P
             select(BankCard.id, BankCard.number_enc).where(BankCard.id.in_(ids))
         )
         for card_id, encrypted in rows:
-            ids[card_id].last4 = client.cipher.decrypt(encrypted).get_secret_value()[-4:]
+            number = client.cipher.decrypt(encrypted).get_secret_value()
+            ids[card_id].last4 = number[-4:]
+            if ctx.role_key == "owner":
+                ids[card_id].number = number
     return result
 
 

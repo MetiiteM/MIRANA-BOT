@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSecure, useSession } from "./auth"
-import { bytes, date, digits, integer, money, num, optionalInteger, string } from "./format"
+import { bytes, date, digits, integer, money, num, optionalInteger, quotaBytes, quotaInput, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { Button, Check, Dialog, Details, ErrorNote, Field, Form, Input, PageHeader, Select, Status, Textarea, usePagination } from "./ui"
 
@@ -51,7 +51,7 @@ function PlanEditor({ row, close, write }: { row?: Model<"PlanOut">; close: () =
       <Form cancel={close} onSave={async data => {
         const body: Model<"PlanValue"> = {
           name: string(data, "name"), description: string(data, "description") || null, duration_days: integer(data.get("duration")),
-          traffic_bytes: optionalInteger(data.get("traffic")), device_limit: optionalInteger(data.get("devices")), price: integer(data.get("price")),
+          traffic_bytes: quotaBytes(data.get("traffic")), device_limit: optionalInteger(data.get("devices")), price: integer(data.get("price")),
           sort: integer(data.get("sort")), tags: wordList(string(data, "tags")), enabled: data.has("enabled"), is_test: data.has("trial"),
           visibility: visibility(data), location_ids: data.getAll("locations").map(value => integer(value)),
         }
@@ -68,7 +68,7 @@ function PlanEditor({ row, close, write }: { row?: Model<"PlanOut">; close: () =
         <div className="field-grid">
           <Field label="قیمت به ریال"><Input name="price" inputMode="numeric" defaultValue={row?.price ?? 0} dir="ltr" required /></Field>
           <Field label="مدت به روز"><Input name="duration" inputMode="numeric" defaultValue={row?.duration_days ?? 30} dir="ltr" required /></Field>
-          <Field label="حجم به بایت"><Input name="traffic" inputMode="numeric" defaultValue={row?.traffic_bytes ?? ""} dir="ltr" placeholder="نامحدود" /></Field>
+          <Field label="حجم به گیگابایت" hint="مثلاً ۰٫۵ برای ۵۱۲ مگابایت. خالی یعنی نامحدود."><Input name="traffic" inputMode="decimal" defaultValue={quotaInput(row?.traffic_bytes)} dir="ltr" placeholder="نامحدود" /></Field>
           <Field label="حد دستگاه"><Input name="devices" inputMode="numeric" defaultValue={row?.device_limit ?? ""} dir="ltr" placeholder="نامحدود" /></Field>
           <Field label="ترتیب"><Input name="sort" inputMode="numeric" defaultValue={row?.sort ?? 0} dir="ltr" required /></Field>
           <Field label="برچسب‌ها"><Input name="tags" defaultValue={row?.tags.join("، ")} /></Field>
@@ -249,7 +249,7 @@ export function Cards() {
     <PageHeader title="کارت‌های بانکی" description="مقصدهای کارت‌به‌کارت، اولویت و سقف روزانه" actions={write && <Button onClick={() => edit("new")}>افزودن کارت</Button>} />
     <Listing query={query} onPage={setOffset} columns={[
       { title: "عنوان", render: row => row.label }, { title: "بانک", render: row => row.bank }, { title: "دارنده", render: row => row.holder },
-      { title: "چهار رقم آخر", render: row => <bdi>{row.last4}</bdi> }, { title: "سقف روزانه", render: row => row.daily_limit === null ? "نامحدود" : money(row.daily_limit) },
+      { title: "شماره کارت", render: row => <bdi>{row.number ? row.number.match(/.{4}/g)?.join(" ") : `•••• ${row.last4}`}</bdi> }, { title: "سقف روزانه", render: row => row.daily_limit === null ? "نامحدود" : money(row.daily_limit) },
       { title: "وضعیت", render: row => <Status value={row.active ? "active" : "disabled"} /> },
       ...(write ? [{ title: "عملیات", render: (row: Model<"CardOut">) => <EditButton onClick={() => edit(row)}>ویرایش</EditButton> }] : []),
     ]} />

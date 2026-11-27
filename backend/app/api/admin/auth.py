@@ -19,7 +19,7 @@ from app.api.admin.deps import (
 )
 from app.core.admin_credentials import totp_qr_rows
 from app.core.config import Settings
-from app.core.errors import AuthorizationError
+from app.core.errors import AuthorizationError, InvalidOperation
 from app.jobs import queue
 from app.models import Admin, AdminPasskey, AdminSession
 from app.services import admin_auth, admin_passkeys, audit, telegram_admin
@@ -37,6 +37,10 @@ class Input(BaseModel):
 
 class Password(Input):
     password: Annotated[SecretStr, Field(min_length=1, max_length=128)]
+
+
+class NewPassword(Input):
+    password: Annotated[SecretStr, Field(min_length=12, max_length=128)]
 
 
 class Login(Password):
@@ -336,6 +340,17 @@ async def step_start(
         return _challenge(result)
     assert result is None
     return StepUpOut()
+
+
+@private.put("/password", status_code=204)
+async def update_password(data: NewPassword, response: Response, db: DB, ctx: Elevated) -> None:
+    try:
+        await admin_auth.change_password(db, ctx, data.password)
+    except InvalidOperation:
+        raise HTTPException(400, "Choose a different administrator password.") from None
+    response.delete_cookie(
+        admin_auth.COOKIE, path="/", secure=True, httponly=True, samesite="strict"
+    )
 
 
 @private.post("/step-up/finish", status_code=204)

@@ -391,6 +391,32 @@ async def test_login_lockout_redaction_and_ip_allowlist(admin_case: Case) -> Non
     assert blocked.status_code == 403
 
 
+async def test_change_password_and_write_settings_as_owner(admin_case: Case) -> None:
+    case = admin_case
+    old = await case.login()
+    headers = {"X-CSRF-Token": old["csrf_token"]}
+    chosen = {"password": "synthetic-new-password-only"}
+    endpoint = BASE + "/auth/password"
+    assert (await case.client.put(endpoint, headers=headers, json=chosen)).status_code == 403
+    await case.elevate(old["csrf_token"])
+    settings_path = BASE + "/settings/default_language"
+    changed = await case.client.put(settings_path, headers=headers, json={"value": "en"})
+    assert changed.status_code == 200 and changed.json()["value"] == "en"
+    assert (await case.client.put(endpoint, headers=headers, json=chosen)).status_code == 204
+    assert (await case.client.get(BASE + "/auth/session")).status_code == 401
+    login = await case.client.post(BASE + "/auth/login/start", json={"username": "owner", **chosen})
+    assert login.status_code == 200
+    signed = await case.client.post(
+        BASE + "/auth/login/finish",
+        json={"token": login.json()["token"], "method": "totp", "code": case.code()},
+    )
+    assert signed.status_code == 200
+    values = await case.client.get(BASE + "/settings")
+    assert any(
+        item["key"] == "default_language" and item["value"] == "en" for item in values.json()
+    )
+
+
 async def test_step_up_recovery_single_use_and_totp_replacement(admin_case: Case) -> None:
     case = admin_case
     first = await case.login()
@@ -667,6 +693,9 @@ async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
     assert added.status_code == 201
     assert card["number"] not in added.text and added.json()["last4"] == str(card["number"])[-4:]
     card_id = added.json()["id"]
+    owner_cards = await case.client.get(BASE + "/cards")
+    assert owner_cards.headers["Cache-Control"] == "no-store"
+    assert owner_cards.json()["items"][0]["number"] == card["number"]
     assert (
         await case.client.patch(
             BASE + f"/cards/{card_id}", headers=headers, json={"daily_limit": None}
@@ -1011,6 +1040,12 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         await feed(runtime, callback_payload(next(turns), target, photo=photo))
 
     go_plans = callback_for(home, "پلن‌ها")
+    await choose("", data=callback_for(home, "⚙️ تنظیمات ربات"))
+    await choose("واحد نمایش مبلغ")
+    await choose("ریال")
+    await choose("تأیید و اعمال")
+    async with sessions() as db:
+        assert await SettingsStore().get(db, defaults.CURRENCY_DISPLAY) == "rial"
     await choose("", data=go_plans)
     await choose("Synthetic plan · فعال")
     await choose("غیرفعال‌کردن")
@@ -1058,6 +1093,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 1
 
     await feed(runtime, command_payload(next(turns), "/admin"))
+    await choose("⚙️ تنظیمات ربات")
     await choose("حالت نگهداری")
     await choose("فعال‌کردن")
     await choose("تأیید و اعمال")

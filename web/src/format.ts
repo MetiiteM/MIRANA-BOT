@@ -20,9 +20,28 @@ export function integer(value: FormDataEntryValue | null) {
 export function optionalInteger(value: FormDataEntryValue | null) {
   return String(value ?? "").trim() ? integer(value) : null
 }
+const bytesPerGigabyte = 1024 ** 3
+export function quotaBytes(value: FormDataEntryValue | null) {
+  const input = digits(String(value ?? "")).trim().replace("٫", ".")
+  if (!input) return null
+  const count = Math.round(Number(input) * bytesPerGigabyte)
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(input) || !Number.isSafeInteger(count) || count <= 0) {
+    throw new Error("حجم را به گیگابایت و به شکل یک عدد مثبت وارد کنید.")
+  }
+  return count
+}
+export function quotaInput(bytes: number | null | undefined) {
+  if (bytes == null) return ""
+  const gigabytes = bytes / bytesPerGigabyte
+  for (let places = 0; places <= 10; places++) {
+    const value = gigabytes.toFixed(places)
+    if (Math.round(Number(value) * bytesPerGigabyte) === bytes) return value
+  }
+  return String(gigabytes)
+}
 export function string(data: FormData, key: string) { return String(data.get(key) ?? "").trim() }
 export function bytes(value: number | null) {
-  return value === null ? "نامحدود" : `${num(value / 1024 ** 3)} گیگابایت`
+  return value === null ? "نامحدود" : `${num(value / bytesPerGigabyte)} گیگابایت`
 }
 
 const labels: Record<string, string> = {

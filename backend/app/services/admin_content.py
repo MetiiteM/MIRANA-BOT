@@ -28,6 +28,13 @@ async def list_settings(db: AsyncSession) -> list[SettingOut]:
     ]
 
 
+async def get_setting(db: AsyncSession, key: str) -> JsonValue:
+    definition = _DEFINITIONS.get(key)
+    if definition is None:
+        raise NotFound("Setting not found.")
+    return definition.encode(await SettingsStore().get(db, definition))
+
+
 async def set_setting(
     db: AsyncSession, key: str, value: JsonValue, actor: audit.Actor
 ) -> SettingOut:

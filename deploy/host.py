@@ -265,6 +265,9 @@ class Stack:
         environment.update(self.values)
         environment.update(
             MIRANA_RELEASE=self.release,
+            MIRANA_WEB_SOURCE=(
+                "web-prebuilt" if (self.path / "web/dist/index.html").is_file() else "web-build"
+            ),
             MIRANA_ROOT=str(self.root),
             MIRANA_HTTP_MAPPING="80:80" if self.domain else "127.0.0.1:8000:80",
             MIRANA_HTTPS_MAPPING="443:443" if self.domain else "127.0.0.1:8443:443",

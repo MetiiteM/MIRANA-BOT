@@ -2,10 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser"
 import { Fingerprint, KeyRound, Laptop, Send, ShieldCheck } from "lucide-react"
 import { useState } from "react"
-import { api, ApiError, path, read, type Model } from "./api/client"
+import { api, ApiError, path, read, rememberSession, type Model } from "./api/client"
 import { can, sessionKey, useSecure, useSession } from "./auth"
 import { date, digits, num, optionalInteger, integer, string } from "./format"
 import { EditButton, Listing } from "./Lists"
+import { usePreferences, useWording, type InterfaceTheme } from "./preferences"
 import { Button, Check, Details, Dialog, Empty, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Status, usePagination } from "./ui"
 
 function AuthenticatorQr({ rows }: { rows: string[] }) {
@@ -26,6 +27,7 @@ function AuthenticatorQr({ rows }: { rows: string[] }) {
 function TelegramAccess() {
   const cache = useQueryClient()
   const secure = useSecure()
+  const word = useWording()
   const [dialog, setDialog] = useState<"issue" | "revoke">()
   const [grant, setGrant] = useState<Model<"TelegramGrantOut">>()
   const [copied, setCopied] = useState(false)
@@ -37,21 +39,21 @@ function TelegramAccess() {
   })
   const access = query.data
   const description = !access ? "" : !access.linked
-    ? "شناسهٔ عددی تلگرام را در پروفایل خود در بخش «مدیران» ثبت کنید."
-    : access.active_until ? `نشست فعال تا ${date(access.active_until)}`
-      : access.pending_until ? `در انتظار ورود · مهلت کد تا ${date(access.pending_until)}`
-        : access.available ? "برای مدیریت در پیوی ربات، یک کد ورود بسازید."
-          : "این قابلیت به ربات تنظیم‌شده، تأیید دومرحله‌ای و مجوز مدیریت نیاز دارد."
+    ? word("شناسهٔ عددی تلگرام را در پروفایل خود در بخش «مدیران» ثبت کنید.", "Set your numeric Telegram ID on your administrator profile.")
+    : access.active_until ? word("نشست فعال تا", "Active until") + " " + date(access.active_until)
+      : access.pending_until ? word("در انتظار ورود · مهلت کد تا", "Awaiting sign-in · code expires at") + " " + date(access.pending_until)
+        : access.available ? word("برای مدیریت در پیوی ربات، یک کد ورود بسازید.", "Create a sign-in code to manage the bot in private chat.")
+          : word("این قابلیت به ربات تنظیم‌شده، تأیید دومرحله‌ای و مجوز مدیریت نیاز دارد.", "Set up the bot and two-step verification to use Telegram administration.")
   function close() { setDialog(undefined); setGrant(undefined); setCopied(false) }
-  return <Section title="مدیریت در تلگرام">
+  return <Section title={word("مدیریت در تلگرام", "Telegram administration")}>
     <ErrorNote error={query.error} />{query.isPending && <Loading />}
     {access && <div className="security-line">
       <Send size={22} aria-hidden="true" />
-      <div><strong>گفت‌وگوی خصوصی ربات میرانا</strong><p>{description}</p></div>
+      <div><strong>{word("گفت‌وگوی خصوصی ربات میرانا", "Private chat with the Mirana bot")}</strong><p>{description}</p></div>
       <div className="toolbar telegram-access-actions">
-        {access.available && <Button variant="secondary" onClick={() => setDialog("issue")}>ساخت کد ورود</Button>}
+        {access.available && <Button variant="secondary" onClick={() => setDialog("issue")}>{word("ساخت کد ورود", "Create sign-in code")}</Button>}
         {(access.active_until || access.pending_until) &&
-          <Button variant="ghost" onClick={() => setDialog("revoke")}>قطع دسترسی</Button>}
+          <Button variant="ghost" onClick={() => setDialog("revoke")}>{word("قطع دسترسی", "Revoke access")}</Button>}
       </div>
     </div>}
     {dialog === "issue" && <Dialog title="ورود به مدیریت تلگرام" onClose={close}>
@@ -92,8 +94,10 @@ function TelegramAccess() {
 export function Security() {
   const cache = useQueryClient()
   const secure = useSecure()
+  const word = useWording()
+  const preferences = usePreferences()
   const account = useSession()
-  const [mode, setMode] = useState<"totp" | "recovery" | "passkey">()
+  const [mode, setMode] = useState<"totp" | "recovery" | "passkey" | "password">()
   const [totp, setTotp] = useState<Model<"TotpSetupOut">>()
   const [codes, setCodes] = useState<string[]>()
   const [success, setSuccess] = useState("")
@@ -103,27 +107,65 @@ export function Security() {
   const keys = useQuery({ queryKey: ["security", "passkeys"], queryFn: () => read(api.GET(path("/auth/passkeys"))) })
   function close() { setMode(undefined); setTotp(undefined); setCodes(undefined) }
   return <>
-    <PageHeader title="امنیت حساب" description="روش‌های تأیید هویت، کدهای بازیابی و نشست‌های شما" />
+    <PageHeader title={word("امنیت حساب", "Account settings")} description={word("زبان، ظاهر، رمز عبور و روش‌های تأیید هویت حساب شما", "Customize the interface and manage your password and sign-in methods")} />
     {success && <p role="status" className="notice">{success}</p>}
     <div className="dashboard-grid">
-      <Section title="تأیید دومرحله‌ای" actions={<Status value={account.second_factor_enabled ? "active" : "disabled"} />}>
-        <div className="security-line"><ShieldCheck size={22} /><div><strong>برنامهٔ رمزساز</strong><p>ورود با کد شش‌رقمی یک‌بارمصرف</p></div><Button variant="secondary" onClick={() => setMode("totp")}>{account.totp_enabled ? "تغییر رمزساز" : "فعال‌کردن رمزساز"}</Button></div>
-        {account.second_factor_enabled && <div className="security-line"><KeyRound size={22} /><div><strong>کد بازیابی</strong><p>ورود هنگام دسترسی نداشتن به رمزساز یا کلید عبور</p></div><Button variant="secondary" onClick={() => setMode("recovery")}>ساخت کدهای جدید</Button></div>}
+      <Section title={word("ظاهر پنل", "Appearance")}>
+        <div className="field-grid account-preferences">
+          <Field label={word("زبان رابط پنل", "Interface language")}>
+            <Select value={preferences.language} onChange={event => preferences.setLanguage(event.target.value === "en" ? "en" : "fa")}>
+              <option value="fa">فارسی</option><option value="en">English</option>
+            </Select>
+          </Field>
+          <Field label={word("پوسته", "Theme")}>
+            <Select value={preferences.theme} onChange={event => preferences.setTheme(event.target.value as InterfaceTheme)}>
+              <option value="system">{word("مطابق دستگاه", "Use system setting")}</option>
+              <option value="light">{word("روشن", "Light")}</option><option value="dark">{word("تیره", "Dark")}</option>
+            </Select>
+          </Field>
+        </div>
       </Section>
-      <Section title="کلیدهای عبور" actions={<Button variant="secondary" onClick={() => setMode("passkey")}>افزودن کلید</Button>}>
+      <Section title={word("رمز عبور", "Password")} actions={<Button variant="secondary" onClick={() => setMode("password")}>{word("تغییر رمز عبور", "Change password")}</Button>}>
+        <p className="account-preferences">{word("با تغییر رمز، نشست‌های فعال وب و تلگرام پایان می‌یابند.", "Changing your password ends your active web and Telegram sessions.")}</p>
+      </Section>
+    </div>
+    <div className="dashboard-grid">
+      <Section title={word("تأیید دومرحله‌ای", "Two-step verification")} actions={<Status value={account.second_factor_enabled ? "active" : "disabled"} />}>
+        <div className="security-line"><ShieldCheck size={22} /><div><strong>{word("برنامهٔ رمزساز", "Authenticator app")}</strong><p>{word("ورود با کد شش‌رقمی یک‌بارمصرف", "Sign in with a six-digit one-time code")}</p></div><Button variant="secondary" onClick={() => setMode("totp")}>{account.totp_enabled ? word("تغییر رمزساز", "Change authenticator") : word("فعال‌کردن رمزساز", "Set up authenticator")}</Button></div>
+        {account.second_factor_enabled && <div className="security-line"><KeyRound size={22} /><div><strong>{word("کد بازیابی", "Recovery codes")}</strong><p>{word("ورود هنگام دسترسی نداشتن به رمزساز یا کلید عبور", "Sign in if you cannot use your usual verification method")}</p></div><Button variant="secondary" onClick={() => setMode("recovery")}>{word("ساخت کدهای جدید", "Generate new codes")}</Button></div>}
+      </Section>
+      <Section title={word("کلیدهای عبور", "Passkeys")} actions={<Button variant="secondary" onClick={() => setMode("passkey")}>{word("افزودن کلید", "Add passkey")}</Button>}>
         <ErrorNote error={keys.error} />{keys.isPending && <Loading />}
-        {keys.data?.length === 0 && <Empty>هنوز کلید عبوری ثبت نشده است.</Empty>}
-        {keys.data?.map(key => <div className="security-line" key={key.id}><Fingerprint size={22} /><div><strong>{key.label}</strong></div><Button variant="ghost" onClick={() => setRemove(key)}>حذف</Button></div>)}
+        {keys.data?.length === 0 && <Empty>{word("هنوز کلید عبوری ثبت نشده است.", "No passkeys registered.")}</Empty>}
+        {keys.data?.map(key => <div className="security-line" key={key.id}><Fingerprint size={22} /><div><strong>{key.label}</strong></div><Button variant="ghost" onClick={() => setRemove(key)}>{word("حذف", "Remove")}</Button></div>)}
       </Section>
     </div>
     <TelegramAccess />
-    <Section title="نشست‌های باز">
+    <Section title={word("نشست‌های باز", "Active sessions")}>
       <ErrorNote error={sessions.error} />{sessions.isPending && <Loading />}
       {sessions.data?.map(item => <div className="security-line" key={item.id}><Laptop size={22} /><div>
-        <strong>{item.current ? "نشست فعلی" : `ورود در ${date(item.created_at)}`}</strong>
-        <p>آخرین فعالیت {date(item.last_seen_at)} · انقضا {date(item.expires_at)}</p>
-      </div>{!item.current && <Button variant="secondary" onClick={() => setRevoke(item)}>پایان نشست</Button>}</div>)}
+        <strong>{item.current ? word("نشست فعلی", "Current session") : word("ورود در", "Signed in") + " " + date(item.created_at)}</strong>
+        <p>{word("آخرین فعالیت", "Last active")} {date(item.last_seen_at)} · {word("انقضا", "Expires")} {date(item.expires_at)}</p>
+      </div>{!item.current && <Button variant="secondary" onClick={() => setRevoke(item)}>{word("پایان نشست", "End session")}</Button>}</div>)}
     </Section>
+    {mode === "password" && <Dialog title={word("تغییر رمز عبور", "Change password")} onClose={close}>
+      <Form action={word("ذخیرهٔ رمز جدید", "Save new password")} cancel={close} onSave={async data => {
+        const password = String(data.get("password") ?? "")
+        if (password !== data.get("repeat")) throw new Error(word("تکرار رمز با رمز جدید یکی نیست.", "The two passwords do not match."))
+        try {
+          await secure(() => read(api.PUT(path("/auth/password"), { body: { password } })))
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 400) throw new Error(word("رمز جدیدی متفاوت با رمز فعلی انتخاب کنید.", "Choose a password different from your current one."), { cause: error })
+          throw error
+        }
+        await cache.cancelQueries()
+        rememberSession(null)
+        cache.setQueryData(sessionKey, null)
+      }}>
+        <Field label={word("رمز جدید", "New password")} hint={word("حداقل ۱۲ نویسه", "At least 12 characters")}><Input name="password" type="password" dir="ltr" autoComplete="new-password" required minLength={12} maxLength={128} /></Field>
+        <Field label={word("تکرار رمز جدید", "Confirm new password")}><Input name="repeat" type="password" dir="ltr" autoComplete="new-password" required minLength={12} maxLength={128} /></Field>
+      </Form>
+    </Dialog>}
     {mode === "totp" && <Dialog title={account.totp_enabled ? "تغییر برنامهٔ رمزساز" : "فعال‌کردن برنامهٔ رمزساز"} onClose={close}>
       {totp ? <Form key={totp.token} action="ثبت رمزساز" cancel={close} onSave={async data => {
         const code = digits(string(data, "code"))

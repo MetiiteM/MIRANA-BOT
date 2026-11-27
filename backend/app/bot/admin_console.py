@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from html import escape
 from typing import Self, cast
 
+from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +15,14 @@ from app.models import BotText, Job, MenuNode, Order, Payment, Plan, User
 from app.payments.card_to_card import KEY as CARD_PROVIDER
 from app.payments.card_to_card import REVIEW_STATES
 from app.schemas.admin import UserUpdate
-from app.services import admin_data, bot_management, checkout, defaults, telegram_admin
+from app.services import (
+    admin_content,
+    admin_data,
+    bot_management,
+    checkout,
+    defaults,
+    telegram_admin,
+)
 from app.services.bot_content import clip_text, default_text, format_text
 from app.services.settings import SettingsStore
 
@@ -22,6 +30,14 @@ type Rows = Plan | MenuNode | User | Order | Payment | Job
 type Link = tuple[str, str]
 PAGE = bot_management.PAGE_SIZE
 _TEXT_KEYS = {"maintenance": "ta_text_maintenance"}
+_SETTINGS: dict[str, tuple[str, tuple[JsonValue, ...]]] = {
+    "default_language": ("ta_default_language", ("fa", "en")),
+    "currency_display": ("ta_currency", ("toman", "rial")),
+    "payment_window_minutes": ("ta_payment_window", (15, 30, 45, 60, 90)),
+    "expiry_warning_days": ("ta_expiry_days", (0, 1, 3, 5, 7)),
+    "traffic_warning_percent": ("ta_traffic_percent", (70, 80, 90, 95, 100)),
+}
+_STEP_UP_SETTINGS = {"payment_window_minutes"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,7 +148,7 @@ class Console:
         if self.access.allows("menus.read"):
             buttons.append((self.t("ta_texts"), "t"))
         if self.access.allows("settings.read"):
-            buttons.append((self.t("ta_maintenance"), "s"))
+            buttons.append((self.t("ta_settings"), "s"))
         screen.rows.extend(buttons[index : index + 2] for index in range(0, len(buttons), 2))
         screen.add(self.t("ta_logout"), "x")
         return screen
@@ -264,13 +280,52 @@ class Console:
             )
         elif self.access.allows("settings.write"):
             screen.lines.append(self.t("ta_refresh_auth"))
-        return self.back(screen)
+        return self.back(screen, "s")
+
+    async def settings(self, index: int | None = None) -> Screen:
+        self.access.require("settings.read")
+        if index is None:
+            screen = Screen(self.t("ta_settings"))
+            screen.add(self.t("ta_maintenance"), "s:m")
+            for idx, (title, _) in enumerate(_SETTINGS.values()):
+                screen.add(self.t(title), f"s:{idx}")
+            return self.back(screen)
+        key = tuple(_SETTINGS)[index]
+        title, values = _SETTINGS[key]
+        current = await admin_content.get_setting(self.db, key)
+        screen = Screen(
+            self.t(title), [self.t("ta_setting_current", value=self.setting_label(current))]
+        )
+        if self.access.allows("settings.write", elevated=key in _STEP_UP_SETTINGS):
+            for option, value in enumerate(values):
+                if value != current:
+                    screen.add(self.setting_label(value), f"s:{index}:{option}")
+        elif self.access.allows("settings.write"):
+            screen.lines.append(self.t("ta_refresh_auth"))
+        return self.back(screen, "s")
+
+    def setting_label(self, value: JsonValue) -> str:
+        if isinstance(value, str) and value in {"fa", "en", "toman", "rial"}:
+            return self.t(f"ta_setting_{value}")
+        return str(value)
+
+    async def propose_setting(self, index: int, option: int) -> Screen:
+        key = tuple(_SETTINGS)[index]
+        self.access.require("settings.read", "settings.write", elevated=key in _STEP_UP_SETTINGS)
+        title, values = tuple(_SETTINGS.values())[index]
+        return self.confirm(
+            f"g:{index}:{option}",
+            self.t(
+                "ta_setting_change", title=self.t(title), value=self.setting_label(values[option])
+            ),
+            f"s:{index}",
+        )
 
     async def proposal(self, key: str, item_id: int, enabled: bool) -> Screen:
         action = self.t("ta_enable" if enabled else "ta_disable")
         if key == "s":
             self.access.require("settings.read", "settings.write", elevated=True)
-            name, cancel = self.t("ta_maintenance"), "s"
+            name, cancel = self.t("ta_maintenance"), "s:m"
         else:
             section = SECTIONS[key]
             section.require_read(self.access)
@@ -362,6 +417,18 @@ class Console:
         elif key == "s":
             self.access.require("settings.read", "settings.write", elevated=True)
             await SettingsStore().set(self.db, defaults.MAINTENANCE_MODE, enabled, actor=actor)
+            return await self.settings()
+        elif key == "g":
+            setting = tuple(_SETTINGS)[item_id]
+            self.access.require(
+                "settings.read", "settings.write", elevated=setting in _STEP_UP_SETTINGS
+            )
+            await admin_content.set_setting(
+                self.db, setting, _SETTINGS[setting][1][int(desired)], actor
+            )
+            screen = await self.settings(item_id)
+            screen.lines.insert(0, self.t("ta_saved"))
+            return screen
         elif key == "x":
             await telegram_admin.revoke(self.db, self.access.admin_id)
             return Screen(self.t("ta_title"), [self.t("ta_logged_out")])
@@ -450,7 +517,18 @@ class Console:
             case ["q", key, item, desired] if key in {"p", "m", "u", "j", "s"}:
                 return await self.proposal(key, int(item, 36), desired == "1")
             case ["s"]:
+                return await self.settings()
+            case ["s", "m"]:
                 return await self.maintenance()
+            case ["s", index] if index.isdigit() and int(index) < len(_SETTINGS):
+                return await self.settings(int(index))
+            case ["s", index, option] if (
+                index.isdigit()
+                and option.isdigit()
+                and int(index) < len(_SETTINGS)
+                and int(option) < len(tuple(_SETTINGS.values())[int(index)][1])
+            ):
+                return await self.propose_setting(int(index), int(option))
             case ["i", payment]:
                 return await self.review(int(payment, 36))
             case ["r", payment, decision] if decision in (

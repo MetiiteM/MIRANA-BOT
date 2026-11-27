@@ -9,11 +9,11 @@ Read `docs/SPEC.md` (what and why) and `docs/ROADMAP.md` (order of work) before 
 
 ## 2. Environments and distribution
 - **Dev host:** Windows Server located in Iran (Codex runs here through VS Code). Everything must run **natively** here: Python, PostgreSQL, Node. No Docker needed in dev.
-- **Production host:** a **foreign Linux server running Ubuntu** (22.04/24.04 LTS). Deployed with **Docker Compose**, installed by **one self-extracting file** (see SPEC section 16).
+- **Production host:** a **foreign Linux server running Ubuntu** (22.04/24.04 LTS). Deployed with **Docker Compose** from a private tagged Git checkout. The self-extracting bundle remains an offline option (see SPEC section 16).
 - Because dev is Windows and prod is Linux, all code must be **cross-platform**: `pathlib` only, LF line endings (`.gitattributes`), no OS-specific commands inside app code, no `uvloop` on Windows. Dev tooling is **Python scripts** (`scripts/*.py`) so it runs everywhere. The only shell script is the Linux `install.sh` inside the bundle.
 - **Networking:** the dev host reaches Telegram directly. Still keep an optional outbound proxy (`TELEGRAM_PROXY_URL`, SOCKS5/HTTP) and an optional Telegram API base URL setting, off by default. Never hardcode network assumptions.
 - **No Redis.** Queue, locks and rate limits use PostgreSQL (`SELECT ... FOR UPDATE SKIP LOCKED`, advisory locks) or in-process structures.
-- **Private project:** it is not on public GitHub (maybe a private repo, maybe none). Never require network access to GitHub or any registry at install time on production except package/image downloads performed by the installer. Distribution = **one bundle file**.
+- **Private project:** release tags may be published to an owner-approved private Git remote. The server uses read-only checkout credentials. Source installs fetch the selected tag and build dependencies. Bundle installs need only package and image downloads.
 - Reverse proxy and automatic HTTPS: **Caddy** (a container in production).
 - Timestamps: store **UTC**, display `Asia/Tehran`, show Jalali dates in UI and bot.
 - **Production access rule:** the owner may have given Codex SSH access to the production server. **Never connect to, deploy to, or change production unless the current prompt explicitly says so.** Never run destructive remote commands.

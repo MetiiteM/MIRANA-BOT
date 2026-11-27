@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSecure, useSession } from "./auth"
-import { date, digits, integer, num, string } from "./format"
+import { date, digits, integer, num, optionalInteger, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { StateFilter } from "./Operations"
+import { useWording } from "./preferences"
 import { Button, Check, Details, Dialog, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
 
 const settingsLabels: Record<string, string> = {
@@ -22,6 +23,19 @@ const settingsLabels: Record<string, string> = {
   referral_program: "برنامهٔ معرفی دوستان", join_campaigns: "کمپین‌های عضویت اجباری",
   welcome_discount: "کد خودکار اولین خرید",
 }
+const englishSettings: Record<string, string> = {
+  receipt_retention_days: "Receipt image retention (days)", backup_retention_days: "Backup retention (days)",
+  receipt_review_mode: "Receipt review mode", receipt_risk_policy: "Receipt risk policy",
+  maintenance_mode: "Maintenance mode", force_join_channels: "Required Telegram channels",
+  default_language: "Default customer language", currency_display: "Display currency",
+  payment_window_minutes: "Payment window (minutes)", bot_feature_flags: "Bot feature flags",
+  unique_amount_min_rials: "Minimum unique payment offset", unique_amount_max_rials: "Maximum unique payment offset",
+  wallet_topup_amounts_rial: "Suggested wallet top-ups (IRR)", trial_plan_id: "Trial plan ID",
+  trial_cooldown_hours: "Trial cooldown (hours)", expiry_warning_days: "Expiry notice (days)",
+  traffic_warning_percent: "Usage notice threshold (%)", bot_alert_chat_ids: "Alert chat IDs",
+  telegram_admin_topics: "Telegram report topics", referral_program: "Referral program",
+  join_campaigns: "Required membership campaigns", welcome_discount: "First-order discount code",
+}
 const topicSetting = "telegram_admin_topics"
 const topicLabels = {
   receipts: "رسیدها",
@@ -29,6 +43,7 @@ const topicLabels = {
   errors: "خطاها و سلامت پنل",
   daily: "خلاصهٔ روزانه",
 }
+const englishTopics = { receipts: "Receipts", sales: "Sales and renewals", errors: "Errors and panel health", daily: "Daily summary" }
 type Topic = keyof typeof topicLabels
 type Destination = { chat_id: number; thread_id: number }
 type Routes = Partial<Record<Topic, Destination | null>>
@@ -55,13 +70,14 @@ function readRoutes(data: FormData): Routes {
 }
 
 function TopicFields({ routes }: { routes: Routes }) {
+  const word = useWording()
   return <>
-    <p>ربات باید اجازهٔ ارسال پیام در گروه را داشته باشد. برای غیرفعال کردن هر گزارش، هر دو شناسه را خالی بگذارید.</p>
+    <p>{word("ربات باید اجازهٔ ارسال پیام در گروه را داشته باشد. برای غیرفعال کردن هر گزارش، هر دو شناسه را خالی بگذارید.", "The bot needs permission to post in the group. Leave both IDs blank to disable a report.")}</p>
     {topicNames.map(topic => <fieldset key={topic} className="topic-route">
-      <legend>{topicLabels[topic]}</legend>
+      <legend>{word(topicLabels[topic], englishTopics[topic])}</legend>
       <div className="field-grid">
-        <Field label="شناسهٔ گروه"><Input name={`${topic}_chat`} dir="ltr" defaultValue={routes[topic]?.chat_id} placeholder="-100…" /></Field>
-        <Field label="شناسهٔ تاپیک"><Input name={`${topic}_thread`} dir="ltr" inputMode="numeric" defaultValue={routes[topic]?.thread_id} /></Field>
+        <Field label={word("شناسهٔ گروه", "Group ID")}><Input name={`${topic}_chat`} dir="ltr" defaultValue={routes[topic]?.chat_id} placeholder="-100…" /></Field>
+        <Field label={word("شناسهٔ تاپیک", "Topic ID")}><Input name={`${topic}_thread`} dir="ltr" inputMode="numeric" defaultValue={routes[topic]?.thread_id} /></Field>
       </div>
     </fieldset>)}
   </>
@@ -71,53 +87,86 @@ const settingChoices: Record<string, Record<string, string>> = {
   default_language: { fa: "فارسی", en: "انگلیسی" },
   currency_display: { rial: "ریال", toman: "تومان" },
 }
+const englishChoices: Record<string, string> = {
+  manual: "Manual", assisted: "OCR-assisted", auto_approve: "Auto-approve under risk policy",
+  fa: "Persian", en: "English", rial: "Rial", toman: "Toman",
+  true: "Enabled", false: "Disabled", null: "Not configured",
+}
+const groups = [
+  { title: "رفتار ربات", en: "Bot behavior", keys: ["maintenance_mode", "default_language", "currency_display", "force_join_channels", "bot_feature_flags", "trial_plan_id", "trial_cooldown_hours"] },
+  { title: "پرداخت و رسید", en: "Payments and receipts", keys: ["payment_window_minutes", "wallet_topup_amounts_rial", "receipt_review_mode", "receipt_risk_policy", "unique_amount_min_rials", "unique_amount_max_rials", "receipt_retention_days"] },
+  { title: "هشدار و گزارش", en: "Alerts and reports", keys: ["expiry_warning_days", "traffic_warning_percent", "bot_alert_chat_ids", topicSetting, "backup_retention_days"] },
+]
+const grouped = new Set(groups.flatMap(group => group.keys))
+
+function listValues(input: string) {
+  return input.split(/[,،\n]/).map(value => value.trim()).filter(Boolean)
+}
 function display(value: unknown) {
   if (typeof value === "boolean") return value ? "فعال" : "غیرفعال"
   if (typeof value === "number") return num(value)
   if (typeof value === "string") return value
+  if (value == null) return "تنظیم نشده"
+  if (Array.isArray(value) && value.every(item => typeof item === "number" || typeof item === "string")) {
+    return value.length ? value.join("، ") : "تنظیم نشده"
+  }
   return JSON.stringify(value) ?? "—"
 }
 
 export function Settings() {
+  const word = useWording()
+  const settingName = (key: string) => word(settingsLabels[key] ?? key, englishSettings[key])
   const [setting, select] = useState<Model<"SettingOut">>()
+  const [saved, setSaved] = useState("")
   const cache = useQueryClient()
   const secure = useSecure()
   const write = can(useSession(), "settings.write")
   const query = useQuery({ queryKey: ["settings"], queryFn: () => read(api.GET(path("/settings"))) })
   const choices = setting && settingChoices[setting.key]
+  const isList = setting?.type === "string_list" || setting?.type === "integer_list"
   return <>
-    <PageHeader title="تنظیمات ربات" description="مقادیر عملیاتی ربات، بررسی رسید و محدودیت‌ها" />
-    <Section>
-      <ErrorNote error={query.error} />{query.isPending && <Loading />}
-      {query.data && <Table rows={query.data.map(row => ({ ...row, id: row.key }))} columns={[
-        { title: "تنظیم", render: row => <><strong>{settingsLabels[row.key] ?? row.key}</strong>{settingsLabels[row.key] && <small className="setting-key" dir="ltr">{row.key}</small>}</> },
-        { title: "مقدار", render: row => row.key === topicSetting
-          ? topicNames.filter(topic => (row.value as Routes)?.[topic]).map(topic => topicLabels[topic]).join("، ") || "تنظیم نشده"
-          : <bdi>{settingChoices[row.key]?.[String(row.value)] ?? display(row.value)}</bdi> },
-        ...(write ? [{ title: "عملیات", render: (row: Model<"SettingOut">) => <EditButton onClick={() => select(row)}>ویرایش</EditButton> }] : []),
-      ]} />}
-    </Section>
-    {setting && <Dialog title={settingsLabels[setting.key] ?? setting.key} onClose={() => select(undefined)}>
-      <Form cancel={() => select(undefined)} onSave={async data => {
+    <PageHeader title={word("تنظیمات ربات", "Bot settings")} description={word("مقادیر عملیاتی ربات، بررسی رسید و محدودیت‌ها", "Bot behavior, receipt review and operational limits")} />
+    <ErrorNote error={query.error} />{query.isPending && <Loading />}
+    {saved && <p role="status" className="notice">{saved}</p>}
+    {query.data && !write && <p>{word("نقش فعلی اجازهٔ مشاهدهٔ تنظیمات را دارد.", "Your role has read-only access to these settings.")}</p>}
+    {query.data && [...groups, { title: "سایر تنظیمات", en: "Other settings", keys: query.data.filter(row => !grouped.has(row.key)).map(row => row.key) }].map(group => <Section key={group.title} title={word(group.title, group.en)}>
+      <Table rows={group.keys.flatMap(key => {
+        const row = query.data?.find(item => item.key === key)
+        return row ? [{ ...row, id: row.key }] : []
+      })} columns={[
+        { title: word("تنظیم", "Setting"), render: row => <strong>{settingName(row.key)}</strong> },
+        { title: word("مقدار", "Value"), render: row => row.key === topicSetting
+          ? topicNames.filter(topic => (row.value as Routes)?.[topic]).map(topic => word(topicLabels[topic], englishTopics[topic])).join(word("، ", ", ")) || word("تنظیم نشده", "Not configured")
+          : <bdi>{word(settingChoices[row.key]?.[String(row.value)] ?? display(row.value), englishChoices[String(row.value)])}</bdi> },
+        ...(write ? [{ title: word("عملیات", "Actions"), render: (row: Model<"SettingOut">) => <EditButton onClick={() => select(row)}>{word("ویرایش", "Edit")}</EditButton> }] : []),
+      ]} />
+    </Section>)}
+    {setting && <Dialog title={settingName(setting.key)} onClose={() => select(undefined)}>
+      <Form action={word("ذخیره", "Save")} cancel={() => select(undefined)} onSave={async data => {
         let value: unknown
         if (setting.key === topicSetting) value = readRoutes(data)
         else if (typeof setting.value === "boolean") value = data.has("value")
-        else if (typeof setting.value === "number") value = integer(data.get("value"))
+        else if (setting.key === "trial_plan_id") value = optionalInteger(data.get("value"))
+        else if (setting.type === "integer") value = integer(data.get("value"))
+        else if (setting.type === "integer_list") value = listValues(string(data, "value")).map(integer)
+        else if (setting.type === "string_list") value = listValues(string(data, "value"))
         else if (setting.type === "string") value = string(data, "value")
         else {
           try { value = JSON.parse(string(data, "value")) as unknown } catch { throw new Error("مقدار را در قالب JSON معتبر وارد کنید.") }
         }
-        await secure(() => read(api.PUT(path("/settings/{key}"), { params: { path: { key: setting.key } }, body: { value } })))
-        await cache.invalidateQueries({ queryKey: ["settings"] })
+        const updated = await secure(() => read(api.PUT(path("/settings/{key}"), { params: { path: { key: setting.key } }, body: { value } })))
+        cache.setQueryData<Model<"SettingOut">[]>(["settings"], current => current?.map(row => row.key === updated.key ? updated : row))
+        setSaved(word(`«${settingName(setting.key)}» ذخیره شد.`, `${settingName(setting.key)} saved.`))
         select(undefined)
       }}>
         {setting.key === topicSetting ? <TopicFields routes={(setting.value ?? {}) as Routes} /> :
-          typeof setting.value === "boolean" ? <Check name="value" defaultChecked={setting.value}>فعال</Check> :
-          choices ? <Field label="مقدار"><Select name="value" defaultValue={String(setting.value)}>
-            {Object.entries(choices).map(([value, title]) => <option value={value} key={value}>{title}</option>)}
+          typeof setting.value === "boolean" ? <Check name="value" defaultChecked={setting.value}>{word("فعال", "Enabled")}</Check> :
+          choices ? <Field label={word("مقدار", "Value")}><Select name="value" defaultValue={String(setting.value)}>
+            {Object.entries(choices).map(([value, title]) => <option value={value} key={value}>{word(title, englishChoices[value])}</option>)}
           </Select></Field> :
-          typeof setting.value === "number" || setting.type === "string"
-            ? <Field label="مقدار"><Input name="value" dir="ltr" defaultValue={String(setting.value)} /></Field>
+          isList ? <Field label="مقادیر" hint="هر مورد را در یک خط بنویسید."><Textarea name="value" dir="ltr" defaultValue={Array.isArray(setting.value) ? setting.value.join("\n") : ""} /></Field> :
+          setting.type === "integer" || setting.type === "string"
+            ? <Field label="مقدار" hint={setting.key === "trial_plan_id" ? "خالی یعنی اشتراک آزمایشی غیرفعال است." : undefined}><Input name="value" dir="ltr" inputMode={setting.type === "integer" ? "numeric" : undefined} defaultValue={setting.value == null ? "" : String(setting.value)} required={setting.type === "integer" && setting.key !== "trial_plan_id"} /></Field>
             : <Field label="مقدار (JSON)"><Textarea name="value" dir="ltr" defaultValue={JSON.stringify(setting.value, null, 2)} required /></Field>}
       </Form>
     </Dialog>}

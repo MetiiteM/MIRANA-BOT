@@ -97,6 +97,11 @@ def test_loopback_and_public_bindings_use_one_validated_environment(
     assert stack.environment()["MIRANA_HTTP_MAPPING"] == "127.0.0.1:8000:80"
     assert stack.environment()["MIRANA_HTTPS_MAPPING"] == "127.0.0.1:8443:443"
     assert stack.environment()["ADMIN_ORIGIN"] == "https://localhost:8443"
+    assert stack.environment()["MIRANA_WEB_SOURCE"] == "web-build"
+    compiled = stack.path / "web/dist/index.html"
+    compiled.parent.mkdir(parents=True)
+    compiled.write_text("<title>Mirana</title>", encoding="utf-8")
+    assert stack.environment()["MIRANA_WEB_SOURCE"] == "web-prebuilt"
     assert "DOCKER_HOST" not in stack.environment()
     assert "--profile" in stack.arguments("up")
     public = host.Stack(tmp_path, "0.3.0", {**values, "MIRANA_DOMAIN": "example.test"})

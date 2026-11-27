@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { date, digits, integer, money } from "./format"
+import { date, digits, integer, money, quotaBytes, quotaInput } from "./format"
 import { reordered } from "./BotBuilder"
 
 describe("Persian admin formatting", () => {
@@ -14,6 +14,16 @@ describe("Persian admin formatting", () => {
   it("uses the Jalali date in Tehran at the new year boundary", () => {
     expect(date("2026-03-20T22:00:00Z")).toMatch(/۱۴۰۵.*فروردین|فروردین.*۱۴۰۵/)
     expect(date(null)).toBe("—")
+  })
+
+  it("accepts fractional gigabytes and preserves existing byte quotas when editing", () => {
+    expect(quotaBytes("۰٫۵")).toBe(512 * 1024 ** 2)
+    expect(quotaBytes("")).toBeNull()
+    expect(quotaBytes(quotaInput(123456789))).toBe(123456789)
+    expect(quotaInput(quotaBytes("0.1"))).toBe("0.1")
+    for (const invalid of ["0", "-2", "3e4", "1.2.3", "8388608"]) {
+      expect(() => quotaBytes(invalid)).toThrow()
+    }
   })
 })
 

@@ -6,6 +6,8 @@ usage() {
     cat <<'EOF'
 Usage: sudo bash mirana-VERSION.run [--domain NAME] [--bot-token TOKEN] [--non-interactive]
        bash mirana-VERSION.run --verify
+       sudo bash deploy/install.sh --from-source [--domain NAME] [--non-interactive]
+       bash deploy/install.sh --from-source --verify
 
 Install or update Mirana on Ubuntu 22.04 or 24.04. Supply a token interactively
 for a first install, or set MIRANA_BOT_TOKEN for automated installation.
@@ -19,15 +21,31 @@ esac
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 archive="$stage/source.tar.gz"
-line=$(awk '/^# __MIRANA_ARCHIVE__$/ { print NR + 1; exit }' "$0")
-tail -n +"$line" "$0" > "$archive"
-if ! printf '%s  %s\n' '@ARCHIVE_SHA256@' "$archive" | sha256sum --check --status; then
-    printf 'The installer is incomplete or its checksum does not match.\n' >&2
-    exit 1
+source_mode=false
+if [[ "${1:-}" == '--from-source' ]]; then
+    source_mode=true
+    shift
+    source_root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+    if ! command -v git > /dev/null || [[ ! -e "$source_root/.git" ]]; then
+        printf 'Run this source installer from a Git checkout of Mirana.\n' >&2
+        exit 1
+    fi
+    git -c "safe.directory=$source_root" -C "$source_root" archive --format=tar.gz HEAD > "$archive"
+else
+    line=$(awk '/^# __MIRANA_ARCHIVE__$/ { print NR + 1; exit }' "$0")
+    tail -n +"$line" "$0" > "$archive"
+    if ! printf '%s  %s\n' '@ARCHIVE_SHA256@' "$archive" | sha256sum --check --status; then
+        printf 'The installer is incomplete or its checksum does not match.\n' >&2
+        exit 1
+    fi
 fi
 if [[ "${1:-}" == '--verify' ]]; then
     tar -tzf "$archive" > /dev/null
-    printf 'Mirana bundle checksum verified.\n'
+    if $source_mode; then
+        printf 'Mirana Git snapshot verified.\n'
+    else
+        printf 'Mirana bundle checksum verified.\n'
+    fi
     exit 0
 fi
 
@@ -45,12 +63,18 @@ if [[ ! -d /run/systemd/system ]]; then
     exit 1
 fi
 (umask 022; tar --extract --gzip --file "$archive" --directory "$stage" --no-same-owner --no-same-permissions)
+export DEBIAN_FRONTEND=noninteractive
+if ! command -v python3 > /dev/null; then
+    apt-get update
+    apt-get install -y python3
+fi
 if ! python3 "$stage/deploy/host.py" preflight "$@"; then
     exit 1
 fi
 
-export DEBIAN_FRONTEND=noninteractive
-if ! command -v docker > /dev/null || ! docker compose version > /dev/null 2>&1; then
+if ! command -v docker > /dev/null || ! command -v dockerd > /dev/null ||
+   ! docker compose version > /dev/null 2>&1 ||
+   ! docker buildx version > /dev/null 2>&1; then
     apt-get update
     apt-get install -y ca-certificates curl gnupg
     install -m 0755 -d /etc/apt/keyrings
@@ -65,7 +89,7 @@ if ! command -v docker > /dev/null || ! docker compose version > /dev/null 2>&1;
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/mirana-docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' \
         "$(dpkg --print-architecture)" "$VERSION_CODENAME" > /etc/apt/sources.list.d/mirana-docker.list
     apt-get update
-    if command -v docker > /dev/null; then
+    if command -v docker > /dev/null && command -v dockerd > /dev/null; then
         apt-get install -y docker-buildx-plugin docker-compose-plugin
     else
         apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
