@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.2
+
+- Prepared the Linux installer and documented the private release and update
+  workflow.
 - Show specific validation messages on the web 3x-ui registration form,
   including invalid URLs, conflicting login methods and duplicate panel names.
 - Distinguish 3x-ui network, authentication and response failures during

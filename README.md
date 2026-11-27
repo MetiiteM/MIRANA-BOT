@@ -4,6 +4,22 @@ Mirana Bot is a Telegram VPN storefront with a Persian web admin panel.
 The bot and panel share the PostgreSQL database, wallet ledger, worker queue,
 panel driver and database-driven menus.
 
+## Install and update on Ubuntu
+
+The release bundle installs Mirana with Docker Compose under `/opt/mirana`
+on Ubuntu 22.04 or 24.04 LTS. Use a dedicated host with at least 1 GiB of RAM
+plus swap and 3 GiB of free disk.
+
+```bash
+sha256sum -c mirana-0.4.2.run.sha256
+sudo bash mirana-0.4.2.run
+```
+
+For a later release, transfer its bundle and run
+`sudo botctl update /path/to/mirana-NEW_VERSION.run`. See the
+[operations runbook](docs/RUNBOOK.md) for admin setup, the SSH tunnel,
+backups, and the source release workflow.
+
 ## Local setup
 
 Use Python 3.12 or later and a local PostgreSQL instance. Run the commands from

@@ -2,10 +2,34 @@
 
 ## Build on Windows
 
-With the Python virtual environment active and web dependencies installed,
-run `python scripts/build_bundle.py` from the project root. It creates
-`dist/mirana-0.3.3.run` and its `.sha256` file. The bundle includes the
-compiled web panel, source, migrations, and deployment files. Installation
+The source repository uses a version tag for each release. The local
+`release` Git remote is a private bare repository. Keep it on the
+development host or point that remote at a private repository you control.
+The Ubuntu installation uses the release bundle.
+
+For each release, increment `VERSION` and update `docs/CHANGELOG.md`. With
+the Python virtual environment active, run the following from the project
+root. Run `npm ci --prefix web` first on a fresh checkout.
+
+```powershell
+python scripts/check.py
+python scripts/build_bundle.py
+```
+
+The build writes `dist/mirana-<version>.run` and its `.sha256` file. Commit
+the release changes, then tag that commit and push the version to the private
+remote. Use the version from `VERSION` in the tag.
+
+```powershell
+$version = (Get-Content VERSION -Raw).Trim()
+git tag -a "v$version" -m "Mirana $version"
+git push release main "v$version"
+```
+
+Keep each released bundle and checksum together. Create a new version for
+each subsequent update so each tag corresponds to a single bundle. The
+bundle includes the compiled web panel, source, migrations, and deployment
+files. Local settings and database contents are excluded. Installation
 downloads Ubuntu packages, base images, and Python packages.
 
 ## Install on Ubuntu
@@ -15,9 +39,9 @@ plus swap and 3 GiB of free disk. Run these commands beside the transferred
 bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.3.3.run.sha256
-bash mirana-0.3.3.run --verify
-sudo bash mirana-0.3.3.run
+sha256sum --check mirana-0.4.2.run.sha256
+bash mirana-0.4.2.run --verify
+sudo bash mirana-0.4.2.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public
@@ -25,6 +49,8 @@ domain or an SSH tunnel. For automation, use `--non-interactive` and set
 `MIRANA_BOT_TOKEN` in the installer's environment from your secret store.
 `--bot-token` and `--domain` are also available. The private prompt and
 environment option keep the token out of shell history.
+If you reuse the development bot token, stop its Windows polling process
+before enabling polling or a webhook on Ubuntu.
 
 Use the printed enrollment code within 15 minutes.
 
