@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Show specific validation messages on the web 3x-ui registration form,
+  including invalid URLs, conflicting login methods and duplicate panel names.
+- Distinguish 3x-ui network, authentication and response failures during
+  connection checks and inbound sync.
 - Added **Add an existing subscription** to the Telegram My services screen.
   It attaches one matching 3x-ui client by update link or UUID, shows usage
   and expiry, and leaves the existing panel client and orders intact.

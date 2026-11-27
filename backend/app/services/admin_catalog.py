@@ -1,6 +1,6 @@
 from secrets import token_urlsafe
 
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,10 +10,18 @@ from app.core.errors import InvalidOperation, NotFound
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Location, Panel, PanelInbound, Plan, PlanLocation, Service
-from app.panels.base import PanelHealth
-from app.panels.xui.config import XuiCredentials
+from app.panels.base import PanelConfigurationError, PanelHealth
+from app.panels.xui.config import XuiCredentials, base_url
 from app.schemas.admin import LocationValue, PanelValue, PlanValue
 from app.services import audit, panels, provisioning
+
+
+class PanelRegistrationError(InvalidOperation):
+    """A safe field identifier for a rejected panel registration."""
+
+    def __init__(self, field: str) -> None:
+        self.code = f"panel_invalid_{field}"
+        super().__init__(self.code)
 
 
 async def save_plan(
@@ -100,21 +108,39 @@ async def disable_catalog(db: AsyncSession, item: Plan | Location, actor: audit.
 async def add_panel(
     db: AsyncSession, data: PanelValue, cipher: SecretBox, actor: audit.Actor
 ) -> Panel:
-    credentials = XuiCredentials(
-        username=data.username,
-        password=data.password,
-        session_cookie=data.session_cookie,
-        totp_secret=data.totp_secret,
-        proxy_url=data.proxy_url,
-        subscription_base_url=data.subscription_base_url.get_secret_value()
-        if data.subscription_base_url
-        else None,
-        identity_key=SecretStr(token_urlsafe(32)),
-    )
+    if not data.name.strip():
+        raise PanelRegistrationError("name")
+    try:
+        url = base_url(data.base_url.get_secret_value())
+    except PanelConfigurationError:
+        raise PanelRegistrationError("base_url") from None
+    try:
+        credentials = XuiCredentials(
+            username=data.username,
+            password=data.password,
+            session_cookie=data.session_cookie,
+            totp_secret=data.totp_secret,
+            proxy_url=data.proxy_url,
+            subscription_base_url=data.subscription_base_url.get_secret_value()
+            if data.subscription_base_url
+            else None,
+            identity_key=SecretStr(token_urlsafe(32)),
+        )
+    except PanelConfigurationError:
+        raise PanelRegistrationError("subscription_url") from None
+    except ValidationError as error:
+        loc = error.errors(include_input=False, include_context=False, include_url=False)[0]["loc"]
+        key = loc[0] if loc else None
+        field = (
+            key
+            if isinstance(key, str) and key in ("session_cookie", "totp_secret", "proxy_url")
+            else "auth"
+        )
+        raise PanelRegistrationError(field) from None
     panel_id = await panels.register_xui(
         db,
         name=data.name,
-        url=data.base_url.get_secret_value(),
+        url=url,
         credentials=credentials,
         cipher=cipher,
         actor=actor,

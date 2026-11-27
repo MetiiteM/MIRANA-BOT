@@ -1,17 +1,26 @@
+import logging
 from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.admin.deps import DB, Client, require, signed_in
 from app.api.admin.query import PathId, Slice, one, page
 from app.models import BankCard, Location, Panel, PanelInbound, Plan, PlanLocation
+from app.panels.base import (
+    PanelAuthenticationError,
+    PanelConfigurationError,
+    PanelConflict,
+    PanelError,
+    PanelUnavailable,
+)
 from app.schemas import admin as schema
 from app.services import admin_auth, admin_catalog, bank_cards
 
 router = APIRouter(dependencies=[Depends(signed_in)])
+logger = logging.getLogger(__name__)
 CatalogRead = Annotated[
     admin_auth.Current, Depends(require("catalog.read", "catalog.write", any_of=True))
 ]
@@ -23,6 +32,19 @@ PanelWrite = Annotated[admin_auth.Current, Depends(require("panels.write"))]
 PanelManage = Annotated[admin_auth.Current, Depends(require("panels.write", elevated=True))]
 CardRead = Annotated[admin_auth.Current, Depends(require("cards.read"))]
 CardManage = Annotated[admin_auth.Current, Depends(require("cards.write", elevated=True))]
+
+
+def _panel_connection_error(error: PanelError) -> HTTPException:
+    if isinstance(error, PanelConfigurationError):
+        code = "panel_connection_config"
+    elif isinstance(error, PanelAuthenticationError):
+        code = "panel_connection_auth"
+    elif isinstance(error, PanelUnavailable):
+        code = "panel_connection_unreachable"
+    else:
+        code = "panel_connection_response"
+    logger.info("Panel connection check failed (%s)", code)
+    return HTTPException(400, code)
 
 
 async def _plan_locations(db: AsyncSession, plans: Sequence[schema.PlanOut]) -> None:
@@ -136,18 +158,25 @@ async def panel(panel_id: PathId, db: DB, _: PanelRead) -> schema.PanelOut:
 async def panel_add(
     data: schema.PanelValue, db: DB, client: Client, ctx: PanelManage
 ) -> schema.PanelOut:
-    return schema.PanelOut.model_validate(
-        await admin_catalog.add_panel(db, data, client.cipher, ctx.actor)
-    )
+    try:
+        panel = await admin_catalog.add_panel(db, data, client.cipher, ctx.actor)
+    except admin_catalog.PanelRegistrationError as error:
+        logger.info("Panel registration validation failed (%s)", error.code)
+        raise HTTPException(422, error.code) from None
+    except PanelConflict:
+        raise HTTPException(409, "panel_name_exists") from None
+    return schema.PanelOut.model_validate(panel)
 
 
 @router.get("/panels/{panel_id}/health", tags=["admin panels"])
 async def panel_health(
     panel_id: PathId, db: DB, client: Client, _: PanelRead
 ) -> schema.PanelHealthOut:
-    return schema.PanelHealthOut.model_validate(
-        await admin_catalog.panel_health(await one(db, Panel, panel_id), client.cipher)
-    )
+    try:
+        health = await admin_catalog.panel_health(await one(db, Panel, panel_id), client.cipher)
+    except PanelError as error:
+        raise _panel_connection_error(error) from None
+    return schema.PanelHealthOut.model_validate(health)
 
 
 @router.get("/panels/{panel_id}/inbounds", tags=["admin panels"])
@@ -171,9 +200,11 @@ async def inbounds(
 async def panel_resync(
     panel_id: PathId, db: DB, client: Client, ctx: PanelWrite
 ) -> schema.PanelOut:
-    return schema.PanelOut.model_validate(
-        await admin_catalog.resync_panel(db, panel_id, client.cipher, ctx.actor)
-    )
+    try:
+        row = await admin_catalog.resync_panel(db, panel_id, client.cipher, ctx.actor)
+    except PanelError as error:
+        raise _panel_connection_error(error) from None
+    return schema.PanelOut.model_validate(row)
 
 
 @router.delete("/panels/{panel_id}", status_code=204, tags=["admin panels"])

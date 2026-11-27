@@ -179,13 +179,21 @@ export function Panels() {
         close()
       }}>
         <Field label="نام پنل"><Input name="name" required /></Field>
-        <Field label="نشانی پایه همراه با مسیر پنل"><Input type="url" name="base" dir="ltr" required /></Field>
+        <Field label="نشانی پایهٔ پنل" hint="نشانی HTTPS را تا انتهای مسیر اختصاصی پنل وارد کنید. بخش /panel/ و هرچه بعد از آن است را بردارید.">
+          <Input type="url" name="base" placeholder="https://panel.example.com/private-path/" dir="ltr" required />
+        </Field>
         <Field label="نام کاربری پنل"><Input name="username" autoComplete="off" dir="ltr" /></Field>
         <Field label="رمز عبور پنل"><Input name="password" type="password" autoComplete="new-password" dir="ltr" /></Field>
-        <Field label="مقدار کوکی نشست"><Input name="cookie" type="password" autoComplete="off" dir="ltr" /></Field>
+        <Field label="مقدار کوکی نشست" hint="اگر با نام کاربری و رمز عبور وارد می‌شوید، این فیلد را خالی بگذارید.">
+          <Input name="cookie" type="password" autoComplete="off" dir="ltr" />
+        </Field>
         <details><summary>تنظیمات اتصال</summary><div className="form">
-          <Field label="کلید رمزساز پنل"><Input name="totp" type="password" autoComplete="off" dir="ltr" /></Field>
-          <Field label="نشانی اشتراک"><Input name="subscription" type="url" dir="ltr" /></Field>
+          <Field label="کلید راه‌اندازی رمزساز پنل" hint="در صورت فعال‌بودن رمزساز، کلید اولیهٔ آن را وارد کنید.">
+            <Input name="totp" type="password" autoComplete="off" dir="ltr" />
+          </Field>
+          <Field label="نشانی پایهٔ اشتراک" hint="برای پیدا کردن اشتراک با لینک، بخش مشترک لینک‌ها را تا قبل از شناسهٔ آخر وارد کنید.">
+            <Input name="subscription" type="url" placeholder="https://subscriptions.example.com/sub/" dir="ltr" />
+          </Field>
           <Field label="نشانی پروکسی"><Input name="proxy" type="url" dir="ltr" /></Field>
           <Check name="staging">پنل آزمایشی</Check>
         </div></details>

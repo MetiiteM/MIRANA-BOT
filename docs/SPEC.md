@@ -131,6 +131,12 @@ separate base URL. Retryable order flows apply absolute entitlement targets
 through `update_client`. See `docs/panels/xui.md` for the endpoint evidence
 and staging workflow.
 
+The web panel registration form displays field-specific errors for the base
+URL, subscription URL, credentials, authenticator and proxy. The response
+and validation log contain only a field identifier.
+Connection checks and inbound sync distinguish access, login and panel
+response failures without exposing URLs or credentials.
+
 ## 9. Telegram bot
 **Menu engine (DB-driven):** menus, buttons, order, visibility and labels are rows in `menu_nodes`/`menu_labels`, edited in the web panel with live preview and drag-and-drop. Node types: submenu, built-in action (buy, my services, wallet, support, referral, test account...), static content page, URL, (later) Mini App. Built-in actions are registered in code; the panel arranges and renames them but cannot invent new logic.
 **User features (MVP):** start/registration, language, plans & locations, buy, my services (usage, expiry, sub link, QR), renew, add traffic, test account (abuse-limited), wallet & top-up, order/payment history, support/tickets, connection guides per OS, referral link.

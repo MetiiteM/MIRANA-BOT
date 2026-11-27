@@ -16,9 +16,25 @@ api.use({
   },
 })
 
+const panelErrors: ReadonlyMap<string, string> = new Map([
+  ["panel_invalid_name", "برای پنل یک نام وارد کنید."],
+  ["panel_invalid_base_url", "نشانی پایهٔ پنل را با HTTPS و مسیر اختصاصی پنل وارد کنید. HTTP فقط برای تونل محلی روی همین دستگاه پذیرفته می‌شود."],
+  ["panel_invalid_subscription_url", "نشانی پایهٔ اشتراک را با HTTP یا HTTPS وارد کنید. شناسهٔ انتهای لینک، پارامتر یا علامت # را بردارید."],
+  ["panel_invalid_auth", "یکی از دو روش ورود را وارد کنید. یا نام کاربری و رمز عبور، یا مقدار کوکی نشست."],
+  ["panel_invalid_session_cookie", "فقط مقدار کوکی 3x-ui را از مرورگر کپی کنید. فایل کوکی یا کل خط آن را وارد نکنید."],
+  ["panel_invalid_totp_secret", "کلید راه‌اندازی رمزساز پنل را وارد کنید. اگر پنل رمزساز ندارد، این فیلد را خالی بگذارید."],
+  ["panel_invalid_proxy_url", "نشانی پروکسی را به‌صورت HTTP، HTTPS یا SOCKS5، بدون مسیر یا پارامتر وارد کنید."],
+  ["panel_name_exists", "این نام از قبل برای یک پنل ثبت شده است."],
+  ["panel_connection_config", "تنظیمات اتصال این پنل معتبر نیست. نشانی پایه و روش ورود را بررسی کنید."],
+  ["panel_connection_auth", "ورود به 3x-ui موفق نشد. مسیر اختصاصی پنل و اطلاعات ورود یا اعتبار کوکی را بررسی کنید."],
+  ["panel_connection_unreachable", "میرانا به 3x-ui دسترسی پیدا نکرد. دامنه و پورت، گواهی HTTPS یا مسیر پروکسی را بررسی کنید."],
+  ["panel_connection_response", "3x-ui پاسخ مورد انتظار را نداد. نشانی پایه و نسخهٔ پنل را بررسی کنید."],
+])
+
 export class ApiError extends Error {
-  constructor(public status: number, public elevated: boolean) {
-    super(elevated ? "برای انجام این کار دوباره هویت خود را تأیید کنید." : ({
+  constructor(public status: number, public elevated: boolean, detail?: unknown) {
+    const panelMessage = typeof detail === "string" ? panelErrors.get(detail) : undefined
+    super(elevated ? "برای انجام این کار دوباره هویت خود را تأیید کنید." : panelMessage ?? ({
       400: "اطلاعات درخواست پذیرفته نشد.",
       401: "اطلاعات ورود، کد یا نشست معتبر نیست.",
       403: "مجوز انجام این کار را ندارید.",
@@ -37,7 +53,7 @@ export async function read<T>(result: Promise<{ data?: T; error?: unknown; respo
   const { data, error, response } = value
   if (!response.ok) {
     const detail = error && typeof error === "object" && "detail" in error ? error.detail : null
-    throw new ApiError(response.status, detail === "Recent administrator authentication required.")
+    throw new ApiError(response.status, detail === "Recent administrator authentication required.", detail)
   }
   return data as NonNullable<T>
 }

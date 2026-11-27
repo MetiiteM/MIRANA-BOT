@@ -682,25 +682,53 @@ async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
             yield driver
 
     monkeypatch.setattr(admin_catalog.panels, "driver_for", staged_driver)
+    valid_panel = {
+        "name": "Test stage",
+        "base_url": BASE_URL,
+        "username": "fake-user",
+        "password": "fake-password",
+        "subscription_base_url": "https://subscription.example.invalid",
+        "is_staging": True,
+    }
+    for overrides, field in (
+        ({"base_url": "http://panel.example.invalid/private"}, "base_url"),
+        (
+            {"subscription_base_url": "https://links.example.invalid/sub?fixture=1"},
+            "subscription_url",
+        ),
+        ({"session_cookie": "synthetic-cookie"}, "auth"),
+        (
+            {"username": None, "password": None, "session_cookie": "invalid\tfixture"},
+            "session_cookie",
+        ),
+        ({"totp_secret": "invalid-fixture!"}, "totp_secret"),
+        ({"proxy_url": "ftp://proxy.example.invalid/"}, "proxy_url"),
+    ):
+        invalid = await case.client.post(
+            BASE + "/panels", headers=headers, json={**valid_panel, **overrides}
+        )
+        assert invalid.status_code == 422
+        assert invalid.json() == {"detail": f"panel_invalid_{field}"}
+    assert not fake.requests
     created = await case.client.post(
         BASE + "/panels",
         headers=headers,
-        json={
-            "name": "Test stage",
-            "base_url": BASE_URL,
-            "username": "fake-user",
-            "password": "fake-password",
-            "subscription_base_url": "https://subscription.example.invalid",
-            "is_staging": True,
-        },
+        json=valid_panel,
     )
     assert (
         created.status_code == 201
         and "fake-password" not in created.text
         and BASE_URL not in created.text
     )
+    duplicate = await case.client.post(BASE + "/panels", headers=headers, json=valid_panel)
+    assert duplicate.status_code == 409
+    assert duplicate.json() == {"detail": "panel_name_exists"}
     panel_id = created.json()["id"]
     assert (await case.client.get(BASE + f"/panels/{panel_id}/health")).status_code == 200
+    fake.unavailable_reads = 3
+    connection_error = await case.client.get(BASE + f"/panels/{panel_id}/health")
+    assert connection_error.status_code == 400
+    assert connection_error.json() == {"detail": "panel_connection_unreachable"}
     assert (
         await case.client.post(BASE + f"/panels/{panel_id}/resync", headers=headers)
     ).status_code == 200

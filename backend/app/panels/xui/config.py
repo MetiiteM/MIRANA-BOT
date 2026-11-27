@@ -68,6 +68,16 @@ class XuiCredentials(BaseModel):
             raise ValueError("Use a valid Base32 TOTP key") from None
         return SecretStr(seed)
 
+    @field_validator("session_cookie")
+    @classmethod
+    def valid_session_cookie(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not re.fullmatch(
+            r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]{1,8192}",
+            value.get_secret_value(),
+        ):
+            raise ValueError("Use a valid session cookie value")
+        return value
+
     @model_validator(mode="after")
     def valid_auth(self) -> "XuiCredentials":
         if self.session_cookie is not None:
@@ -77,11 +87,6 @@ class XuiCredentials(BaseModel):
                 or self.totp_secret is not None
             ):
                 raise ValueError("Use one panel authentication method")
-            if not re.fullmatch(
-                r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]{1,8192}",
-                self.session_cookie.get_secret_value(),
-            ):
-                raise ValueError("Use a valid session cookie value")
         elif not self.username or not self.password:
             raise ValueError("Provide panel credentials or a session cookie")
         return self
