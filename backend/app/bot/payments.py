@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from app.bot.payment_delivery import send_review
 from app.bot.service_media import compact_id, jalali_date, jalali_time
-from app.bot.views import BotContext, BotViews
+from app.bot.views import BotContext, BotViews, ButtonStyle
 from app.core.errors import AppError, InsufficientFunds, PaymentError, ReceiptError
 from app.core.money import format_money
 from app.models import Order, Payment, Receipt, WalletEntry
@@ -36,10 +36,13 @@ def payment_button(
     views: BotViews,
     label: str,
     value: str,
+    *,
+    style: ButtonStyle | None = None,
 ) -> InlineKeyboardButton:
     return InlineKeyboardButton(
         text=clip_text(label, 64),
         callback_data=views.sign(message, ctx, "p", value),
+        style=style,
     )
 
 
@@ -103,11 +106,23 @@ class PaymentView:
     async def text(self, key: str, values: Mapping[str, str | int] | None = None) -> str:
         return await self.views.texts.render(key, self.ctx.user.language, values, html=False)
 
-    def button(self, label: str, value: str) -> InlineKeyboardButton:
-        return payment_button(self.message, self.ctx, self.views, label, value)
+    def button(
+        self,
+        label: str,
+        value: str,
+        *,
+        style: ButtonStyle | None = None,
+    ) -> InlineKeyboardButton:
+        return payment_button(self.message, self.ctx, self.views, label, value, style=style)
 
-    async def action(self, key: str, value: str) -> list[InlineKeyboardButton]:
-        return [self.button(await self.text(key), value)]
+    async def action(
+        self,
+        key: str,
+        value: str,
+        *,
+        style: ButtonStyle | None = None,
+    ) -> list[InlineKeyboardButton]:
+        return [self.button(await self.text(key), value, style=style)]
 
     async def send(
         self,
@@ -129,7 +144,7 @@ class PaymentView:
             "wallet_summary",
             {"amount": await self.currency(amount, currency)},
             [
-                await self.action("wallet_topup", "t"),
+                await self.action("wallet_topup", "t", style="primary"),
                 await self.action("wallet_history", "v:0"),
                 await self.action("payment_open", "l:0"),
                 await self.views.back_button(self.message, self.ctx),
@@ -155,13 +170,13 @@ class PaymentView:
     async def page_rows(
         self, page: int, more: bool, command: str
     ) -> list[list[InlineKeyboardButton]]:
-        rows = []
+        row = []
         if page:
-            rows.append(await self.action("previous_page", f"{command}:{compact_id(page - 1)}"))
+            row.extend(await self.action("previous_page", f"{command}:{compact_id(page - 1)}"))
         if more:
-            rows.append(await self.action("next_page", f"{command}:{compact_id(page + 1)}"))
-        rows.append(await self.action("back", "h"))
-        return rows
+            row.extend(await self.action("next_page", f"{command}:{compact_id(page + 1)}"))
+        back = await self.action("back", "h")
+        return [row, back] if row else [back]
 
     async def history(self, page: int) -> None:
         async with self.views.sessions() as session:
@@ -283,7 +298,7 @@ class PaymentView:
                 "amount": await self.currency(order.final_amount),
             },
             [
-                await self.action("confirm", f"p:{compact_id(order.id)}"),
+                await self.action("confirm", f"p:{compact_id(order.id)}", style="success"),
                 await self.order_back(order.id),
             ],
         )

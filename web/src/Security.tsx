@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser"
-import { Fingerprint, KeyRound, Laptop, ShieldCheck } from "lucide-react"
+import { Fingerprint, KeyRound, Laptop, Send, ShieldCheck } from "lucide-react"
 import { useState } from "react"
 import { api, ApiError, path, read, type Model } from "./api/client"
 import { can, sessionKey, useSecure, useSession } from "./auth"
@@ -21,6 +21,72 @@ function AuthenticatorQr({ rows }: { rows: string[] }) {
     <rect width={size} height={size} fill="#fff" />
     <path d={modules.join("")} fill="#000" />
   </svg>
+}
+
+function TelegramAccess() {
+  const cache = useQueryClient()
+  const secure = useSecure()
+  const [dialog, setDialog] = useState<"issue" | "revoke">()
+  const [grant, setGrant] = useState<Model<"TelegramGrantOut">>()
+  const [copied, setCopied] = useState(false)
+  const queryKey = ["security", "telegram"]
+  const query = useQuery({
+    queryKey,
+    queryFn: () => read(api.GET(path("/auth/telegram"))),
+    refetchInterval: state => state.state.data?.pending_until ? 4000 : false,
+  })
+  const access = query.data
+  const description = !access ? "" : !access.linked
+    ? "شناسهٔ عددی تلگرام را در پروفایل خود در بخش «مدیران» ثبت کنید."
+    : access.active_until ? `نشست فعال تا ${date(access.active_until)}`
+      : access.pending_until ? `در انتظار ورود · مهلت کد تا ${date(access.pending_until)}`
+        : access.available ? "برای مدیریت در پیوی ربات، یک کد ورود بسازید."
+          : "این قابلیت به ربات تنظیم‌شده، تأیید دومرحله‌ای و مجوز مدیریت نیاز دارد."
+  function close() { setDialog(undefined); setGrant(undefined); setCopied(false) }
+  return <Section title="مدیریت در تلگرام">
+    <ErrorNote error={query.error} />{query.isPending && <Loading />}
+    {access && <div className="security-line">
+      <Send size={22} aria-hidden="true" />
+      <div><strong>گفت‌وگوی خصوصی ربات میرانا</strong><p>{description}</p></div>
+      <div className="toolbar telegram-access-actions">
+        {access.available && <Button variant="secondary" onClick={() => setDialog("issue")}>ساخت کد ورود</Button>}
+        {(access.active_until || access.pending_until) &&
+          <Button variant="ghost" onClick={() => setDialog("revoke")}>قطع دسترسی</Button>}
+      </div>
+    </div>}
+    {dialog === "issue" && <Dialog title="ورود به مدیریت تلگرام" onClose={close}>
+      {grant ? <>
+        <p>این دستور را تا {date(grant.expires_at)} در پیوی ربات میرانا بفرستید. کد یک‌بار قابل استفاده است.</p>
+        <code className="secret-value" dir="ltr">{`/admin ${grant.code}`}</code>
+        <div className="toolbar">
+          {navigator.clipboard && <Button onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(`/admin ${grant.code}`)
+              setCopied(true)
+            } catch {
+              setCopied(false)
+            }
+          }}>کپی دستور</Button>}
+          <Button variant="secondary" onClick={close}>بستن</Button>
+        </div>
+        {copied && <p role="status">دستور کپی شد.</p>}
+      </> : <Form action="ساخت کد ورود" cancel={close} onSave={async () => {
+        setGrant(await secure(() => read(api.POST(path("/auth/telegram")))))
+        await cache.invalidateQueries({ queryKey })
+      }}>
+        <p>کد تازه حداکثر سه دقیقه اعتبار دارد و جایگزین دسترسی قبلی تلگرام می‌شود.</p>
+      </Form>}
+    </Dialog>}
+    {dialog === "revoke" && <Dialog title="قطع دسترسی تلگرام" onClose={close}>
+      <Form action="قطع دسترسی" danger cancel={close} onSave={async () => {
+        await read(api.DELETE(path("/auth/telegram")))
+        close()
+        await cache.invalidateQueries({ queryKey })
+      }}>
+        <p>نشست تلگرام و کد ورود فعلی بی‌اعتبار می‌شوند.</p>
+      </Form>
+    </Dialog>}
+  </Section>
 }
 
 export function Security() {
@@ -50,6 +116,7 @@ export function Security() {
         {keys.data?.map(key => <div className="security-line" key={key.id}><Fingerprint size={22} /><div><strong>{key.label}</strong></div><Button variant="ghost" onClick={() => setRemove(key)}>حذف</Button></div>)}
       </Section>
     </div>
+    <TelegramAccess />
     <Section title="نشست‌های باز">
       <ErrorNote error={sessions.error} />{sessions.isPending && <Loading />}
       {sessions.data?.map(item => <div className="security-line" key={item.id}><Laptop size={22} /><div>

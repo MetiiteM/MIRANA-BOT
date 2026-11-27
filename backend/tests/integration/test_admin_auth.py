@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,6 +15,7 @@ import numpy as np
 import pyotp
 import pytest
 import pytest_asyncio
+from aiogram.methods import SendPhoto
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import FastAPI
@@ -25,6 +27,8 @@ from webauthn.helpers import bytes_to_base64url
 from app import main
 from app.api.admin import auth as auth_api
 from app.api.admin import events
+from app.bot.dispatcher import build_bot
+from app.bot.middleware import Throttle
 from app.core.admin_credentials import hash_password
 from app.core.security import SecretBox
 from app.jobs import queue
@@ -36,16 +40,33 @@ from app.models import (
     AuditLog,
     BankCard,
     Payment,
+    Plan,
     Role,
+    TelegramAdminAccess,
     User,
     WalletEntry,
 )
 from app.panels.xui.config import parse_credentials
 from app.panels.xui.driver import open_xui
 from app.payments.receipts import sanitize
-from app.services import admin_auth, admin_catalog, checkout, payment_admins
+from app.services import (
+    admin_auth,
+    admin_catalog,
+    checkout,
+    defaults,
+    payment_admins,
+    telegram_admin,
+)
 from app.services.seed import seed
-from tests.integration.test_bot_runtime import settings
+from app.services.settings import SettingsStore
+from tests.integration.test_bot_runtime import (
+    StubTelegram,
+    callback_for,
+    callback_payload,
+    command_payload,
+    feed,
+    settings,
+)
 from tests.integration.test_commerce import Sessions
 from tests.integration.test_payments import CHAT, card_number, sample_image
 from tests.panel_fake import BASE_URL, FakeXui
@@ -881,3 +902,148 @@ async def test_receipt_review_streams_privately_and_each_money_change_posts_once
             == 1
         )
         assert (await db.get_one(User, user_id)).balance_cached == 540_001
+
+
+async def test_telegram_admin_login_confirmation_and_revocation(
+    admin_case: Case,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = admin_case
+    monkeypatch.setattr(
+        telegram_admin, "queue", SimpleNamespace(database_now=case.clock.database_now)
+    )
+    stub = StubTelegram()
+    runtime = build_bot(
+        case.app.state.settings, sessions, session=stub, throttle=Throttle(count(0, 2).__next__)
+    )
+    synthetic_id = command_payload(1)["message"]["from"]["id"]
+    image = await sanitize(sample_image("maroon"))
+    async with sessions.begin() as db:
+        owner = (await db.scalars(select(Admin).where(Admin.username == "owner"))).one()
+        owner.telegram_id = synthetic_id
+        plan = Plan(name="Synthetic plan", duration_days=30, price=123_000)
+        customer = User(telegram_id=CHAT)
+        db.add_all((plan, customer))
+        await db.flush()
+        payment = Payment(
+            user_id=customer.id,
+            provider="card_to_card",
+            kind="wallet_topup",
+            amount=500_000,
+            unique_amount=500_001,
+            status="pending",
+            idempotency_key="telegram-admin-fixture",
+            expires_at=await queue.database_now(db) + timedelta(minutes=20),
+        )
+        db.add(payment)
+        await db.flush()
+        await checkout.submit_receipt(db, CHAT, payment.id, image, case.cipher)
+        owner_id, plan_id, payment_id = owner.id, plan.id, payment.id
+
+    path = BASE + "/auth/telegram"
+    assert (await case.client.get(path)).status_code == 401
+    await feed(runtime, command_payload(1, "/admin"))
+    assert stub.sends[-1].reply_markup is None
+    session = await case.login()
+    csrf = session["csrf_token"]
+    headers = {"X-CSRF-Token": csrf}
+    assert (await case.client.get(path)).json()["available"]
+    assert (await case.client.post(path, headers=headers)).status_code == 403
+    await case.elevate(csrf)
+    assert (await case.client.post(path)).status_code == 403
+    issued = await case.client.post(path, headers=headers)
+    assert issued.status_code == 200 and issued.headers["Cache-Control"] == "no-store"
+    code = issued.json()["code"]
+    async with sessions() as db:
+        row = await db.get_one(TelegramAdminAccess, owner_id)
+        assert row.code_hash == admin_auth.digest(code)
+    group = command_payload(2, f"/admin {code}")
+    group["message"]["chat"] = {"type": "supergroup", "id": -1001234567890}
+    await feed(runtime, group)
+    group_markup = stub.sends[-1].reply_markup
+    assert group_markup and group_markup.inline_keyboard[0][0].url == (
+        "https://t.me/example_mirana_bot?start=manage"
+    )
+    foreign = command_payload(3, f"/admin {code}")
+    foreign["message"]["chat"] = {"type": "private", "id": synthetic_id + 1}
+    foreign["message"]["from"] = {**foreign["message"]["from"], "id": synthetic_id + 1}
+    await feed(runtime, foreign)
+    assert stub.sends[-1].reply_markup is None
+    await feed(runtime, command_payload(4, f"/admin {code}"))
+    home = stub.sends[-1]
+    assert home.protect_content is True and code not in home.text
+    await feed(runtime, command_payload(5, f"/admin {code}"))
+    assert stub.sends[-1].reply_markup is None
+
+    turns = count(6)
+
+    async def choose(label: str, *, photo: bool = False, data: str | None = None) -> None:
+        target = data or callback_for(stub.screens[-1], label)
+        await feed(runtime, callback_payload(next(turns), target, photo=photo))
+
+    go_plans = callback_for(home, "پلن‌ها")
+    await choose("", data=go_plans)
+    await choose("Synthetic plan · فعال")
+    await choose("غیرفعال‌کردن")
+    obsolete = callback_for(stub.screens[-1], "تأیید و اعمال")
+    await choose("انصراف")
+    await choose("", data=obsolete)
+    async with sessions() as db:
+        assert (await db.get_one(Plan, plan_id)).enabled
+    await choose("پلن‌ها")
+    await choose("Synthetic plan · فعال")
+    await choose("غیرفعال‌کردن")
+    confirm = callback_for(stub.screens[-1], "تأیید و اعمال")
+    await choose("", data=confirm)
+    await choose("", data=confirm)
+    async with sessions() as db:
+        assert not (await db.get_one(Plan, plan_id)).enabled
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.actor_id == owner_id,
+                    AuditLog.action == "plan.disable",
+                )
+            )
+            == 1
+        )
+
+    await choose("متن‌های ربات")
+    await choose("خوشامدگویی · فارسی")
+    await choose("ویرایش متن")
+    await feed(runtime, command_payload(next(turns), "/admin_text <hello>"))
+    assert "&lt;hello&gt;" in stub.screens[-1].text
+    await choose("تأیید و اعمال")
+    await choose("رسیدهای در انتظار")
+    await choose(f"#{payment_id} · 500,001 ریال")
+    await choose("مشاهدهٔ تصویر رسید")
+    photo = stub.requests[-1]
+    assert isinstance(photo, SendPhoto) and photo.protect_content
+    assert photo.reply_markup and photo.reply_markup.inline_keyboard[0][0].callback_data
+    await choose("", photo=True, data=photo.reply_markup.inline_keyboard[0][0].callback_data)
+    await choose("تأیید و اعمال")
+    async with sessions() as db:
+        assert (await db.get_one(Payment, payment_id)).status == "approved"
+        assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 1
+
+    await feed(runtime, command_payload(next(turns), "/admin"))
+    await choose("حالت نگهداری")
+    await choose("فعال‌کردن")
+    await choose("تأیید و اعمال")
+    await feed(runtime, command_payload(next(turns), "/admin"))
+    assert stub.screens[-1].reply_markup is not None
+    async with sessions() as db:
+        assert await SettingsStore().get(db, defaults.MAINTENANCE_MODE)
+    assert (await case.client.get(path)).json()["active_until"]
+    assert (await case.client.delete(path, headers=headers)).status_code == 204
+    await choose("", data=go_plans)
+    assert stub.screens[-1].reply_markup is None
+    assert not (await case.client.get(path)).json()["active_until"]
+
+    fresh = await case.client.post(path, headers=headers)
+    case.clock.now += timedelta(minutes=4)
+    await feed(runtime, command_payload(next(turns), f"/admin {fresh.json()['code']}"))
+    assert stub.sends[-1].reply_markup is None

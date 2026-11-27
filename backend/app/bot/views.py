@@ -1,5 +1,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
+from html import escape
+from typing import Literal
 
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
@@ -13,6 +15,27 @@ from app.services import defaults
 from app.services.bot_content import Audience, MenuItem, MenuTree, TextCatalog, clip_text, load_menu
 from app.services.bot_users import BotUser
 from app.services.settings import SettingsStore
+
+type ButtonStyle = Literal["primary", "success", "danger"]
+_TITLED = frozenset(
+    {
+        "welcome",
+        "main_menu",
+        "choose_plan",
+        "choose_location",
+        "order_quote",
+        "discounted_quote",
+        "quote_add_days",
+        "quote_add_traffic",
+        "services_list",
+        "service_summary",
+        "wallet_summary",
+        "wallet_history_list",
+        "topup_amount",
+        "payment_instructions",
+        "support_home",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +82,17 @@ class BotViews:
         key: str,
         values: Mapping[str, str | int] | None = None,
         rows: list[list[InlineKeyboardButton]] | None = None,
+        *,
+        heading: str = "",
     ) -> None:
-        text = await self.texts.render(key, ctx.user.language, values)
+        if heading:
+            body = await self.texts.render(key, ctx.user.language, values, html=False)
+            text = f"<b>{escape(heading)}</b>\n\n{escape(clip_text(body, 3968))}"
+        else:
+            text = await self.texts.render(key, ctx.user.language, values)
+        if not heading and key in _TITLED:
+            heading, separator, body = text.partition("\n")
+            text = f"<b>{heading}</b>{separator}{body}"
         if rows is None and ctx.via_callback:
             rows = [await self.back_button(message, ctx)]
         await self.present(message, ctx, text, rows, parse_mode=ParseMode.HTML)
@@ -157,7 +189,11 @@ class BotViews:
                 ):
                     buttons.append(
                         InlineKeyboardButton(
-                            text=label, callback_data=self.sign(message, ctx, "m", str(child.id))
+                            text=label,
+                            callback_data=self.sign(message, ctx, "m", str(child.id)),
+                            style="primary"
+                            if child.key == "buy" and child.action == "buy"
+                            else None,
                         )
                     )
             if buttons:

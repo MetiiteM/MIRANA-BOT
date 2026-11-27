@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, LargeBinary, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -60,3 +61,23 @@ class AdminRateLimit(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     resets_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     attempts: Mapped[int] = mapped_column(server_default=text("0"))
+
+
+class TelegramAdminAccess(Base):
+    __tablename__ = "telegram_admin_access"
+
+    admin_id: Mapped[int] = mapped_column(
+        ForeignKey("admins.id", ondelete="CASCADE"), primary_key=True
+    )
+    web_session_hash: Mapped[str] = mapped_column(
+        ForeignKey("admin_sessions.token_hash", ondelete="CASCADE"), index=True
+    )
+    security_version: Mapped[int] = mapped_column(BigInteger)
+    telegram_id: Mapped[int] = mapped_column(BigInteger)
+    bot_id: Mapped[int] = mapped_column(BigInteger)
+    generation: Mapped[str] = mapped_column(String(12))
+    code_hash: Mapped[str | None] = mapped_column(String(64))
+    code_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    active_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    intent: Mapped[dict[str, str] | None] = mapped_column(JSONB(none_as_null=True))

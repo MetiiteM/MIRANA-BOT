@@ -138,7 +138,7 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     assert "در انتظار پرداخت" in stub.screens[-1].text
     quote_back = callback_for(stub.screens[-1], "بازگشت")
     await feed(runtime, callback_payload(10, quote_back))
-    assert "لوکیشن" in stub.screens[-1].text
+    assert "موقعیت سرور" in stub.screens[-1].text
     await feed(runtime, callback_payload(11, quote_back))
     assert len(stub.sends) == 1
     async with sessions.begin() as session:

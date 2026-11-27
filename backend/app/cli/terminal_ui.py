@@ -25,7 +25,16 @@ from app.core.security import SecretBox
 from app.panels.base import PanelError
 from app.panels.xui.config import XuiCredentials, base_url
 from app.schemas.admin import UserUpdate
-from app.services import admin_data, audit, checkout, orders, panels, terminal
+from app.services import (
+    admin_data,
+    audit,
+    bot_management,
+    checkout,
+    defaults,
+    orders,
+    panels,
+    terminal,
+)
 
 type Action = Callable[[], Awaitable[None]]
 type Submit = Callable[[str], Awaitable[None]]
@@ -363,10 +372,14 @@ class TerminalPanel(App[int]):
                 pass
         self.navigate(View("Record details", lines, options))
 
-    async def mutate(self, message: str, change: Mutation) -> None:
+    async def mutate(
+        self, message: str, change: Mutation, *, refresh: Action | None = None
+    ) -> None:
         async def apply() -> None:
             await transaction(change)
             await self.back()
+            if refresh is not None:
+                await refresh()
             self.redraw("Saved.")
 
         self.navigate(
@@ -672,8 +685,147 @@ class TerminalPanel(App[int]):
                     "2": ("Administrator accounts", self.admins),
                     "3": ("Domain and TLS", partial(self.host_action, 31)),
                     "4": ("Telegram token and networking", partial(self.host_action, 32)),
+                    "5": ("Bot content and plans", self.bot_content),
                 },
             )
+        )
+
+    async def bot_content(self) -> None:
+        self.navigate(
+            View(
+                "Bot content and plans",
+                ("Changes take effect in the customer bot.",),
+                {
+                    "1": ("Plan availability", partial(self.content_listing, "plans")),
+                    "2": ("Menu visibility", partial(self.content_listing, "menu")),
+                    "3": ("Bot messages", self.content_texts),
+                },
+            )
+        )
+
+    async def content_listing(
+        self,
+        kind: Literal["plans", "menu"],
+        offset: int = 0,
+        *,
+        replace: bool = False,
+    ) -> None:
+        if kind == "plans":
+            plans = await transaction(partial(bot_management.plans, offset=offset))
+            rows = [(plan.id, plan.name, plan.enabled) for plan in plans]
+        else:
+            nodes = await transaction(partial(bot_management.menu, language="en", offset=offset))
+            rows = [(node.id, label, node.enabled) for node, label in nodes]
+        options: dict[str, Option] = {
+            str(index): (
+                f"{label}  [{('on' if enabled else 'off')}]",
+                partial(self.content_availability, kind, item_id, label, enabled, offset),
+            )
+            for index, (item_id, label, enabled) in enumerate(rows[:PAGE_SIZE], 1)
+        }
+        if offset:
+            options["8"] = (
+                "Previous page",
+                partial(
+                    self.content_listing,
+                    kind,
+                    offset - PAGE_SIZE,
+                    replace=True,
+                ),
+            )
+        if len(rows) > PAGE_SIZE:
+            options["9"] = (
+                "Next page",
+                partial(
+                    self.content_listing,
+                    kind,
+                    offset + PAGE_SIZE,
+                    replace=True,
+                ),
+            )
+        title = "Plan availability" if kind == "plans" else "Menu visibility"
+        self.navigate(
+            View(
+                title, (f"Page {offset // PAGE_SIZE + 1}",) if rows else ("No records.",), options
+            ),
+            replace=replace,
+        )
+
+    async def content_availability(
+        self,
+        kind: Literal["plans", "menu"],
+        item_id: int,
+        label: str,
+        enabled: bool,
+        offset: int,
+    ) -> None:
+        change = (
+            partial(
+                bot_management.set_plan, plan_id=item_id, enabled=not enabled, actor=audit.SYSTEM
+            )
+            if kind == "plans"
+            else partial(
+                bot_management.set_menu, node_id=item_id, enabled=not enabled, actor=audit.SYSTEM
+            )
+        )
+        await self.mutate(
+            f"{'Disable' if enabled else 'Enable'} {label}?",
+            change,
+            refresh=partial(self.content_listing, kind, offset, replace=True),
+        )
+
+    async def content_texts(self) -> None:
+        self.navigate(
+            View(
+                "Bot messages",
+                options={
+                    str(index): (
+                        key.replace("_", " ").capitalize(),
+                        partial(self.content_language, key),
+                    )
+                    for index, key in enumerate(bot_management.EDITABLE_TEXTS, 1)
+                },
+            )
+        )
+
+    async def content_language(self, key: str) -> None:
+        self.navigate(
+            View(
+                key.replace("_", " ").capitalize(),
+                options={
+                    "1": ("Persian", partial(self.content_text, key, "fa")),
+                    "2": ("English", partial(self.content_text, key, "en")),
+                },
+            )
+        )
+
+    async def content_text(
+        self,
+        key: str,
+        language: defaults.Language,
+        *,
+        replace: bool = False,
+    ) -> None:
+        current = await transaction(partial(bot_management.text_value, key=key, lang=language))
+
+        async def edit(value: str) -> None:
+            clean = bot_management.validate_text(key, value)
+            preview = clean[:160] + ("..." if len(clean) > 160 else "")
+            await self.mutate(
+                f"Replace {key} ({language}) with: {preview}",
+                partial(
+                    bot_management.set_text, key=key, lang=language, value=clean, actor=audit.SYSTEM
+                ),
+                refresh=partial(self.content_text, key, language, replace=True),
+            )
+
+        self.navigate(
+            View(
+                f"{key.replace('_', ' ').capitalize()} [{language}]",
+                tuple(current[:1100].splitlines()),
+                entry=Entry("New message", edit),
+            ),
+            replace=replace,
         )
 
     async def maintenance(self) -> None:

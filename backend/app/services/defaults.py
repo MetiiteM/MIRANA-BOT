@@ -16,6 +16,7 @@ from app.services.operations_texts import TEXTS as OPERATIONS_TEXTS
 from app.services.payment_texts import PAYMENT_TEXTS
 from app.services.receipt_texts import RECEIPT_TEXTS
 from app.services.settings import Definition
+from app.services.telegram_admin_texts import TEXTS as TELEGRAM_ADMIN_TEXTS
 
 PositiveInteger = Annotated[int, Field(gt=0, le=2**31 - 1)]
 ReceiptReviewMode = Literal["manual", "assisted", "auto_approve"]
@@ -182,6 +183,7 @@ TEXTS = {
     **OPERATIONS_TEXTS,
     **PAYMENT_TEXTS,
     **RECEIPT_TEXTS,
+    **TELEGRAM_ADMIN_TEXTS,
     "discount_enter": {"fa": "وارد کردن کد تخفیف", "en": "Enter discount code"},
     "discount_prompt": {
         "fa": "کد تخفیف را در یک پیام بفرستید.",
@@ -234,9 +236,8 @@ TEXTS = {
     "join_channel": {"fa": "عضویت در {{ channel }}", "en": "Join {{ channel }}"},
     "join_check": {"fa": "بررسی عضویت", "en": "Check membership"},
     "welcome": {
-        "fa": "به میرانا خوش آمدید!\n"
-        "از اینجا می‌توانید اشتراک بگیرید یا سرویس‌هایتان را مدیریت کنید.",
-        "en": "Welcome to Mirana!\nBuy a subscription or manage your existing services here.",
+        "fa": "به میرانا خوش آمدید\n\nاشتراک بگیرید، وصل شوید یا سرویس‌تان را تمدید کنید.",
+        "en": "Welcome to Mirana\n\nBuy a subscription, get connected or renew your service.",
     },
     "coming_soon": {"fa": "این بخش به‌زودی فعال می‌شود.", "en": "This feature is coming soon."},
     "maintenance": {"fa": "ربات موقتاً در حال تعمیر است.", "en": "The bot is under maintenance."},
@@ -261,20 +262,22 @@ TEXTS = {
         "refresh the subscription. Keep your link and QR code private.",
     },
     "choose_plan": {
-        "fa": "خرید اشتراک\nپلن دلخواهتان را انتخاب کنید. مدت، حجم و قیمت روی هر دکمه آمده است.",
-        "en": "Buy a subscription\nChoose a plan by duration, data allowance and price.",
+        "fa": "خرید اشتراک\n\nپلن دلخواهتان را انتخاب کنید.",
+        "en": "Buy a subscription\n\nChoose your plan.",
     },
     "no_plans": {
         "fa": "در حال حاضر پلنی برای خرید موجود نیست.",
         "en": "There are no plans available right now.",
     },
     "plan_choice": {
-        "fa": "{{ days }} روز · {{ quota }} · {{ price }} | {{ name }}",
-        "en": "{{ days }} days · {{ quota }} · {{ price }} | {{ name }}",
+        "fa": "{{ name }} · {{ days }} روز · {{ quota }} · {{ price }}",
+        "en": "{{ name }} · {{ days }} days · {{ quota }} · {{ price }}",
     },
     "choose_location": {
-        "fa": "{{ name }}\n{{ description }}\n\nلوکیشن اشتراک را انتخاب کنید.",
-        "en": "{{ name }}\n{{ description }}\n\nChoose the subscription location.",
+        "fa": "{{ name }}\n{{ days }} روز · {{ quota }} · {{ price }}\n{{ description }}\n"
+        "\nموقعیت سرور را انتخاب کنید.",
+        "en": "{{ name }}\n{{ days }} days · {{ quota }} · {{ price }}\n{{ description }}\n"
+        "\nChoose a server location.",
     },
     "order_quote": {
         "fa": "خلاصهٔ سفارش #{{ id }} · {{ operation }}\n\n{{ plan }} · {{ location }}\n"
@@ -395,15 +398,15 @@ MENU = (
     ("buy", "action", "خرید اشتراک", "Buy subscription"),
     ("my_services", "action", "سرویس‌های من", "My services"),
     ("wallet", "action", "کیف پول", "Wallet"),
-    ("guide", "page", "راهنمای اتصال", "Connection guide"),
-    ("support", "action", "پشتیبانی", "Support"),
     ("trial", "action", "اشتراک آزمایشی", "Free trial"),
+    ("support", "action", "پشتیبانی", "Support"),
+    ("guide", "page", "راهنمای اتصال", "Connection guide"),
     ("profile", "action", "پروفایل من", "My profile"),
-    ("language", "action", "زبان", "Language"),
     ("rules", "page", "قوانین", "Rules"),
+    ("language", "action", "زبان", "Language"),
     ("referral", "action", "معرفی دوستان", "Invite friends"),
 )
-MENU_PAIRED = frozenset({"wallet", "support", "language"})
+MENU_PAIRED = frozenset({"trial", "guide", "rules", "referral"})
 
 ROLE_GRANTS = {
     "operator": ("operator.scoped",),

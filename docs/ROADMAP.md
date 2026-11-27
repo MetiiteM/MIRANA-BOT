@@ -185,6 +185,12 @@ How to use:
 **Prompt**
 > [Common header] PHASE 11. Build the Docker Compose packaging, the single-file self-extracting bundle builder (runs on Windows), the idempotent Linux installer, domain/TLS command, update with automatic rollback, export/import, the full botctl command set and the fully numeric Textual terminal panel (numbers for every choice, typing only for domain/token/names/search/amounts), plus the runbook. Test the installer only on a disposable Linux target I name; never touch production.
 
+**Follow-up release 0.4.0.** Add a private, role-aware Telegram console
+authorized from web account security. Share audited content operations with
+the numeric terminal menu. Refresh the stock customer menu and navigation,
+preserve customized layouts and copy, and exercise private access, receipts,
+telegram callbacks, and the mobile web preview in isolated tests.
+
 ---
 
 ## Later phases (each gets its own detailed prompt when we reach it)

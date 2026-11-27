@@ -1,7 +1,10 @@
 PAYMENT_TEXTS = {
     "pay_card": {"fa": "کارت‌به‌کارت", "en": "Card transfer"},
     "pay_wallet": {"fa": "پرداخت از کیف پول", "en": "Pay from wallet"},
-    "wallet_summary": {"fa": "موجودی کیف پول {{ amount }}", "en": "Wallet balance {{ amount }}"},
+    "wallet_summary": {
+        "fa": "کیف پول\n\nموجودی {{ amount }}",
+        "en": "Wallet\n\nBalance {{ amount }}",
+    },
     "wallet_topup": {"fa": "افزایش موجودی", "en": "Top up wallet"},
     "wallet_history": {"fa": "تاریخچهٔ کیف پول", "en": "Wallet history"},
     "wallet_history_list": {

@@ -189,6 +189,7 @@ summary { min-block-size: 44px; padding-block: 9px; }
 .dashboard-line > b { margin-inline-start: auto; }
 .dashboard-line > svg, .security-line > svg { color: var(--accent-ink); }
 .security-line > div { flex: 1 1 auto; }
+.security-line > .telegram-access-actions { flex: 0 0 auto; }
 .security-line p { color: var(--muted); font-size: .82rem; }
 .status { display: inline-flex; align-items: center; gap: 6px; border-radius: 30px; background: var(--surface-soft); color: var(--muted); padding: 4px 9px; font-size: .77rem; font-weight: 650; white-space: nowrap; }
 .status i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -244,6 +245,8 @@ td time { display: inline-block; }
 .chat-buttons button { min-height: 44px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; color: var(--accent-ink); }
 .chat-button-row button { overflow-wrap: anywhere; }
 .chat-buttons button:hover { background: var(--surface-soft); }
+.chat-buttons .chat-primary { background: #1766aa; color: #fff; border-color: transparent; font-weight: 700; }
+.chat-buttons .chat-primary:hover { background: #12558f; }
 .preview-audience { padding: 0 15px 11px; }
 .text-preview { display: block; min-width: 140px; max-inline-size: 600px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .setting-key { display: block; font-size: .72rem; }

@@ -1,5 +1,22 @@
 # Decisions
 
+## Telegram administration and customer navigation
+
+- Private chat is the management surface. Forum topics keep their configured
+  reports and alerts. The group shortcut opens the private chat without a code.
+- Web step-up issues a hashed, single-use code for the linked Telegram user
+  and bot. Telegram access expires within 30 minutes and follows the issuing
+  web session and administrator security version. Each callback is signed for
+  that user and session. A change consumes a separate confirmation so a
+  repeated tap cannot replay it.
+- The authority for each mutation stays in the existing audited services.
+  The scoped Operator role continues to use its own web views. Administrator
+  and role changes, refunds, and wallet adjustments retain their existing paths.
+- Use Telegram's inline keyboard colors for primary actions and the final
+  destructive confirmation. The migration refreshes only recognized stock
+  row layouts and exact stock copy. The web menu editor owns further layout
+  and translation changes.
+
 ## Phase 11 packaging
 
 - The terminal panel takes layout cues from the [BackPack CLI](https://github.com/AminMGMT/BackPack/blob/main/docs/cli-menu.md).

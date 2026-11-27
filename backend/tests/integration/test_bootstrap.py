@@ -22,8 +22,10 @@ async def test_migration_up_down_up(sessions: Sessions) -> None:
     def round_trip(connection: Connection) -> None:
         config = Config(str(ROOT / "alembic.ini"), attributes={"connection": connection})
         assert inspect(connection).has_table("wallet_ledger")
+        assert inspect(connection).has_table("telegram_admin_access")
         command.downgrade(config, "0001_baseline")
         assert not inspect(connection).has_table("wallet_ledger")
+        assert not inspect(connection).has_table("telegram_admin_access")
         command.upgrade(config, "head")
         assert inspect(connection).has_table("wallet_ledger")
 
@@ -78,9 +80,9 @@ async def test_menu_upgrade_refreshes_stock_layout_and_preserves_edited_copy(
         assert [(child.key, child.same_row) for child in children][:5] == [
             ("buy", False),
             ("my_services", False),
-            ("wallet", True),
-            ("guide", False),
-            ("support", True),
+            ("wallet", False),
+            ("trial", True),
+            ("support", False),
         ]
         assert (await session.get_one(BotText, ("welcome", "fa"))).value == defaults.TEXTS[
             "welcome"

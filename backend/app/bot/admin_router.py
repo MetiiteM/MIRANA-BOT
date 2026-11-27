@@ -1,0 +1,245 @@
+"""Route Telegram administration independently of the customer bot."""
+
+from contextlib import suppress
+from dataclasses import dataclass
+
+from aiogram import Bot, F, Router
+from aiogram.enums import ChatType, ParseMode
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, User
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.bot.admin_console import Console, Copy, Screen
+from app.bot.callbacks import CallbackSigner
+from app.bot.middleware import Throttle
+from app.bot.payment_delivery import review_content
+from app.core.config import Settings
+from app.core.errors import AppError, AuthorizationError
+from app.core.security import SecretBox
+from app.services import defaults, telegram_admin
+from app.services.bot_content import clip_text
+
+
+def _language(user: User) -> defaults.Language:
+    return "en" if (user.language_code or "").split("-")[0] == "en" else "fa"
+
+
+def _private(message: Message, user: User) -> bool:
+    return message.chat.type == ChatType.PRIVATE and message.chat.id == user.id and not user.is_bot
+
+
+@dataclass(slots=True)
+class Page:
+    screen: Screen
+    access: telegram_admin.Access | None = None
+
+
+class AdminRouter:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        signer: CallbackSigner,
+        throttle: Throttle,
+        cipher: SecretBox,
+    ) -> None:
+        self.sessions = sessions
+        self.signer = signer
+        self.throttle = throttle
+        self.cipher = cipher
+
+    async def notice(self, user: User, key: str) -> Page:
+        async with self.sessions() as db:
+            copy = await Copy.load(db, _language(user))
+        return Page(Screen(copy("ta_title"), [copy(key)]))
+
+    async def deliver(
+        self,
+        message: Message,
+        page: Page,
+        bot: Bot,
+        *,
+        edit: bool = False,
+        url: tuple[str, str] | None = None,
+    ) -> None:
+        rows: list[list[InlineKeyboardButton]] = []
+        if url:
+            rows.append([InlineKeyboardButton(text=clip_text(url[0], 64), url=url[1])])
+        if page.access:
+            for row in page.screen.rows:
+                rows.append(
+                    [
+                        InlineKeyboardButton(
+                            text=clip_text(label, 64),
+                            style="primary" if action.startswith("y:") else None,
+                            callback_data=self.signer.sign(
+                                "a",
+                                f"{page.access.generation}:{action}",
+                                bot_id=bot.id,
+                                chat_id=message.chat.id,
+                                user_id=message.chat.id,
+                            ),
+                        )
+                        for label, action in row
+                    ]
+                )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+        if page.screen.receipt_id is not None and page.access is not None:
+            content = None
+            async with self.sessions.begin() as db:
+                access = await telegram_admin.active(db, message.chat.id, bot.id)
+                if (
+                    access
+                    and access.generation == page.access.generation
+                    and access.allows("payments.read", "payments.review")
+                ):
+                    with suppress(AppError):
+                        content = await review_content(
+                            db,
+                            bot,
+                            self.signer,
+                            self.cipher,
+                            message.chat.id,
+                            page.screen.receipt_id,
+                            keyboard=keyboard,
+                        )
+            if content is not None:
+                photo, caption, controls = content
+                await bot.send_photo(
+                    message.chat.id,
+                    photo,
+                    caption=caption,
+                    parse_mode=None,
+                    protect_content=True,
+                    reply_markup=controls,
+                )
+                return
+            keyboard = None
+        if edit and message.text is None:
+            with suppress(TelegramBadRequest):
+                await message.edit_reply_markup(reply_markup=None)
+            edit = False
+        if edit:
+            try:
+                await message.edit_text(
+                    page.screen.render(), parse_mode=ParseMode.HTML, reply_markup=keyboard
+                )
+            except TelegramBadRequest as error:
+                if "message is not modified" not in error.message:
+                    raise
+        else:
+            await message.answer(
+                page.screen.render(),
+                parse_mode=ParseMode.HTML,
+                reply_markup=keyboard,
+                protect_content=True,
+            )
+
+    async def group(self, message: Message, user: User, bot: Bot) -> None:
+        async with self.sessions() as db:
+            copy = await Copy.load(db, _language(user))
+        username = (await bot.me()).username
+        url = (copy("ta_open"), f"https://t.me/{username}?start=manage") if username else None
+        await self.deliver(
+            message, Page(Screen(copy("ta_title"), [copy("ta_private")])), bot, url=url
+        )
+
+    async def open(self, message: Message, command: CommandObject, bot: Bot) -> None:
+        user = message.from_user
+        if user is None or user.is_bot:
+            return
+        args = (command.args or "").strip() if command.command == "admin" else ""
+        allowed, notify = self.throttle.take(user.id)
+        if not allowed:
+            if notify and _private(message, user):
+                await self.deliver(message, await self.notice(user, "ta_rate"), bot)
+            return
+        if args:
+            with suppress(TelegramBadRequest, TelegramForbiddenError):
+                await message.delete()
+        if not _private(message, user):
+            await self.group(message, user, bot)
+            return
+        async with self.sessions.begin() as db:
+            copy = await Copy.load(db, _language(user))
+            if args and not await telegram_admin.connect(db, user.id, bot.id, args):
+                page = Page(Screen(copy("ta_title"), [copy("ta_invalid")]))
+            else:
+                access = await telegram_admin.active(db, user.id, bot.id)
+                if access:
+                    access.discard()
+                    page = Page(await Console(db, copy, access).home(), access)
+                else:
+                    page = Page(Screen(copy("ta_title"), [copy("ta_locked")]))
+        await self.deliver(message, page, bot)
+
+    async def draft(self, message: Message, command: CommandObject, bot: Bot) -> None:
+        user = message.from_user
+        if user is None or not _private(message, user) or not self.throttle.take(user.id)[0]:
+            return
+        page = await self.action(user, bot, draft=command.args or "")
+        await self.deliver(message, page, bot)
+
+    async def callback(self, query: CallbackQuery, bot: Bot) -> None:
+        message, user = query.message, query.from_user
+        if not isinstance(message, Message) or not _private(message, user):
+            await query.answer()
+            return
+        allowed, notify = self.throttle.take(user.id)
+        if notify:
+            notice = await self.notice(user, "ta_rate")
+            await query.answer(clip_text(notice.screen.lines[0], 200))
+        else:
+            await query.answer()
+        if not allowed:
+            return
+        target = self.signer.resolve(
+            query.data, bot_id=bot.id, chat_id=message.chat.id, user_id=user.id
+        )
+        if target is None or target.kind != "a":
+            return
+        generation, _, route = target.value.partition(":")
+        page = await self.action(user, bot, generation=generation, route=route)
+        await self.deliver(message, page, bot, edit=True)
+
+    async def action(
+        self,
+        user: User,
+        bot: Bot,
+        *,
+        generation: str = "",
+        route: str = "",
+        draft: str | None = None,
+    ) -> Page:
+        try:
+            async with self.sessions.begin() as db:
+                copy = await Copy.load(db, _language(user))
+                access = await telegram_admin.active(db, user.id, bot.id)
+                if access is None:
+                    return Page(Screen(copy("ta_title"), [copy("ta_locked")]))
+                if draft is None and generation != access.generation:
+                    return Page(Screen(copy("ta_title"), [copy("ta_stale")]))
+                console = Console(db, copy, access)
+                screen = (
+                    await console.follow(route) if draft is None else await console.draft(draft)
+                )
+                return Page(screen, access)
+        except AuthorizationError:
+            return await self.notice(user, "ta_denied")
+        except AppError:
+            return await self.notice(user, "ta_failed")
+
+
+def create_admin_router(
+    sessions: async_sessionmaker[AsyncSession],
+    signer: CallbackSigner,
+    throttle: Throttle,
+    settings: Settings,
+) -> Router:
+    handler = AdminRouter(sessions, signer, throttle, SecretBox(settings))
+    router = Router(name="telegram-admin")
+    router.message.register(handler.open, Command("admin"))
+    router.message.register(handler.open, CommandStart(deep_link=True, magic=F.args == "manage"))
+    router.message.register(handler.draft, Command("admin_text"))
+    router.callback_query.register(handler.callback, F.data.startswith("a."))
+    return router

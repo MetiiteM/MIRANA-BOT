@@ -55,6 +55,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/auth/telegram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Telegram Access */
+        get: operations["telegram_access_api_admin_auth_telegram_get"];
+        put?: never;
+        /** Issue Telegram */
+        post: operations["issue_telegram_api_admin_auth_telegram_post"];
+        /** Revoke Telegram */
+        delete: operations["revoke_telegram_api_admin_auth_telegram_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/auth/sessions": {
         parameters: {
             query?: never;
@@ -2597,6 +2616,27 @@ export interface components {
              */
             step_up: true;
         };
+        /** TelegramAccessOut */
+        TelegramAccessOut: {
+            /** Linked */
+            linked: boolean;
+            /** Available */
+            available: boolean;
+            /** Active Until */
+            active_until: string | null;
+            /** Pending Until */
+            pending_until: string | null;
+        };
+        /** TelegramGrantOut */
+        TelegramGrantOut: {
+            /** Code */
+            code: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** TextOut */
         TextOut: {
             /** Key */
@@ -2869,6 +2909,64 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SessionOut"];
                 };
+            };
+        };
+    };
+    telegram_access_api_admin_auth_telegram_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramAccessOut"];
+                };
+            };
+        };
+    };
+    issue_telegram_api_admin_auth_telegram_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramGrantOut"];
+                };
+            };
+        };
+    };
+    revoke_telegram_api_admin_auth_telegram_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

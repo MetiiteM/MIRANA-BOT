@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.bot.payments import payment_button
 from app.bot.service_media import compact_id, gibibytes, jalali_date, qr_photo
-from app.bot.views import BotContext, BotViews
+from app.bot.views import BotContext, BotViews, ButtonStyle
 from app.core.errors import CommerceError
 from app.core.money import format_money
 from app.models import Order, Service
@@ -41,14 +41,27 @@ class CommerceView:
     async def text(self, key: str, values: Mapping[str, str | int] | None = None) -> str:
         return await self.views.texts.render(key, self.ctx.user.language, values, html=False)
 
-    def button(self, label: str, command: str) -> InlineKeyboardButton:
+    def button(
+        self,
+        label: str,
+        command: str,
+        *,
+        style: ButtonStyle | None = None,
+    ) -> InlineKeyboardButton:
         return InlineKeyboardButton(
             text=clip_text(label, 64),
             callback_data=self.views.sign(self.message, self.ctx, "c", command),
+            style=style,
         )
 
-    async def action(self, key: str, command: str) -> list[InlineKeyboardButton]:
-        return [self.button(await self.text(key), command)]
+    async def action(
+        self,
+        key: str,
+        command: str,
+        *,
+        style: ButtonStyle | None = None,
+    ) -> list[InlineKeyboardButton]:
+        return [self.button(await self.text(key), command, style=style)]
 
     async def send(
         self,
@@ -61,12 +74,12 @@ class CommerceView:
     async def page_rows(
         self, page: int, more: bool, command: Callable[[int], str]
     ) -> list[list[InlineKeyboardButton]]:
-        rows = []
+        row = []
         if page:
-            rows.append(await self.action("previous_page", command(page - 1)))
+            row.extend(await self.action("previous_page", command(page - 1)))
         if more:
-            rows.append(await self.action("next_page", command(page + 1)))
-        return rows
+            row.extend(await self.action("next_page", command(page + 1)))
+        return [row] if row else []
 
     async def price(self, amount: int, currency: defaults.Currency) -> str:
         return format_money(amount, currency, label=await self.text(f"currency_{currency}"))
@@ -101,7 +114,7 @@ class CommerceView:
                 label = await self.text(
                     "plan_choice",
                     {
-                        "name": offer.name,
+                        "name": clip_text(offer.name, 20),
                         "days": offer.days,
                         "quota": await self.quota(offer.traffic_bytes),
                         "price": await self.price(offer.price, currency),
@@ -128,7 +141,13 @@ class CommerceView:
         rows.append(await self.action("back", "b:0"))
         await self.send(
             "choose_location",
-            {"name": offers[0].name, "description": offers[0].description or ""},
+            {
+                "name": offers[0].name,
+                "description": offers[0].description or "",
+                "days": offers[0].days,
+                "quota": await self.quota(offers[0].traffic_bytes),
+                "price": await self.price(offers[0].price, currency),
+            },
             rows,
         )
 
@@ -156,7 +175,12 @@ class CommerceView:
                 if label == "pay_card" and not order.final_amount:
                     continue
                 button = payment_button(
-                    self.message, self.ctx, self.views, await self.text(label), command
+                    self.message,
+                    self.ctx,
+                    self.views,
+                    await self.text(label),
+                    command,
+                    style="primary" if label == "pay_wallet" else None,
                 )
                 rows.append([button])
             if order.amount:
@@ -205,6 +229,29 @@ class CommerceView:
             )
             rows.append([self.button(label, f"s:{compact_id(service.id)}:{page}")])
         rows.extend(await self.page_rows(page, len(items) > _PAGE, lambda index: f"v:{index}"))
+        if not items and page == 0:
+            tree = await self.views.menu()
+            if tree.root_id is not None:
+                buy = next(
+                    (
+                        node
+                        for node in tree.children(tree.root_id, self.ctx.audience)
+                        if node.kind == "action" and node.action == "buy"
+                    ),
+                    None,
+                )
+                if buy is not None and (label := buy.button_label(self.ctx.user.language)):
+                    rows.append(
+                        [
+                            InlineKeyboardButton(
+                                text=label,
+                                callback_data=self.views.sign(
+                                    self.message, self.ctx, "m", str(buy.id)
+                                ),
+                                style="primary",
+                            )
+                        ]
+                    )
         rows.append(await self.action("back", "h"))
         await self.send("services_list" if items or page else "services_empty", rows=rows)
 
@@ -253,7 +300,7 @@ class CommerceView:
                 "confirm_delete",
                 {"id": service_id},
                 [
-                    await self.action("confirm", f"d:{ref}:{token_urlsafe(6)}"),
+                    await self.action("confirm", f"d:{ref}:{token_urlsafe(6)}", style="danger"),
                     await self.action("back", f"s:{ref}:{page}"),
                 ],
             )
@@ -265,9 +312,10 @@ class CommerceView:
                 link = InlineKeyboardButton(
                     text=clip_text(await self.text("copy_subscription"), 64),
                     copy_text=CopyTextButton(text=url),
+                    style="primary",
                 )
             else:
-                (link,) = await self.action("show_subscription", f"u:{ref}:{page}")
+                (link,) = await self.action("show_subscription", f"u:{ref}:{page}", style="primary")
             rows.append([link, *connection])
         expiry = service.expires_at
         status = service.status

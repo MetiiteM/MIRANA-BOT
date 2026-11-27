@@ -257,7 +257,11 @@ async def handle_callback(
     elif page is not None and node.parent_id is not None:
         await query.answer()
         await views.send(
-            message, ctx, page, rows=[await views.back_button(message, ctx, node.parent_id)]
+            message,
+            ctx,
+            page,
+            rows=[await views.back_button(message, ctx, node.parent_id)],
+            heading=node.label(ctx.user.language),
         )
     elif action_handler is not None:
         await query.answer()

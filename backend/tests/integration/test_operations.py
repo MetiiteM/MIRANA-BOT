@@ -123,7 +123,8 @@ async def test_automatic_maintenance_outage_and_recovery(sessions: Sessions, mon
     await feed(runtime, command_payload(11))
     assert telegram.screens[-1].text == defaults.TEXTS["ops_maintenance_user"]["fa"]
     await feed(runtime, command_payload(12, "/support"))
-    assert telegram.screens[-1].text == defaults.TEXTS["support_home"]["fa"]
+    rendered = telegram.screens[-1].text.replace("<b>", "").replace("</b>", "")
+    assert rendered == defaults.TEXTS["support_home"]["fa"]
     async with sessions.begin() as db:
         await store.set(db, defaults.MAINTENANCE_MODE, True, actor=audit.SYSTEM)
     available = True

@@ -372,9 +372,26 @@ Two layers, one binary:
   - **Users:** recent/search results chosen by number -> actions: block/unblock, add credit (preset amounts), view services, extend/add traffic.
   - **Logs:** `1) live all  2) web  3) worker  4) errors only ...`.
   - **Backups & updates:** backup now, list/restore, export/import, update from bundle, rollback.
-  - **Settings & admins:** maintenance on/off, domain, tokens, create admin, reset password/2FA, revoke sessions.
+  - **Settings & admins:** maintenance on/off, domain, tokens, create admin, reset password/2FA, revoke sessions. **Bot content and plans** toggles plan and menu availability and edits the Persian or English welcome, rules, guide, connection guide, and maintenance messages.
 - `botctl` is also the **break-glass path**: shell access to the server is the trust boundary, so lost password/2FA is recoverable here without weakening the web login.
 - Every mutating command writes the same audit log as the web panel.
+
+### Private Telegram management
+
+Link a numeric Telegram ID to the administrator account. From web Account
+Security, confirm identity and issue an `/admin CODE` command. The code
+expires within three minutes and is consumed once, in the linked account's
+private chat with the configured bot. `/admin` reopens the menu while access
+is active. Access expires within 30 minutes and follows the issuing web
+session. It can also be ended from either interface.
+
+The menu checks current role permissions for each operation. It covers
+overview counts, plans, customer menu visibility, the five bilingual bot
+messages, users and blocking, orders, receipt review, manual maintenance,
+and jobs. Maintenance changes and failed job retries require fresh web
+step-up. Writes show a confirmation and use the same application audit log.
+The forum shortcut opens the private chat. Reports and notifications still
+use their configured topics.
 
 ## 17. Settings catalog (DB-editable)
 Payment window minutes · unique-amount tail range · auto-approve mode/thresholds/limits · risk rule weights · trial plan rules · warning thresholds (days/GB) · force-join channels · support contacts · maintenance mode · referral rewards · broadcast limits · receipt retention days · allowed admin IPs · default language · currency display.

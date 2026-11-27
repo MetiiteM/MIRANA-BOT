@@ -2,7 +2,7 @@ from asyncio import to_thread
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 from sqlalchemy import func, select
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
@@ -18,10 +18,11 @@ from app.api.admin.deps import (
     signed_in,
 )
 from app.core.admin_credentials import totp_qr_rows
+from app.core.config import Settings
 from app.core.errors import AuthorizationError
 from app.jobs import queue
 from app.models import Admin, AdminPasskey, AdminSession
-from app.services import admin_auth, admin_passkeys, audit
+from app.services import admin_auth, admin_passkeys, audit, telegram_admin
 
 public = APIRouter(
     prefix="/auth", tags=["admin authentication"], dependencies=[Depends(requirements)]
@@ -188,6 +189,55 @@ async def session_info(ctx: Active, cookie: Cookie) -> SessionOut:
 
 
 _SESSION_LIMIT = 100
+
+
+class TelegramAccessOut(BaseModel):
+    linked: bool
+    available: bool
+    active_until: datetime | None
+    pending_until: datetime | None
+
+
+class TelegramGrantOut(BaseModel):
+    code: str = Field(repr=False)
+    expires_at: datetime
+
+
+def _telegram_bot(request: Request) -> int | None:
+    settings: Settings = request.app.state.settings
+    return telegram_admin.configured_bot(settings)
+
+
+@private.get("/telegram")
+async def telegram_access(request: Request, db: DB, ctx: Active) -> TelegramAccessOut:
+    bot_id = _telegram_bot(request)
+    active_until, pending_until = await telegram_admin.status(db, ctx, bot_id)
+    return TelegramAccessOut(
+        linked=ctx.admin.telegram_id is not None,
+        available=telegram_admin.eligible(ctx, bot_id),
+        active_until=active_until,
+        pending_until=pending_until,
+    )
+
+
+@private.post("/telegram")
+async def issue_telegram(
+    request: Request,
+    response: Response,
+    db: DB,
+    ctx: Elevated,
+) -> TelegramGrantOut:
+    try:
+        grant = await telegram_admin.issue(db, ctx, _telegram_bot(request))
+    except AuthorizationError as error:
+        raise auth_error(error) from None
+    response.headers["Cache-Control"] = "no-store"
+    return TelegramGrantOut(code=grant.code, expires_at=grant.expires_at)
+
+
+@private.delete("/telegram", status_code=204)
+async def revoke_telegram(db: DB, ctx: Active) -> None:
+    await telegram_admin.revoke(db, ctx.admin.id)
 
 
 def _session_ref(value: AdminSession) -> str:

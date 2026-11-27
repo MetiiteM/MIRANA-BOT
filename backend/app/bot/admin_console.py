@@ -1,0 +1,471 @@
+"""Private, server-authorized Telegram administration screens."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from html import escape
+from typing import Self, cast
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.bot.service_media import compact_id, jalali_time
+from app.core.errors import InvalidOperation, NotFound
+from app.models import BotText, Job, MenuNode, Order, Payment, Plan, User
+from app.payments.card_to_card import KEY as CARD_PROVIDER
+from app.payments.card_to_card import REVIEW_STATES
+from app.schemas.admin import UserUpdate
+from app.services import admin_data, bot_management, checkout, defaults, telegram_admin
+from app.services.bot_content import clip_text, default_text, format_text
+from app.services.settings import SettingsStore
+
+type Rows = Plan | MenuNode | User | Order | Payment | Job
+type Link = tuple[str, str]
+PAGE = bot_management.PAGE_SIZE
+_TEXT_KEYS = {"maintenance": "ta_text_maintenance"}
+
+
+@dataclass(frozen=True, slots=True)
+class Section:
+    title: str
+    permission: str
+    model: type[Rows]
+    write: str = ""
+
+    def readable(self, access: telegram_admin.Access) -> bool:
+        return access.allows(self.permission) or (
+            self.model is Plan and access.allows("catalog.write")
+        )
+
+    def require_read(self, access: telegram_admin.Access) -> None:
+        if not self.readable(access):
+            access.require(self.permission)
+
+
+SECTIONS = {
+    "p": Section("ta_plans", "catalog.read", Plan, "catalog.write"),
+    "m": Section("ta_menu", "menus.read", MenuNode, "menus.write"),
+    "u": Section("ta_users", "users.read", User, "users.write"),
+    "o": Section("ta_orders", "orders.read", Order),
+    "r": Section("ta_payments", "payments.read", Payment),
+    "j": Section("ta_jobs", "jobs.read", Job, "jobs.retry"),
+}
+
+
+@dataclass(slots=True)
+class Screen:
+    title: str
+    lines: list[str] = field(default_factory=list)
+    rows: list[list[Link]] = field(default_factory=list)
+    receipt_id: int | None = None
+
+    def render(self) -> str:
+        body = clip_text("\n".join(self.lines), 3600)
+        return f"<b>{escape(clip_text(self.title, 120))}</b>\n\n{escape(body)}".strip()
+
+    def add(self, label: str, action: str) -> None:
+        self.rows.append([(label, action)])
+
+
+class Copy:
+    def __init__(self, language: defaults.Language, values: Mapping[tuple[str, str], str]) -> None:
+        self.language = language
+        self.values = values
+
+    @classmethod
+    async def load(cls, db: AsyncSession, language: defaults.Language) -> Self:
+        rows = await db.execute(
+            select(BotText.key, BotText.lang, BotText.value).where(
+                BotText.key.in_(
+                    [
+                        key
+                        for key in defaults.TEXTS
+                        if key.startswith(
+                            ("ta_", "order_status_", "payment_reason_", "payment_state_")
+                        )
+                    ]
+                ),
+                BotText.lang.in_((language, "fa")),
+            )
+        )
+        return cls(language, {(key, lang): value for key, lang, value in rows})
+
+    def __call__(self, key: str, **values: str | int) -> str:
+        source = self.values.get((key, self.language)) or self.values.get((key, "fa"))
+        default = default_text(key, self.language)
+        return format_text(source or default, values, html=False).strip() or format_text(
+            default, values, html=False
+        )
+
+
+class Console:
+    def __init__(self, db: AsyncSession, copy: Copy, access: telegram_admin.Access) -> None:
+        self.db = db
+        self.t = copy
+        self.access = access
+
+    def back(self, screen: Screen, route: str = "h") -> Screen:
+        screen.add(self.t("ta_back"), route)
+        return screen
+
+    async def home(self, notice: str = "") -> Screen:
+        screen = Screen(
+            self.t("ta_title"), [self.t("ta_expiry", time=jalali_time(self.access.active_until))]
+        )
+        if notice:
+            screen.lines.insert(0, notice)
+        if self.access.allows("dashboard.read"):
+            counts = await admin_data.dashboard(self.db)
+            screen.lines.append(
+                self.t(
+                    "ta_metrics",
+                    users=counts.users,
+                    services=counts.active_services,
+                    receipts=counts.pending_reviews,
+                    jobs=counts.dead_letter_jobs,
+                )
+            )
+        buttons = [
+            (self.t(section.title), f"l:{key}:0")
+            for key, section in SECTIONS.items()
+            if section.readable(self.access)
+        ]
+        if self.access.allows("menus.read"):
+            buttons.append((self.t("ta_texts"), "t"))
+        if self.access.allows("settings.read"):
+            buttons.append((self.t("ta_maintenance"), "s"))
+        screen.rows.extend(buttons[index : index + 2] for index in range(0, len(buttons), 2))
+        screen.add(self.t("ta_logout"), "x")
+        return screen
+
+    def status(self, enabled: bool) -> str:
+        return self.t("ta_enabled" if enabled else "ta_disabled")
+
+    def amount(self, value: int) -> str:
+        return self.t("ta_amount", amount=f"{value:,}")
+
+    def name(self, row: Rows, menu_label: str = "") -> str:
+        match row:
+            case Plan():
+                return f"{clip_text(row.name, 40)} · {self.status(row.enabled)}"
+            case MenuNode():
+                return f"{clip_text(menu_label or row.key, 40)} · {self.status(row.enabled)}"
+            case User():
+                return (
+                    f"#{row.id} · {clip_text(row.name or row.username or str(row.telegram_id), 40)}"
+                )
+            case Order():
+                return f"#{row.id} · {self.amount(row.final_amount)}"
+            case Payment():
+                return f"#{row.id} · {self.amount(row.unique_amount or row.amount)}"
+            case Job():
+                return f"#{row.id} · {clip_text(row.type, 36)}"
+
+    async def listing(self, key: str, offset: int) -> Screen:
+        section = SECTIONS[key]
+        section.require_read(self.access)
+        screen = Screen(self.t(section.title), [self.t("ta_page", page=offset // PAGE + 1)])
+        entries: Sequence[tuple[Rows, str]]
+        if key == "m":
+            entries = await bot_management.menu(self.db, self.t.language, offset)
+        elif key == "p":
+            entries = [(row, "") for row in await bot_management.plans(self.db, offset)]
+        else:
+            query = (
+                select(section.model)
+                .order_by(section.model.id.desc())
+                .offset(offset)
+                .limit(PAGE + 1)
+            )
+            if key == "r":
+                query = query.where(
+                    Payment.provider == CARD_PROVIDER, Payment.status.in_(REVIEW_STATES)
+                )
+            entries = [(cast(Rows, row), "") for row in await self.db.scalars(query)]
+        if not entries:
+            screen.lines.append(self.t("ta_empty"))
+        for row, label in entries[:PAGE]:
+            screen.add(self.name(row, label), f"d:{key}:{compact_id(row.id)}:{compact_id(offset)}")
+        paging = []
+        if offset:
+            paging.append((self.t("ta_prev"), f"l:{key}:{compact_id(offset - PAGE)}"))
+        if len(entries) > PAGE:
+            paging.append((self.t("ta_next"), f"l:{key}:{compact_id(offset + PAGE)}"))
+        if paging:
+            screen.rows.append(paging)
+        return self.back(screen)
+
+    async def record(self, key: str, item_id: int) -> Rows:
+        section = SECTIONS[key]
+        section.require_read(self.access)
+        row = cast(Rows | None, await self.db.get(section.model, item_id))
+        if row is None or (isinstance(row, MenuNode) and row.key == "main"):
+            raise NotFound("Record not found.")
+        return row
+
+    async def detail(self, key: str, item_id: int, offset: int) -> Screen:
+        row = await self.record(key, item_id)
+        ref = compact_id(item_id)
+        section = SECTIONS[key]
+        screen = Screen(self.t(section.title), [self.name(row)])
+        can_change = bool(section.write and self.access.allows(section.write, elevated=key == "j"))
+        match row:
+            case Plan():
+                screen.lines.extend((self.amount(row.price), jalali_time(row.created_at)))
+                if can_change:
+                    screen.add(
+                        self.t("ta_disable" if row.enabled else "ta_enable"),
+                        f"q:p:{ref}:{int(not row.enabled)}",
+                    )
+            case MenuNode():
+                if can_change:
+                    screen.add(
+                        self.t("ta_disable" if row.enabled else "ta_enable"),
+                        f"q:m:{ref}:{int(not row.enabled)}",
+                    )
+            case User():
+                screen.lines.append(
+                    self.t("ta_enabled" if row.status == "active" else "ta_blocked")
+                )
+                if can_change:
+                    screen.add(
+                        self.t("ta_block" if row.status == "active" else "ta_unblock"),
+                        f"q:u:{ref}:{int(row.status != 'active')}",
+                    )
+            case Order():
+                screen.lines.extend((self.order_status(row.status), jalali_time(row.created_at)))
+            case Payment():
+                screen.lines.append(jalali_time(row.created_at))
+                if row.status in REVIEW_STATES and self.access.allows("payments.review"):
+                    screen.add(self.t("ta_open_payment"), f"i:{ref}")
+            case Job():
+                status = self.t("ta_job_" + row.status)
+                screen.lines.append(f"{status} · {row.attempts}/{row.max_attempts}")
+                if row.status == "dead_letter" and can_change:
+                    screen.add(self.t("ta_retry"), f"q:j:{ref}:1")
+        return self.back(screen, f"l:{key}:{compact_id(offset)}")
+
+    def order_status(self, status: str) -> str:
+        key = "order_status_" + status
+        return self.t(key) if key in defaults.TEXTS else status
+
+    def confirm(self, action: str, summary: str, cancel: str, *, value: str = "") -> Screen:
+        nonce = self.access.stage(action, value=value)
+        screen = Screen(self.t("ta_title"), [summary])
+        screen.rows.append([(self.t("ta_confirm"), f"y:{nonce}"), (self.t("ta_cancel"), cancel)])
+        return screen
+
+    async def maintenance(self) -> Screen:
+        self.access.require("settings.read")
+        enabled = await SettingsStore().get(self.db, defaults.MAINTENANCE_MODE)
+        screen = Screen(self.t("ta_maintenance"), [self.status(enabled)])
+        if self.access.allows("settings.write", elevated=True):
+            screen.add(
+                self.t("ta_disable" if enabled else "ta_enable"), f"q:s:0:{int(not enabled)}"
+            )
+        elif self.access.allows("settings.write"):
+            screen.lines.append(self.t("ta_refresh_auth"))
+        return self.back(screen)
+
+    async def proposal(self, key: str, item_id: int, enabled: bool) -> Screen:
+        action = self.t("ta_enable" if enabled else "ta_disable")
+        if key == "s":
+            self.access.require("settings.read", "settings.write", elevated=True)
+            name, cancel = self.t("ta_maintenance"), "s"
+        else:
+            section = SECTIONS[key]
+            section.require_read(self.access)
+            self.access.require(section.write, elevated=key == "j")
+            row = await self.record(key, item_id)
+            name, cancel = self.name(row), f"d:{key}:{compact_id(item_id)}:0"
+            if key == "u":
+                action = self.t("ta_unblock" if enabled else "ta_block")
+            if key == "j":
+                action = self.t("ta_retry")
+        summary = self.t("ta_propose", action=action, name=name)
+        return self.confirm(f"{key}:{item_id}:{int(enabled)}", summary, cancel)
+
+    def texts(self) -> Screen:
+        self.access.require("menus.read")
+        screen = Screen(self.t("ta_texts"))
+        for index, key in enumerate(bot_management.EDITABLE_TEXTS):
+            label = self.t(_TEXT_KEYS.get(key, f"ta_{key}"))
+            screen.lines.append(label)
+            screen.rows.append(
+                [
+                    (f"{label} · {self.t('ta_' + lang)}", f"v:{index}:{lang}")
+                    for lang in ("fa", "en")
+                ]
+            )
+        return self.back(screen)
+
+    async def text_detail(self, index: int, lang: defaults.Language, edit: bool = False) -> Screen:
+        self.access.require("menus.read")
+        key = bot_management.EDITABLE_TEXTS[index]
+        title = f"{self.t(_TEXT_KEYS.get(key, f'ta_{key}'))} · {self.t('ta_' + lang)}"
+        if edit:
+            self.access.require("menus.write")
+            self.access.stage(f"draft:{index}:{lang}")
+            screen = Screen(title, [self.t("ta_enter_text")])
+        else:
+            value = await bot_management.text_value(self.db, key, lang)
+            screen = Screen(title, [self.preview(value)])
+            if self.access.allows("menus.write"):
+                screen.add(self.t("ta_edit"), f"e:{index}:{lang}")
+        return self.back(screen, "t")
+
+    def preview(self, value: str) -> str:
+        return (
+            value
+            if len(value) <= 2600
+            else f"{clip_text(value, 2600)}\n{self.t('ta_preview_truncated')}"
+        )
+
+    async def draft(self, value: str) -> Screen:
+        self.access.require("menus.read", "menus.write")
+        current = self.access.pending()
+        if current is None or not current[0].startswith("draft:"):
+            return await self.home(self.t("ta_stale"))
+        _, index, lang = current[0].split(":")
+        key = bot_management.EDITABLE_TEXTS[int(index)]
+        try:
+            value = bot_management.validate_text(key, value)
+        except InvalidOperation:
+            return self.back(
+                Screen(self.t("ta_texts"), [self.t("ta_text_invalid")]), f"v:{index}:{lang}"
+            )
+        title = self.t(_TEXT_KEYS.get(key, f"ta_{key}"))
+        return self.confirm(
+            f"t:{index}:{lang}",
+            f"{title} · {self.t('ta_' + lang)}\n\n{self.preview(value)}",
+            f"v:{index}:{lang}",
+            value=value,
+        )
+
+    async def apply(self, nonce: str) -> Screen:
+        intent = self.access.consume(nonce)
+        if intent is None:
+            return await self.home(self.t("ta_stale"))
+        action, value = intent
+        key, item, desired = action.split(":")
+        actor = self.access.actor
+        item_id = int(item)
+        enabled = desired == "1"
+        if key == "t":
+            self.access.require("menus.read", "menus.write")
+            await bot_management.set_text(
+                self.db,
+                bot_management.EDITABLE_TEXTS[item_id],
+                cast(defaults.Language, desired),
+                value,
+                actor,
+            )
+        elif key == "s":
+            self.access.require("settings.read", "settings.write", elevated=True)
+            await SettingsStore().set(self.db, defaults.MAINTENANCE_MODE, enabled, actor=actor)
+        elif key == "x":
+            await telegram_admin.revoke(self.db, self.access.admin_id)
+            return Screen(self.t("ta_title"), [self.t("ta_logged_out")])
+        elif key == "r":
+            self.access.require("payments.read", "payments.review")
+            rejection = checkout.Rejection(desired) if desired != "approve" else None
+            payment = await checkout.decide_as(
+                self.db,
+                self.access.admin_id,
+                item_id,
+                rejection=rejection,
+            )
+            screen = Screen(
+                self.t("ta_payments"),
+                [
+                    self.t(
+                        "ta_review_result",
+                        id=payment.id,
+                        state=self.t(f"payment_state_{payment.status}"),
+                    )
+                ],
+            )
+            return self.back(screen, "l:r:0")
+        else:
+            section = SECTIONS[key]
+            section.require_read(self.access)
+            self.access.require(section.write, elevated=key == "j")
+            match key:
+                case "p":
+                    await bot_management.set_plan(self.db, item_id, enabled, actor)
+                case "m":
+                    await bot_management.set_menu(self.db, item_id, enabled, actor)
+                case "u":
+                    await admin_data.update_user(
+                        self.db,
+                        item_id,
+                        UserUpdate(status="active" if enabled else "blocked"),
+                        actor,
+                    )
+                case "j":
+                    await admin_data.retry_job(self.db, item_id, actor)
+        return await self.home(self.t("ta_saved"))
+
+    async def review(self, payment_id: int, decision: str = "") -> Screen:
+        self.access.require("payments.read", "payments.review")
+        row = await self.record("r", payment_id)
+        if (
+            not isinstance(row, Payment)
+            or row.provider != CARD_PROVIDER
+            or row.status not in REVIEW_STATES
+        ):
+            raise InvalidOperation("This receipt is no longer in review.")
+        ref = compact_id(payment_id)
+        cancel = f"d:r:{ref}:0"
+        if decision == "reject":
+            screen = Screen(self.t("ta_reject"), [self.name(row)])
+            for reason in checkout.Rejection:
+                screen.add(self.t(f"payment_reason_{reason}"), f"r:{ref}:{reason}")
+            return self.back(screen, cancel)
+        if decision:
+            review = "ta_approve" if decision == "approve" else "ta_reject"
+            lines = [self.t(review), self.name(row)]
+            if decision != "approve":
+                lines.append(self.t(f"payment_reason_{decision}"))
+            return self.confirm(f"r:{payment_id}:{decision}", "\n".join(lines), cancel)
+        screen = Screen(self.t("ta_payments"), [self.t("ta_failed")], receipt_id=payment_id)
+        screen.rows.append(
+            [
+                (self.t("ta_approve"), f"r:{ref}:approve"),
+                (self.t("ta_reject"), f"r:{ref}:reject"),
+            ]
+        )
+        return self.back(screen, cancel)
+
+    async def follow(self, route: str) -> Screen:
+        parts = route.split(":")
+        if parts[0] != "y":
+            self.access.discard()
+        match parts:
+            case ["h"]:
+                return await self.home()
+            case ["l", key, offset] if key in SECTIONS:
+                return await self.listing(key, int(offset, 36))
+            case ["d", key, item, offset] if key in SECTIONS:
+                return await self.detail(key, int(item, 36), int(offset, 36))
+            case ["q", key, item, desired] if key in {"p", "m", "u", "j", "s"}:
+                return await self.proposal(key, int(item, 36), desired == "1")
+            case ["s"]:
+                return await self.maintenance()
+            case ["i", payment]:
+                return await self.review(int(payment, 36))
+            case ["r", payment, decision] if decision in (
+                "approve",
+                "reject",
+                *checkout.Rejection,
+            ):
+                return await self.review(int(payment, 36), decision)
+            case ["t"]:
+                return self.texts()
+            case [("v" | "e") as op, index, ("fa" | "en") as lang]:
+                return await self.text_detail(int(index), lang, edit=op == "e")
+            case ["y", nonce]:
+                return await self.apply(nonce)
+            case ["x"]:
+                return self.confirm("x:0:1", self.t("ta_logout"), "h")
+            case _:
+                return await self.home(self.t("ta_stale"))

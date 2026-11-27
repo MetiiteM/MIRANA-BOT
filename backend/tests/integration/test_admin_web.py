@@ -72,6 +72,7 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
         assert role is not None
         owner = Admin(
             username="browser-owner",
+            telegram_id=75001,
             role_id=role.id,
             password_hash=await hash_password(SecretStr(password)),
             totp_secret_enc=cipher.encrypt(SecretStr(secret)),

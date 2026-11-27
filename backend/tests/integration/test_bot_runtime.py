@@ -14,6 +14,7 @@ from aiogram.methods import (
     EditMessageReplyMarkup,
     EditMessageText,
     GetChatMember,
+    GetMe,
     SendMessage,
     SendPhoto,
 )
@@ -87,6 +88,8 @@ class StubTelegram(BaseSession):
             return Message.model_validate({"message_id": 100, "date": 1760000000, "chat": _CHAT})
         if isinstance(method, AnswerCallbackQuery):
             return True
+        if isinstance(method, GetMe):
+            return TelegramUser.model_validate({**_BOT, "username": "example_mirana_bot"})
         if isinstance(method, DeleteMessage):
             target = (method.chat_id, method.message_id)
             if target in self._deleted:
@@ -202,9 +205,11 @@ async def test_live_edit_of_menu_labels_order_visibility_and_old_callback(
     assert isinstance(first.reply_markup, InlineKeyboardMarkup)
     assert [[button.text for button in row] for row in first.reply_markup.inline_keyboard][:3] == [
         ["خرید اشتراک"],
-        ["سرویس‌های من", "کیف پول"],
-        ["راهنمای اتصال", "پشتیبانی"],
+        ["سرویس‌های من"],
+        ["کیف پول"],
     ]
+    assert first.reply_markup.inline_keyboard[0][0].style == "primary"
+    assert first.text.startswith("<b>به میرانا خوش آمدید</b>\n\n")
     assert stub.correlation[-1]
 
     async with sessions.begin() as session:
@@ -225,7 +230,7 @@ async def test_live_edit_of_menu_labels_order_visibility_and_old_callback(
     assert isinstance(menu, InlineKeyboardMarkup)
     assert menu.inline_keyboard[0][0].text == "Edited item"
     assert [button.text for button in menu.inline_keyboard[2]] == ["سرویس‌های من"]
-    assert [button.text for button in menu.inline_keyboard[3]] == ["راهنمای اتصال", "پشتیبانی"]
+    assert [button.text for button in menu.inline_keyboard[3]] == ["پشتیبانی", "راهنمای اتصال"]
     before = len(stub.sends)
     await feed(runtime, callback_payload(3, old_wallet))
     assert len(stub.sends) == before
@@ -247,7 +252,7 @@ async def test_language_choice_survives_dispatcher_restart(sessions: Sessions) -
     second_stub = StubTelegram()
     restarted = build_bot(config, sessions, session=second_stub)
     await feed(restarted, callback_payload(3, english))
-    assert second_stub.screens[-1].text == "Main menu"
+    assert second_stub.screens[-1].text == "<b>Main menu</b>"
     assert await PostgreSQLStorage(sessions).get_state(key) is None
     async with sessions() as session:
         assert (
@@ -267,7 +272,7 @@ async def test_force_join_then_maintenance_and_block(sessions: Sessions) -> None
     button = callback_for(challenge, defaults.TEXTS["join_check"]["fa"])
     stub.member = True
     await feed(runtime, callback_payload(2, button))
-    assert stub.screens[-1].text == defaults.TEXTS["main_menu"]["fa"]
+    assert stub.screens[-1].text == f"<b>{defaults.TEXTS['main_menu']['fa']}</b>"
 
     async with sessions.begin() as session:
         await store.set(session, defaults.MAINTENANCE_MODE, True, actor=audit.SYSTEM)
@@ -302,16 +307,19 @@ async def test_text_updates_and_html_escaping(sessions: Sessions) -> None:
         row = await session.get_one(BotText, ("welcome", "fa"))
         row.value = "Edited <script>{{ name }}</script>"
     await feed(runtime, command_payload(2))
-    assert stub.sends[-1].text == "Edited &lt;script&gt;&lt;Example&gt;&lt;/script&gt;"
+    assert stub.sends[-1].text == "<b>Edited &lt;script&gt;&lt;Example&gt;&lt;/script&gt;</b>"
     menu = stub.sends[-1]
     await feed(runtime, callback_payload(3, callback_for(menu, "پروفایل من")))
     assert "&lt;Example&gt;" in stub.screens[-1].text
     callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
     await feed(runtime, callback_payload(4, callback_for(menu, "پشتیبانی")))
-    assert stub.screens[-1].text == defaults.TEXTS["support_home"]["fa"]
+    assert (
+        stub.screens[-1].text.replace("<b>", "").replace("</b>", "")
+        == defaults.TEXTS["support_home"]["fa"]
+    )
     back = callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
     await feed(runtime, callback_payload(5, back))
-    assert stub.screens[-1].text == defaults.TEXTS["main_menu"]["fa"]
+    assert stub.screens[-1].text == f"<b>{defaults.TEXTS['main_menu']['fa']}</b>"
 
 
 async def test_support_and_repeated_back_edit_one_message(sessions: Sessions) -> None:
@@ -321,13 +329,15 @@ async def test_support_and_repeated_back_edit_one_message(sessions: Sessions) ->
     await feed(runtime, callback_payload(2, support))
     screen = stub.screens[-1]
     assert isinstance(screen, EditMessageText) and screen.message_id == 100
-    assert screen.text == defaults.TEXTS["support_home"]["fa"]
+    assert (
+        screen.text.replace("<b>", "").replace("</b>", "") == defaults.TEXTS["support_home"]["fa"]
+    )
     back = callback_for(screen, defaults.TEXTS["back"]["fa"])
     for update_id in (3, 4, 5):
         await feed(runtime, callback_payload(update_id, back))
     screen = stub.screens[-1]
     assert isinstance(screen, EditMessageText) and screen.message_id == 100
-    assert screen.text == defaults.TEXTS["main_menu"]["fa"]
+    assert screen.text == f"<b>{defaults.TEXTS['main_menu']['fa']}</b>"
     assert len(stub.sends) == 1
     assert stub.unchanged == 2
     assert all(not answer.show_alert for answer in stub.answers)
@@ -341,7 +351,7 @@ async def test_back_from_photo_retires_controls_and_opens_one_menu(sessions: Ses
     retired = [item for item in stub.requests if isinstance(item, EditMessageReplyMarkup)]
     assert len(retired) == 2 and all(item.reply_markup is None for item in retired)
     assert len(stub.sends) == 1 and stub.unchanged == 1
-    assert stub.sends[0].text == defaults.TEXTS["main_menu"]["fa"]
+    assert stub.sends[0].text == f"<b>{defaults.TEXTS['main_menu']['fa']}</b>"
 
 
 async def test_fsm_data_merges_across_storage_instances(sessions: Sessions) -> None:
@@ -392,5 +402,9 @@ async def test_webhook_checks_secret_size_and_payload_before_dispatch(
         ) == (403, 403, 400, 413)
         assert not stub.requests
         valid = await client.post(endpoint, headers=header, json=command_payload(2))
-        assert valid.status_code == 200 and stub.sends[-1].text == defaults.TEXTS["welcome"]["fa"]
+        assert valid.status_code == 200
+        assert (
+            stub.sends[-1].text.replace("<b>", "").replace("</b>", "")
+            == defaults.TEXTS["welcome"]["fa"]
+        )
         assert stub.correlation[-1] == valid.headers["X-Request-ID"]

@@ -7,9 +7,9 @@ from typing import Literal
 from app.core.config import Settings
 from app.core.errors import ConfigurationError
 
-type CallbackKind = Literal["m", "l", "j", "c", "p", "s"]
+type CallbackKind = Literal["m", "l", "j", "c", "p", "s", "a"]
 _DATA = re.compile(
-    r"(?:m\.[1-9][0-9]{0,18}|l\.(?:fa|en)|j\.0|[cps]\.[A-Za-z0-9_:-]{1,45})\.[A-Za-z0-9_-]{16}"
+    r"(?:m\.[1-9][0-9]{0,18}|l\.(?:fa|en)|j\.0|[acps]\.[A-Za-z0-9_:-]{1,45})\.[A-Za-z0-9_-]{16}"
 )
 
 
@@ -55,4 +55,6 @@ class CallbackSigner:
             return CallbackTarget("p", value)
         if kind == "s":
             return CallbackTarget("s", value)
+        if kind == "a":
+            return CallbackTarget("a", value)
         return CallbackTarget("j", value)

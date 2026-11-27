@@ -8,6 +8,7 @@ from aiogram.client.telegram import TelegramAPIServer
 from aiohttp import ClientSession, TCPConnector
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot.admin_router import create_admin_router
 from app.bot.callbacks import CallbackSigner
 from app.bot.handlers import create_router
 from app.bot.middleware import BotGate, CorrelateUpdates, Throttle
@@ -63,7 +64,8 @@ def build_bot(
 ) -> BotRuntime:
     if settings.telegram_bot_token is None:
         raise ConfigurationError("Set TELEGRAM_BOT_TOKEN before starting the bot.")
-    views = BotViews(sessions, CallbackSigner(settings), settings)
+    signer = CallbackSigner(settings)
+    views = BotViews(sessions, signer, settings)
     bot = Bot(
         settings.telegram_bot_token.get_secret_value(), session=session or make_session(settings)
     )
@@ -71,6 +73,9 @@ def build_bot(
         storage=PostgreSQLStorage(sessions), events_isolation=EventIsolation(), views=views
     )
     dispatcher.update.outer_middleware(CorrelateUpdates())
+    dispatcher.include_router(
+        create_admin_router(sessions, signer, throttle or Throttle(), settings)
+    )
     router = create_router()
     gate = BotGate(sessions, views, throttle or Throttle())
     router.message.middleware(gate)

@@ -125,6 +125,24 @@ The 2FA reset verifies a new authenticator code before replacing factors.
 It invalidates old passkeys, recovery codes, pending challenges, and
 sessions. Root shell access is privileged access to the deployment.
 
+From the main menu choose **9 Settings and admins → 5 Bot content and plans**
+to change plan availability, show or hide a customer menu item, or edit a
+Persian or English bot message. The confirmation shows the proposed change.
+
+## Manage from Telegram
+
+1. Open **Administrators** in the web panel and set the administrator's
+   numeric Telegram ID.
+2. Open **Account Security → Telegram management → Create sign-in code** and
+   complete the identity check.
+3. Paste the displayed `/admin CODE` command into the bot's private chat
+   within three minutes. Use `/admin` to reopen the active panel.
+4. Choose **End access** in Telegram or **Revoke access** in Account Security
+   to close the session. Signing out of its issuing web session also revokes it.
+
+In a forum group, `/admin` offers a link to the bot's private chat. Continue
+to use **Telegram report topics** in Bot Settings for operational reports.
+
 ## Rotate credentials and respond to incidents
 
 - For a Telegram token rotation, switch to polling with `botctl domain clear`

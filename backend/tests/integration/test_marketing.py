@@ -174,5 +174,8 @@ async def test_join_campaign_checks_only_active_time_window(sessions: Sessions) 
                 actor=audit.SYSTEM,
             )
         await feed(runtime, command_payload(index + 1))
-    assert telegram.sends[0].text == defaults.TEXTS["welcome"]["fa"]
+    assert (
+        telegram.sends[0].text.replace("<b>", "").replace("</b>", "")
+        == defaults.TEXTS["welcome"]["fa"]
+    )
     assert telegram.sends[-1].text == defaults.TEXTS["join_required"]["fa"]

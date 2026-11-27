@@ -61,5 +61,11 @@ async def test_numeric_page_back_and_confirmation(monkeypatch: pytest.MonkeyPatc
         action.assert_not_awaited()
         await pilot.press("1", "enter", "1", "enter")
         action.assert_awaited_once_with(None, enabled=True)
-        await pilot.press("0", "enter", "0", "enter", "0", "enter")
+        await pilot.press("0", "enter", "5", "enter")
+        assert terminal_panel.current.title == "Bot content and plans"
+        assert prompt.region.bottom <= 24
+        await pilot.press("3", "enter", "1", "enter")
+        assert terminal_panel.current.title == "Welcome"
+        assert terminal_panel.current.options["1"][0] == "Persian"
+        await pilot.press(*("0", "enter") * 5)
     assert terminal_panel.return_value == 0

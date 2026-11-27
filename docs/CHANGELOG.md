@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.4.0
+
+- Added a role-aware Telegram admin panel in private chat. Open it with a
+  one-time code issued after identity confirmation in web Account Security.
+- Added confirmed plan and menu availability changes and bilingual bot message
+  edits to the Telegram panel and `botctl`. Telegram also shows orders,
+  receipt review, user status, maintenance, and the job queue.
+- Refreshed the customer menu, purchase screens, service controls, and wallet
+  with clearer labels, more spacing, and native Telegram button styles.
+- Migrated stock menu rows and copy in place while preserving customized
+  layouts and text. The web menu preview shows the primary purchase button.
+
 - Restyled `botctl` as a compact terminal menu with a Mirana wordmark,
   aligned descriptions, and a numbered prompt submitted with Enter.
 - Kept Compose readiness probes independent of application startup imports

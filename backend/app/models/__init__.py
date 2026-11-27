@@ -4,6 +4,7 @@ from app.models.admin_auth import (
     AdminRateLimit,
     AdminRecoveryCode,
     AdminSession,
+    TelegramAdminAccess,
 )
 from app.models.broadcast import Broadcast, BroadcastClock, BroadcastTarget
 from app.models.catalog import Location, Panel, PanelInbound, Plan, PlanLocation
@@ -57,6 +58,7 @@ __all__ = [
     "Service",
     "ServiceEvent",
     "Setting",
+    "TelegramAdminAccess",
     "Ticket",
     "TicketMessage",
     "User",

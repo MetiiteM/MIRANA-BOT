@@ -24,15 +24,44 @@ async def send_review(
     cipher: SecretBox,
     telegram_id: int,
     payment_id: int,
+    *,
+    keyboard: InlineKeyboardMarkup | None = None,
 ) -> bool:
+    content = await review_content(
+        session, bot, signer, cipher, telegram_id, payment_id, keyboard=keyboard
+    )
+    if content is None:
+        return False
+    photo, caption, controls = content
+    await bot.send_photo(
+        telegram_id,
+        photo,
+        caption=caption,
+        parse_mode=None,
+        protect_content=True,
+        reply_markup=controls,
+    )
+    return True
+
+
+async def review_content(
+    session: AsyncSession,
+    bot: Bot,
+    signer: CallbackSigner,
+    cipher: SecretBox,
+    telegram_id: int,
+    payment_id: int,
+    *,
+    keyboard: InlineKeyboardMarkup | None = None,
+) -> tuple[BufferedInputFile, str, InlineKeyboardMarkup] | None:
     await payment_admins.reviewer(session, telegram_id)
     payment = await session.get(Payment, payment_id)
     if payment is None or payment.provider != KEY or payment.status not in REVIEW_STATES:
-        return False
+        return None
     receipt = await checkout.receipt_for(session, payment.id)
     image = await session.scalar(select(Receipt.image_enc).where(Receipt.id == receipt.id))
     if image is None:
-        return False
+        return None
     reviewer_user = await session.scalar(select(User).where(User.telegram_id == telegram_id))
     language: defaults.Language = "en" if reviewer_user and reviewer_user.lang == "en" else "fa"
     card = await session.get(BankCard, payment.bank_card_id) if payment.bank_card_id else None
@@ -80,26 +109,27 @@ async def send_review(
             html=False,
         )
         caption = f"{clip_text(caption, 660)}\n\n{risk}"
-    rows = []
-    for command, key in (("a", "payment_review_approve"), ("r", "payment_review_reject")):
-        label = await render_text(session, key, language, html=False)
-        signed = signer.sign(
-            "p",
-            f"{command}:{compact_id(payment.id)}",
-            bot_id=bot.id,
-            chat_id=telegram_id,
-            user_id=telegram_id,
-        )
-        rows.append([InlineKeyboardButton(text=clip_text(label, 64), callback_data=signed)])
-    await bot.send_photo(
-        telegram_id,
+    if keyboard is None:
+        rows = []
+        for command, key in (("a", "payment_review_approve"), ("r", "payment_review_reject")):
+            label = await render_text(session, key, language, html=False)
+            signed = signer.sign(
+                "p",
+                f"{command}:{compact_id(payment.id)}",
+                bot_id=bot.id,
+                chat_id=telegram_id,
+                user_id=telegram_id,
+            )
+            rows.append([InlineKeyboardButton(text=clip_text(label, 64), callback_data=signed)])
+        keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
+    return (
         BufferedInputFile(cipher.unseal(image), filename="receipt.jpg"),
-        caption=clip_text(caption, 1024),
-        parse_mode=None,
-        protect_content=True,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        clip_text(
+            caption,
+            1024,
+        ),
+        keyboard,
     )
-    return True
 
 
 class PaymentDelivery:

@@ -2,6 +2,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from pydantic import SecretStr
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -88,7 +90,9 @@ async def test_encrypted_database_backup_and_restore(sessions: Sessions, tmp_pat
                 assert image is not None and cipher.unseal(image) == b"synthetic-restore-image"
                 assert (
                     await session.scalar(text("SELECT version_num FROM alembic_version"))
-                    == "0010_marketing"
+                    == ScriptDirectory.from_config(
+                        Config(str(ROOT / "alembic.ini"))
+                    ).get_current_head()
                 )
             with pytest.raises(InvalidOperation, match="empty database"):
                 await backups.restore(config, archive, destination)
