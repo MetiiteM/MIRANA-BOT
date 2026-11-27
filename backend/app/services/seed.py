@@ -93,6 +93,7 @@ async def _seed_menu(session: AsyncSession) -> bool:
                 parent_id=root_id,
                 sort=position,
                 same_row=key in defaults.MENU_PAIRED,
+                icon=defaults.MENU_ICONS.get(key),
                 action_ref=key if kind == "action" else None,
                 payload_json={"text_key": key} if kind == "page" else {},
             )

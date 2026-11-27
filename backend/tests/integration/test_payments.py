@@ -444,14 +444,16 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
         return photo
 
     await feed(runtime, command_payload(next(ids)))
-    buy = button("خرید اشتراک")
-    await click(button("کیف پول"))
+    buy = button("🛒 خرید اشتراک")
+    await click(button("💰 کیف پول"))
     await click(button("افزایش موجودی"))
     charge = first_callback(stub.screens[-1])
     await click(charge)
     await click(charge)
     assert card_number(0).get_secret_value() in stub.screens[-1].text
     assert "مبلغ دقیق" in stub.screens[-1].text
+    assert stub.screens[-1].text.startswith("<b>💳 کارت‌به‌کارت")
+    assert "\nشمارهٔ کارت مقصد\n" in stub.screens[-1].text
     await send_receipt("red")
     photo = await review_receipt()
     await click(buy)

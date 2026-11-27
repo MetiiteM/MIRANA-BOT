@@ -201,15 +201,15 @@ async def test_live_edit_of_menu_labels_order_visibility_and_old_callback(
     runtime, stub, _ = await init_bot(sessions)
     await feed(runtime, command_payload(1))
     first = stub.sends[-1]
-    old_wallet = callback_for(first, "کیف پول")
+    old_wallet = callback_for(first, "💰 کیف پول")
     assert isinstance(first.reply_markup, InlineKeyboardMarkup)
     assert [[button.text for button in row] for row in first.reply_markup.inline_keyboard][:3] == [
-        ["خرید اشتراک"],
-        ["سرویس‌های من"],
-        ["کیف پول"],
+        ["🛒 خرید اشتراک"],
+        ["📦 سرویس‌های من"],
+        ["💰 کیف پول"],
     ]
     assert first.reply_markup.inline_keyboard[0][0].style == "primary"
-    assert first.text.startswith("<b>به میرانا خوش آمدید</b>\n\n")
+    assert first.text.startswith("<b>👋 به میرانا خوش آمدید</b>\n\n")
     assert stub.correlation[-1]
 
     async with sessions.begin() as session:
@@ -228,9 +228,12 @@ async def test_live_edit_of_menu_labels_order_visibility_and_old_callback(
     await feed(runtime, command_payload(2, "/menu"))
     menu = stub.sends[-1].reply_markup
     assert isinstance(menu, InlineKeyboardMarkup)
-    assert menu.inline_keyboard[0][0].text == "Edited item"
-    assert [button.text for button in menu.inline_keyboard[2]] == ["سرویس‌های من"]
-    assert [button.text for button in menu.inline_keyboard[3]] == ["پشتیبانی", "راهنمای اتصال"]
+    assert menu.inline_keyboard[0][0].text == "👤 Edited item"
+    assert [button.text for button in menu.inline_keyboard[2]] == ["📦 سرویس‌های من"]
+    assert [button.text for button in menu.inline_keyboard[3]] == [
+        "💬 پشتیبانی",
+        "🧭 راهنمای اتصال",
+    ]
     before = len(stub.sends)
     await feed(runtime, callback_payload(3, old_wallet))
     assert len(stub.sends) == before
@@ -243,7 +246,7 @@ async def test_live_edit_of_menu_labels_order_visibility_and_old_callback(
 async def test_language_choice_survives_dispatcher_restart(sessions: Sessions) -> None:
     runtime, stub, config = await init_bot(sessions)
     await feed(runtime, command_payload(1))
-    language_button = callback_for(stub.sends[-1], "زبان")
+    language_button = callback_for(stub.sends[-1], "🌐 زبان")
     await feed(runtime, callback_payload(2, language_button))
     english = callback_for(stub.screens[-1], "English")
     key = StorageKey(bot_id=runtime.bot.id, chat_id=_CHAT["id"], user_id=_SENDER["id"])
@@ -252,7 +255,7 @@ async def test_language_choice_survives_dispatcher_restart(sessions: Sessions) -
     second_stub = StubTelegram()
     restarted = build_bot(config, sessions, session=second_stub)
     await feed(restarted, callback_payload(3, english))
-    assert second_stub.screens[-1].text == "<b>Main menu</b>"
+    assert second_stub.screens[-1].text.startswith("<b>🏠 Mirana main menu</b>\n\n")
     assert await PostgreSQLStorage(sessions).get_state(key) is None
     async with sessions() as session:
         assert (
@@ -272,7 +275,7 @@ async def test_force_join_then_maintenance_and_block(sessions: Sessions) -> None
     button = callback_for(challenge, defaults.TEXTS["join_check"]["fa"])
     stub.member = True
     await feed(runtime, callback_payload(2, button))
-    assert stub.screens[-1].text == f"<b>{defaults.TEXTS['main_menu']['fa']}</b>"
+    assert stub.screens[-1].text.startswith("<b>🏠 منوی اصلی میرانا</b>\n\n")
 
     async with sessions.begin() as session:
         await store.set(session, defaults.MAINTENANCE_MODE, True, actor=audit.SYSTEM)
@@ -309,23 +312,23 @@ async def test_text_updates_and_html_escaping(sessions: Sessions) -> None:
     await feed(runtime, command_payload(2))
     assert stub.sends[-1].text == "<b>Edited &lt;script&gt;&lt;Example&gt;&lt;/script&gt;</b>"
     menu = stub.sends[-1]
-    await feed(runtime, callback_payload(3, callback_for(menu, "پروفایل من")))
+    await feed(runtime, callback_payload(3, callback_for(menu, "👤 پروفایل من")))
     assert "&lt;Example&gt;" in stub.screens[-1].text
     callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
-    await feed(runtime, callback_payload(4, callback_for(menu, "پشتیبانی")))
+    await feed(runtime, callback_payload(4, callback_for(menu, "💬 پشتیبانی")))
     assert (
         stub.screens[-1].text.replace("<b>", "").replace("</b>", "")
         == defaults.TEXTS["support_home"]["fa"]
     )
     back = callback_for(stub.screens[-1], defaults.TEXTS["back"]["fa"])
     await feed(runtime, callback_payload(5, back))
-    assert stub.screens[-1].text == f"<b>{defaults.TEXTS['main_menu']['fa']}</b>"
+    assert stub.screens[-1].text.startswith("<b>🏠 منوی اصلی میرانا</b>\n\n")
 
 
 async def test_support_and_repeated_back_edit_one_message(sessions: Sessions) -> None:
     runtime, stub, _ = await init_bot(sessions)
     await feed(runtime, command_payload(1))
-    support = callback_for(stub.sends[-1], "پشتیبانی")
+    support = callback_for(stub.sends[-1], "💬 پشتیبانی")
     await feed(runtime, callback_payload(2, support))
     screen = stub.screens[-1]
     assert isinstance(screen, EditMessageText) and screen.message_id == 100
@@ -337,7 +340,7 @@ async def test_support_and_repeated_back_edit_one_message(sessions: Sessions) ->
         await feed(runtime, callback_payload(update_id, back))
     screen = stub.screens[-1]
     assert isinstance(screen, EditMessageText) and screen.message_id == 100
-    assert screen.text == f"<b>{defaults.TEXTS['main_menu']['fa']}</b>"
+    assert screen.text.startswith("<b>🏠 منوی اصلی میرانا</b>\n\n")
     assert len(stub.sends) == 1
     assert stub.unchanged == 2
     assert all(not answer.show_alert for answer in stub.answers)
@@ -351,7 +354,7 @@ async def test_back_from_photo_retires_controls_and_opens_one_menu(sessions: Ses
     retired = [item for item in stub.requests if isinstance(item, EditMessageReplyMarkup)]
     assert len(retired) == 2 and all(item.reply_markup is None for item in retired)
     assert len(stub.sends) == 1 and stub.unchanged == 1
-    assert stub.sends[0].text == f"<b>{defaults.TEXTS['main_menu']['fa']}</b>"
+    assert stub.sends[0].text.startswith("<b>🏠 منوی اصلی میرانا</b>\n\n")
 
 
 async def test_fsm_data_merges_across_storage_instances(sessions: Sessions) -> None:

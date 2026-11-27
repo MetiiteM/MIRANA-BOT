@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.4.1
+
+- Added ready-to-use Persian and English copy for the customer bot. The new
+  defaults cover onboarding, shopping, payments, wallet, service management,
+  connection instructions, and support.
+- Added contextual icons to the stock customer menu and matched the heading
+  styling in the web preview. The migration refreshes stock copy and leaves
+  existing custom text and menu icons in place.
+
 ## 0.4.0
 
 - Added a role-aware Telegram admin panel in private chat. Open it with a

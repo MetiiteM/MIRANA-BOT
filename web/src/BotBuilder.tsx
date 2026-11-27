@@ -135,10 +135,14 @@ function Preview({ menu, selected, onSelect }: { menu: Node[]; selected?: number
   }
   const visibleRows = rows.map(row => row.filter(visible)).filter(row => row.length > 0)
   const title = open?.type === "action" || open?.type === "url" ? name(open, lang) : value ?? (open ? name(open, lang) : "—")
+  const firstBreak = title.indexOf("\n")
+  const titled = open?.type !== "page" || ["guide", "rules", "support"].includes(key)
+  const previewContent = !titled ? title : firstBreak === -1 ? <strong>{title}</strong> :
+    <><strong>{title.slice(0, firstBreak)}</strong>{title.slice(firstBreak)}</>
   return <Section title="پیش‌نمایش تلگرام" actions={<Select aria-label="زبان پیش‌نمایش" value={lang} onChange={event => setLang(event.target.value as Language)}><option value="fa">فارسی</option><option value="en">English</option></Select>}>
     <div className="chat-preview" dir={lang === "fa" ? "rtl" : "ltr"}>
       <div className="chat-header"><MessageCircle size={21} /><strong>{lang === "fa" ? "ربات میر‌انا" : "Mirana bot"}</strong></div>
-      <div className="chat-bubble">{open?.type === "page" ? title : <strong>{title}</strong>}</div>
+      <div className="chat-bubble">{previewContent}</div>
       <div className="chat-buttons">{visibleRows.map(row => <div key={row.map(node => node.id).join("-")} className="chat-button-row">
         {row.map(node => <button key={node.id} className={node.key === "buy" && node.action_ref === "buy" ? "chat-primary" : undefined} onClick={() => onSelect(node.id)}>{node.icon} {name(node, lang)}</button>)}
       </div>)}

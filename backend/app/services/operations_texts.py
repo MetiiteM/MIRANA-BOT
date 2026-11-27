@@ -30,18 +30,25 @@ TEXTS = {
         "en": "Services are temporarily unavailable. For help, use /support.",
     },
     "support_home": {
-        "fa": "پشتیبانی\nدرخواست جدید ثبت کنید یا پاسخ تیکت‌های قبلی را بخوانید.",
-        "en": "Support\nOpen a ticket or read your previous replies.",
+        "fa": "💬 پشتیبانی میرانا\n\nبرای مشکل اتصال، خرید یا پرداخت «تیکت جدید» را بزنید. "
+        "درخواست‌های قبلی و پاسخ‌ها همین‌جا هستند.",
+        "en": "💬 Mirana support\n\nOpen a new ticket for connection, purchase, or payment help. "
+        "Your previous tickets and replies are here.",
     },
     "support_new": {"fa": "تیکت جدید", "en": "New ticket"},
-    "support_write": {"fa": "پیام خود را در یک متن بفرستید.", "en": "Send your message as text."},
+    "support_write": {
+        "fa": "✍️ پیام به پشتیبانی\n\nمشکل را در یک پیام متنی توضیح دهید. "
+        "اگر شمارهٔ سفارش یا سرویس را دارید، آن را هم بنویسید.",
+        "en": "✍️ Message support\n\nDescribe the issue in a text message. "
+        "Include your order or service number if you have it.",
+    },
     "support_invalid": {
         "fa": "پیام باید متنی و حداکثر ۲۰۰۰ نویسه باشد.",
         "en": "Send a text message of at most 2,000 characters.",
     },
     "support_saved": {
-        "fa": "پیام در تیکت شمارهٔ {{ id }} ثبت شد.",
-        "en": "Message saved in ticket #{{ id }}.",
+        "fa": "✅ پیام در تیکت {{ id }} ثبت شد\n\nپاسخ را می‌توانید از «تیکت‌های من» دنبال کنید.",
+        "en": "✅ Message saved in ticket #{{ id }}\n\nFollow replies in My tickets.",
     },
     "support_list": {"fa": "تیکت‌های من", "en": "My tickets"},
     "support_ticket": {
@@ -56,12 +63,12 @@ TEXTS = {
     "support_agent": {"fa": "پشتیبانی", "en": "Support"},
     "support_you": {"fa": "شما", "en": "You"},
     "support_thread": {
-        "fa": "تیکت {{ id }} · {{ status }}\n\n{{ author }}\n{{ body }}",
-        "en": "Ticket #{{ id }} · {{ status }}\n\n{{ author }}\n{{ body }}",
+        "fa": "💬 تیکت {{ id }} · {{ status }}\n\n{{ author }}\n{{ body }}",
+        "en": "💬 Ticket #{{ id }} · {{ status }}\n\n{{ author }}\n{{ body }}",
     },
     "support_notice": {
-        "fa": "پاسخ پشتیبانی به تیکت {{ id }}\n\n{{ body }}",
-        "en": "Support reply to ticket #{{ id }}\n\n{{ body }}",
+        "fa": "💬 پاسخ پشتیبانی · تیکت {{ id }}\n\n{{ body }}",
+        "en": "💬 Support reply · Ticket #{{ id }}\n\n{{ body }}",
     },
     "ops_panel_down": {
         "fa": "اتصال به پنل شمارهٔ {{ panel }} قطع شد.",

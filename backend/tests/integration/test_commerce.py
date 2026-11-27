@@ -124,7 +124,7 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     _, _, _, harness = await configure(sessions, cipher)
     await feed(runtime, command_payload(1))
     home = stub.screens[-1]
-    await feed(runtime, callback_payload(2, callback_for(home, "خرید اشتراک")))
+    await feed(runtime, callback_payload(2, callback_for(home, "🛒 خرید اشتراک")))
     plans = stub.screens[-1].reply_markup
     assert isinstance(plans, InlineKeyboardMarkup)
     assert "روز" in plans.inline_keyboard[0][0].text
@@ -161,7 +161,7 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     assert photo.photo.data.startswith(b"\x89PNG\r\n\x1a\n")
     assert photo.caption and "https://subscription.example.invalid/" in photo.caption
     assert "اسکن" in photo.caption
-    await feed(runtime, callback_payload(6, callback_for(home, "سرویس‌های من")))
+    await feed(runtime, callback_payload(6, callback_for(home, "📦 سرویس‌های من")))
     await feed(runtime, callback_payload(7, first_callback(stub.screens[-1])))
     detail = stub.screens[-1]
     assert "حجم باقی‌مانده" in detail.text and "فعال" in detail.text

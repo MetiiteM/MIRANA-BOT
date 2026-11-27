@@ -154,6 +154,12 @@ when a trial plan is configured. In Bot Builder, edit a button and choose
 whether it starts a row or shares the preceding row. Rows hold at most two
 buttons. The preview shows the current layout and visibility before publishing.
 
+The customer bot ships with ready-to-use Persian and English messages for
+shopping, card transfer, receipts, service details, connection help and
+support. Main menu icons use the existing editable icon field. Screen
+titles use Telegram bold formatting, with separate lines for the amount,
+destination card and deadline on payment screens.
+
 Phase 4 resolves each catalog location to an enabled inbound. Service details
 show cached usage and the Jalali expiry date in Asia/Tehran. Subscription links
 and panel client references are encrypted at rest. Paid provisioning delivers

@@ -8,7 +8,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import InvalidOperation
-from app.models import Admin, AuditLog, BotText, MenuNode, Role, RolePermission
+from app.models import Admin, AuditLog, BotText, MenuLabel, MenuNode, Role, RolePermission
 from app.services import audit, defaults
 from app.services.seed import seed
 from app.services.settings import SettingsStore
@@ -68,6 +68,14 @@ async def test_menu_upgrade_refreshes_stock_layout_and_preserves_edited_copy(
         await session.execute(delete(MenuNode).where(MenuNode.key == "referral"))
         text = await session.get_one(BotText, ("welcome", "en"))
         text.value = "Operator welcome"
+        guide = await session.scalar(select(MenuNode).where(MenuNode.key == "guide"))
+        assert guide is not None
+        guide.icon = None
+        label = await session.get_one(MenuLabel, (guide.id, "fa"))
+        label.label = "راهنمای مخصوص"
+        support = await session.scalar(select(MenuNode).where(MenuNode.key == "support"))
+        assert support is not None
+        support.icon = "☎️"
     async with sessions.begin() as session:
         connection = await session.connection()
         await connection.run_sync(migrate, upgrade=False)
@@ -88,6 +96,13 @@ async def test_menu_upgrade_refreshes_stock_layout_and_preserves_edited_copy(
             "welcome"
         ]["fa"]
         assert (await session.get_one(BotText, ("welcome", "en"))).value == "Operator welcome"
+        nodes = {node.key: node for node in await session.scalars(select(MenuNode))}
+        assert nodes["wallet"].icon == "💰"
+        assert nodes["support"].icon == "☎️"
+        assert nodes["guide"].icon is None
+        assert (
+            await session.get_one(MenuLabel, (nodes["guide"].id, "fa"))
+        ).label == "راهنمای مخصوص"
 
 
 async def test_typed_settings_cache_observes_commits_and_rollbacks(sessions: Sessions) -> None:

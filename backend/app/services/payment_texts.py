@@ -2,18 +2,20 @@ PAYMENT_TEXTS = {
     "pay_card": {"fa": "کارت‌به‌کارت", "en": "Card transfer"},
     "pay_wallet": {"fa": "پرداخت از کیف پول", "en": "Pay from wallet"},
     "wallet_summary": {
-        "fa": "کیف پول\n\nموجودی {{ amount }}",
-        "en": "Wallet\n\nBalance {{ amount }}",
+        "fa": "💰 کیف پول\n\nموجودی قابل استفاده: {{ amount }}\n\n"
+        "از اینجا موجودی‌تان را افزایش دهید یا پرداخت‌های قبلی را ببینید.",
+        "en": "💰 Wallet\n\nAvailable balance: {{ amount }}\n\n"
+        "Top up your wallet or view earlier payments here.",
     },
     "wallet_topup": {"fa": "افزایش موجودی", "en": "Top up wallet"},
     "wallet_history": {"fa": "تاریخچهٔ کیف پول", "en": "Wallet history"},
     "wallet_history_list": {
-        "fa": "تاریخچهٔ کیف پول\n\n{{ entries }}",
-        "en": "Wallet history\n\n{{ entries }}",
+        "fa": "📒 تاریخچهٔ کیف پول\n\n{{ entries }}",
+        "en": "📒 Wallet history\n\n{{ entries }}",
     },
     "wallet_history_empty": {
-        "fa": "هنوز تراکنشی ثبت نشده است.",
-        "en": "No wallet transactions yet.",
+        "fa": "📒 تاریخچهٔ کیف پول\n\nبعد از شارژ یا خرید از کیف پول، تراکنش‌ها را اینجا می‌بینید.",
+        "en": "📒 Wallet history\n\nYour top-ups and wallet purchases will appear here.",
     },
     "wallet_entry": {
         "fa": "{{ date }} · {{ reason }} · {{ amount }}\nمانده {{ balance }}",
@@ -24,54 +26,62 @@ PAYMENT_TEXTS = {
     "wallet_reason_refund": {"fa": "بازگشت وجه", "en": "Refund"},
     "wallet_reason_other": {"fa": "تراکنش کیف پول", "en": "Wallet transaction"},
     "wallet_insufficient": {
-        "fa": "موجودی کیف پول کافی نیست.",
-        "en": "Your wallet balance is too low.",
+        "fa": "💰 موجودی کافی نیست\n\nکیف پول را شارژ کنید و دوباره به سفارش برگردید.",
+        "en": "💰 Insufficient balance\n\nTop up your wallet, then return to your order.",
     },
     "wallet_mismatch_notice": {
         "fa": "ماندهٔ ثبت‌شدهٔ {{ count }} کیف پول با دفترکل تفاوت دارد. گزارش رسیدگی را بررسی کنید.",
         "en": "{{ count }} wallet balances differ from the ledger. Check the audit log.",
     },
     "wallet_confirm": {
-        "fa": "برای سفارش #{{ order }} مبلغ {{ amount }} از کیف پول کسر شود؟",
-        "en": "Pay {{ amount }} from your wallet for order #{{ order }}?",
+        "fa": "💰 تأیید پرداخت از کیف پول\n\nشمارهٔ سفارش: {{ order }}\n"
+        "مبلغ: {{ amount }}\n\nبا «تأیید»، مبلغ از موجودی کیف پول کسر می‌شود.",
+        "en": "💰 Confirm wallet payment\n\nOrder: #{{ order }}\n"
+        "Amount: {{ amount }}\n\nConfirm to pay from your wallet balance.",
     },
     "wallet_pay_done": {
-        "fa": "پرداخت سفارش #{{ order }} از کیف پول ثبت شد.",
-        "en": "Wallet payment for order #{{ order }} confirmed.",
+        "fa": "✅ سفارش {{ order }} ثبت شد\n\nنتیجهٔ آماده‌سازی سرویس در همین چت به شما اعلام می‌شود.",
+        "en": "✅ Order #{{ order }} placed\n\nWe'll let you know here when setup is finished.",
     },
     "topup_amount": {
-        "fa": "مبلغ شارژ کیف پول را انتخاب کنید.",
-        "en": "Choose a wallet top-up amount.",
+        "fa": "➕ افزایش موجودی\n\nیک مبلغ را انتخاب کنید تا اطلاعات پرداخت نمایش داده شود.",
+        "en": "➕ Top up wallet\n\nChoose an amount to see the payment details.",
     },
     "payment_open": {"fa": "پرداخت‌های در انتظار", "en": "Pending payments"},
     "payment_open_empty": {
-        "fa": "پرداختی در انتظار ندارید.",
-        "en": "You have no pending payments.",
+        "fa": "💳 پرداخت‌های در انتظار\n\nفعلاً پرداختی برای ارسال رسید ندارید.",
+        "en": "💳 Pending payments\n\nThere are no payments waiting for a receipt.",
     },
     "payment_item": {
         "fa": "پرداخت #{{ id }} · {{ amount }}",
         "en": "Payment #{{ id }} · {{ amount }}",
     },
     "payment_instructions": {
-        "fa": "پرداخت #{{ id }}\nمبلغ دقیق {{ amount }} ({{ toman }})\nکارت {{ card }}\n"
-        "{{ holder }} · {{ bank }}\nمهلت {{ deadline }}\n\n"
-        "همین مبلغ را انتقال دهید و تصویر رسید را در همین گفتگو بفرستید.",
-        "en": "Payment #{{ id }}\nExact amount {{ amount }} ({{ toman }})\nCard {{ card }}\n"
-        "{{ holder }} · {{ bank }}\nDeadline {{ deadline }}\n\n"
-        "Transfer this exact amount and send the receipt image in this chat.",
+        "fa": "💳 کارت‌به‌کارت · پرداخت {{ id }}\n\n"
+        "مبلغ دقیق واریز\n{{ amount }} ({{ toman }})\n\n"
+        "شمارهٔ کارت مقصد\n{{ card }}\n{{ holder }} · {{ bank }}\n\n"
+        "⏳ مهلت پرداخت: {{ deadline }}\n\n"
+        "پس از واریز همین مبلغ، تصویر رسید را قبل از پایان مهلت در همین چت بفرستید.",
+        "en": "💳 Card transfer · Payment #{{ id }}\n\n"
+        "Exact amount\n{{ amount }} ({{ toman }})\n\n"
+        "Destination card\n{{ card }}\n{{ holder }} · {{ bank }}\n\n"
+        "⏳ Deadline: {{ deadline }}\n\n"
+        "Transfer this exact amount and send the receipt image here before the deadline.",
     },
     "payment_waiting_review": {
-        "fa": "رسید پرداخت #{{ id }} ثبت شد و در انتظار بررسی است.",
-        "en": "Receipt for payment #{{ id }} is waiting for review.",
+        "fa": "🧾 رسید پرداخت {{ id }} ثبت شد\n\n"
+        "در انتظار بررسی است. نتیجه را همین‌جا به شما می‌گوییم.",
+        "en": "🧾 Receipt #{{ id }} received\n\nIt's waiting for review. We'll update you here.",
     },
     "payment_receipt_invalid": {
-        "fa": "رسید پذیرفته نشد. تصویر JPEG، PNG یا WebP تا ۵ مگابایت و مهلت پرداخت را بررسی کنید.",
-        "en": "Receipt could not be accepted. Check the deadline and use "
-        "a JPEG, PNG or WebP up to 5 MiB.",
+        "fa": "⚠️ رسید پذیرفته نشد\n\nمهلت پرداخت را بررسی کنید و یک تصویر واضح "
+        "با فرمت JPEG، PNG یا WebP و حجم حداکثر ۵ مگابایت بفرستید.",
+        "en": "⚠️ Receipt could not be accepted\n\nCheck the deadline and send a clear "
+        "JPEG, PNG, or WebP image up to 5 MiB.",
     },
     "payment_notice_approved": {
-        "fa": "پرداخت #{{ id }} به مبلغ {{ amount }} تأیید شد.",
-        "en": "Payment #{{ id }} of {{ amount }} was approved.",
+        "fa": "✅ پرداخت {{ id }} تأیید شد\n\nمبلغ: {{ amount }}",
+        "en": "✅ Payment #{{ id }} approved\n\nAmount: {{ amount }}",
     },
     "payment_receipt_restricted": {
         "fa": "پرداخت کارت‌به‌کارت برای این حساب موقتاً محدود شده است.",
@@ -88,12 +98,18 @@ PAYMENT_TEXTS = {
         "en": "{{ item }} · Risk {{ score }}",
     },
     "payment_notice_rejected": {
-        "fa": "رسید پرداخت #{{ id }} رد شد. دلیل {{ reason }}",
-        "en": "Receipt for payment #{{ id }} was rejected. Reason {{ reason }}",
+        "fa": "⚠️ رسید پرداخت {{ id }} تأیید نشد\n\nدلیل: {{ reason }}\n"
+        "برای پیگیری، شمارهٔ پرداخت را برای پشتیبانی بفرستید.",
+        "en": "⚠️ Receipt #{{ id }} was rejected\n\nReason: {{ reason }}\n"
+        "Send the payment number to support if you need help.",
     },
     "payment_notice_expired": {
-        "fa": "مهلت پرداخت #{{ id }} تمام شد.",
-        "en": "Payment #{{ id }} expired.",
+        "fa": "⏳ مهلت پرداخت {{ id }} تمام شد\n\n"
+        "برای ادامه، پرداخت تازه‌ای بسازید. "
+        "اگر قبلاً مبلغ را واریز کرده‌اید، با پشتیبانی تماس بگیرید.",
+        "en": "⏳ Payment #{{ id }} expired\n\n"
+        "Start a new payment to continue. "
+        "If you've already transferred the money, contact support.",
     },
     "payment_review_caption": {
         "fa": "رسید پرداخت #{{ id }}\nمبلغ {{ amount }}\nچهار رقم آخر کارت مقصد {{ card }}\n"

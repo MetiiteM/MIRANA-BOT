@@ -1,5 +1,14 @@
 # Decisions
 
+## Customer copy in 0.4.1
+
+- Use short headings, spacing, and contextual Unicode emoji in normal
+  Telegram messages. Telegram clients control alignment, so the template
+  relies on line breaks rather than fixed-width padding.
+- Refresh stored copy only when it matches the previous default and has
+  no recorded editor. Add icons to unchanged built-in menu labels with
+  an empty icon field. Existing labels and menu order are preserved.
+
 ## Telegram administration and customer navigation
 
 - Private chat is the management surface. Forum topics keep their configured
