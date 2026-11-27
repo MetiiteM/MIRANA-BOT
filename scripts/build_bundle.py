@@ -20,6 +20,7 @@ SOURCE_FILES = (
     "alembic.ini",
     "pyproject.toml",
     "README.md",
+    "docs/DEVELOPMENT.md",
     "docs/RUNBOOK.md",
     "deploy/Caddyfile.tmpl",
     "deploy/Dockerfile",
