@@ -74,6 +74,7 @@ How to use:
 - Plans/locations display and selection; order creation with idempotency; order state machine per SPEC section 7.
 - Provisioning job: creates the client through the panel driver, stores `services` row, sends link + QR + connection guide; retries on failure; admin alert after max attempts; never loses a paid order.
 - My services: list, details (usage, expiry, link, QR), renew, add traffic, add days, regenerate link (if supported), delete (with confirmation).
+- Follow-up: link an externally purchased 3x-ui subscription by update link or UUID, with ownership and duplicate checks and read-only panel access.
 - Test/trial account with abuse protection (per user, cooldown, configurable plan).
 - Usage sync job (panel -> DB cache), expiry/traffic warning jobs with one-tap renew button.
 - Dev-only command to mark an order paid (disabled in production config) to test the flow before real payments exist.

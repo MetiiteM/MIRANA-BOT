@@ -88,7 +88,7 @@ class TelegramDelivery:
             },
             html=False,
         )
-        if kind in {"expiry", "traffic"}:
+        if kind in {"expiry", "traffic"} and service.source != "external":
             label = await render_text(session, "operation_renew", language, html=False)
             signed = self.signer.sign(
                 "c",

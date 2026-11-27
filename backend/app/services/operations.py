@@ -9,9 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import lock_key
 from app.core.security import SecretBox
 from app.jobs import queue
-from app.models import Job, Location, Panel, PanelInbound, Payment, Receipt, Service
-from app.panels.base import PanelError, PanelNotFound
-from app.services import audit, defaults, panels, subscriptions, topic_reports
+from app.models import Job, Location, Panel, PanelInbound, Payment, Receipt, Service, User
+from app.panels.base import PanelConflict, PanelError, PanelNotFound
+from app.services import audit, defaults, panels, subscription_import, subscriptions, topic_reports
 from app.services.provisioning import payload_id
 from app.services.settings import SettingsStore
 
@@ -156,13 +156,25 @@ async def reconcile_service(db: AsyncSession, job: Job, cipher: SecretBox) -> No
     try:
         async with asyncio.timeout(8), panels.driver_for(panel, cipher) as driver:
             remote = await driver.get_client(subscriptions.client_ref(service, cipher))
-    except PanelNotFound:
-        fields.append("missing_remote")
+    except (PanelConflict, PanelNotFound) as error:
+        if service.source == "external":
+            service.status = "disabled"
+            return
+        fields.append("missing_remote" if isinstance(error, PanelNotFound) else "unreachable")
     except TimeoutError:
         fields.append("unreachable")
     except PanelError:
         fields.append("unreachable")
     else:
+        if service.source == "external":
+            owner = await db.get(User, service.user_id)
+            if remote.telegram_id is not None and (
+                owner is None or remote.telegram_id != owner.telegram_id
+            ):
+                service.status = "disabled"
+            else:
+                subscription_import.refresh_external(service, remote, await queue.database_now(db))
+            return
         if service.traffic_total != remote.traffic_bytes:
             fields.append("traffic")
         if service.expires_at != remote.expires_at:

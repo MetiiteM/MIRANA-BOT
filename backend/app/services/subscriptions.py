@@ -22,9 +22,17 @@ type Notice = Literal[
 ]
 
 
+def remote_reference(ref: ClientRef) -> str:
+    return hashlib.sha256(f"{ref.inbound_id}:{ref.client_id}".encode()).hexdigest()
+
+
+def encrypt_client_ref(ref: ClientRef, cipher: SecretBox) -> str:
+    return cipher.encrypt(SecretStr(json.dumps(asdict(ref))))
+
+
 def assign_client(service: Service, ref: ClientRef, url: str, cipher: SecretBox) -> None:
-    service.remote_ref = hashlib.sha256(f"{ref.inbound_id}:{ref.client_id}".encode()).hexdigest()
-    service.client_ref_enc = cipher.encrypt(SecretStr(json.dumps(asdict(ref))))
+    service.remote_ref = remote_reference(ref)
+    service.client_ref_enc = encrypt_client_ref(ref, cipher)
     service.sub_url_token = cipher.encrypt(SecretStr(url))
 
 
@@ -92,7 +100,11 @@ async def request_delete_for_user(
         return False
     if service.deletion_requested or service.status == "deleted":
         return False
-    if not service.client_ref_enc or await orders.pending_adjustment(session, service.id):
+    if (
+        service.source == "external"
+        or not service.client_ref_enc
+        or await orders.pending_adjustment(session, service.id)
+    ):
         raise CommerceError("This service cannot be deleted now.")
     service.deletion_requested = True
     await event(session, service.id, "deletion_requested", key)

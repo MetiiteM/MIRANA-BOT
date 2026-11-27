@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added **Add an existing subscription** to the Telegram My services screen.
+  It attaches one matching 3x-ui client by update link or UUID, shows usage
+  and expiry, and leaves the existing panel client and orders intact.
+
 ## 0.4.1
 
 - Added ready-to-use Persian and English copy for the customer bot. The new

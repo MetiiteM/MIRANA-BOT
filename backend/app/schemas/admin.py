@@ -95,6 +95,7 @@ class ServiceOut(Record):
     panel_id: int
     location_id: int | None
     status: str
+    source: str
     deletion_requested: bool
     expires_at: datetime | None
     traffic_total: int | None

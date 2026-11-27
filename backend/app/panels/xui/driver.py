@@ -5,7 +5,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from urllib.parse import quote
+from urllib.parse import SplitResult, quote, urlsplit
 from uuid import UUID
 
 import httpx
@@ -18,6 +18,7 @@ from app.panels.base import (
     ClientState,
     CreateClient,
     InboundInfo,
+    LocatedSubscription,
     PanelConfigurationError,
     PanelConflict,
     PanelError,
@@ -32,7 +33,7 @@ from app.panels.base import (
     Usage,
 )
 from app.panels.xui.api import XuiAPI, open_api
-from app.panels.xui.config import XuiCredentials
+from app.panels.xui.config import XuiCredentials, base_url
 
 _API = "panel/api/inbounds"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -48,6 +49,7 @@ _CAPABILITIES = frozenset(
         Capability.DEVICE_LIMIT,
         Capability.USAGE,
         Capability.DELETE,
+        Capability.LOOKUP_SUBSCRIPTION,
     }
 )
 
@@ -125,9 +127,7 @@ class XuiDriver:
         return remote
 
     async def _read_client(self, ref: ClientRef) -> dict[str, JsonValue] | None:
-        inbound = await self._inbound(ref)
-        _require_uuid_protocol(inbound)
-        return _matching_client(_clients(inbound), ref)
+        return _inbound_client(await self._inbound(ref), ref)
 
     async def _require_client(self, ref: ClientRef) -> dict[str, JsonValue]:
         record = await self._read_client(ref)
@@ -176,20 +176,75 @@ class XuiDriver:
             return ref
 
     async def get_client(self, ref: ClientRef) -> ClientState:
-        record = await self._require_client(ref)
-        expiry = _integer(record, "expiryTime")
-        try:
-            absolute = _EPOCH + timedelta(milliseconds=expiry) if expiry > 0 else None
-            relative = timedelta(milliseconds=-expiry) if expiry < 0 else None
-        except OverflowError:
-            raise PanelResponseError("The client expiry is outside the supported range.") from None
-        return ClientState(
-            ref,
-            absolute,
-            relative,
-            _counter(record, "totalGB") or None,
-            _counter(record, "limitIp") or None,
-            _boolean(record, "enable"),
+        inbound = await self._inbound(ref)
+        record = _inbound_client(inbound, ref)
+        if record is None:
+            raise PanelNotFound("The managed 3x-ui client does not exist.")
+        return _client_state(ref, record, inbound_enabled=_boolean(inbound, "enable"))
+
+    async def lookup_subscription(self, credential: UUID | str) -> LocatedSubscription | None:
+        base = self._credentials.subscription_base_url
+        sub_id = None
+        if isinstance(credential, str):
+            sub_id = _subscription_id(base, credential)
+            if sub_id is None:
+                return None
+        client_id = str(credential) if isinstance(credential, UUID) else None
+        inventory = [
+            (inbound, client)
+            for inbound in await self._inbounds()
+            if inbound.get("settings") is not None
+            for client in _clients(inbound)
+        ]
+        matches = [
+            (inbound, client)
+            for inbound, client in inventory
+            if (sub_id is not None and client.get("subId") == sub_id)
+            or (
+                client_id is not None
+                and isinstance(identifier := client.get("id"), str)
+                and identifier.lower() == client_id
+            )
+        ]
+        if not matches:
+            return None
+        if len(matches) != 1:
+            raise PanelConflict("The subscription credential matches multiple clients.")
+        inbound, client = matches[0]
+        if _string(inbound, "protocol") not in _UUID_PROTOCOLS:
+            return None
+        ref = ClientRef(
+            str(_integer(inbound, "id")),
+            _string(client, "id"),
+            _string(client, "email"),
+            _string(client, "subId"),
+        )
+        _validate_ref(ref)
+        if any(
+            other is not client
+            and (
+                ref.subscription_id
+                and other.get("subId") == ref.subscription_id
+                or isinstance(identifier := other.get("id"), str)
+                and identifier.lower() == ref.client_id.lower()
+            )
+            for _, other in inventory
+        ):
+            raise PanelConflict("The subscription shares credentials with another client.")
+        _inbound_client(inbound, ref)
+        stats = _rows(inbound.get("clientStats"))
+        usage = next(
+            (
+                Usage(_counter(stat, "up"), _counter(stat, "down"))
+                for stat in stats
+                if _string(stat, "email").casefold() == ref.email.casefold()
+            ),
+            Usage(0, 0),
+        )
+        return LocatedSubscription(
+            _client_state(ref, client, inbound_enabled=_boolean(inbound, "enable")),
+            usage,
+            self.build_subscription_url(ref) if base and ref.subscription_id else None,
         )
 
     async def update_client(self, ref: ClientRef, patch: ClientPatch) -> None:
@@ -321,6 +376,8 @@ class XuiDriver:
         base = self._credentials.subscription_base_url
         if base is None:
             raise UnsupportedCapability("This panel has no configured subscription base URL.")
+        if not ref.subscription_id:
+            raise UnsupportedCapability("This client has no subscription link.")
         return f"{base}/{quote(ref.subscription_id, safe='')}"
 
 
@@ -376,6 +433,62 @@ def _clients(inbound: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     return _rows(_object(settings).get("clients"))
 
 
+def _client_state(
+    ref: ClientRef, record: dict[str, JsonValue], *, inbound_enabled: bool = True
+) -> ClientState:
+    expiry = _integer(record, "expiryTime")
+    try:
+        absolute = _EPOCH + timedelta(milliseconds=expiry) if expiry > 0 else None
+        relative = timedelta(milliseconds=-expiry) if expiry < 0 else None
+    except OverflowError:
+        raise PanelResponseError("The client expiry is outside the supported range.") from None
+    return ClientState(
+        ref,
+        absolute,
+        relative,
+        _counter(record, "totalGB") or None,
+        _counter(record, "limitIp") or None,
+        _boolean(record, "enable") and inbound_enabled,
+        _telegram_owner(record.get("tgId")),
+    )
+
+
+def _subscription_id(base: str | None, value: str) -> str | None:
+    if base is None:
+        return None
+    try:
+        # Labels added by VPN apps are fragments and are never sent to the panel.
+        candidate = urlsplit(base_url(value.split("#", 1)[0], secure_only=False))
+        expected = urlsplit(base)
+        if (candidate.scheme, candidate.hostname, _port(candidate)) != (
+            expected.scheme,
+            expected.hostname,
+            _port(expected),
+        ):
+            return None
+        prefix = expected.path + "/"
+        sub_id = candidate.path.removeprefix(prefix)
+        if sub_id != candidate.path and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sub_id):
+            return sub_id
+    except PanelConfigurationError:
+        pass
+    return None
+
+
+def _port(url: SplitResult) -> int:
+    return url.port or (443 if url.scheme == "https" else 80)
+
+
+def _telegram_owner(value: JsonValue) -> int | None:
+    if value is None or value == "" or value == "0" or type(value) is int and value == 0:
+        return None
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,18}", value):
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= _MAX_BIGINT:
+        raise PanelResponseError("The client's Telegram owner is invalid.")
+    return value
+
+
 def _verify_identity(client: dict[str, JsonValue], ref: ClientRef) -> None:
     if (
         _string(client, "id").casefold(),
@@ -411,6 +524,11 @@ def _matching_client(
         return None
     _verify_identity(matches[0], ref)
     return matches[0]
+
+
+def _inbound_client(inbound: dict[str, JsonValue], ref: ClientRef) -> dict[str, JsonValue] | None:
+    _require_uuid_protocol(inbound)
+    return _matching_client(_clients(inbound), ref)
 
 
 def _require_uuid_protocol(inbound: dict[str, JsonValue]) -> str:
@@ -450,6 +568,6 @@ def _validate_ref(ref: ClientRef) -> None:
     if (
         not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", ref.client_id)
         or not re.fullmatch(r"[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,127}", ref.email)
-        or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ref.subscription_id)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{0,128}", ref.subscription_id)
     ):
         raise PanelConfigurationError("Invalid 3x-ui client reference.")

@@ -252,10 +252,13 @@ class CommerceView:
                             )
                         ]
                     )
+        rows.append(await self.action("service_link_button", "i"))
         rows.append(await self.action("back", "h"))
         await self.send("services_list" if items or page else "services_empty", rows=rows)
 
     async def plan_name(self, service: Service) -> str:
+        if service.source == "external":
+            return await self.text("service_link_name")
         name = service.plan_snapshot.get("name")
         return name if isinstance(name, str) else await self.text("subscription")
 
@@ -265,12 +268,14 @@ class CommerceView:
             service = await orders.owned_service(session, user.id, service_id)
             has_gift = (
                 command == "s"
+                and service.source != "external"
                 and service.status in {"active", "expired"}
                 and service.expires_at is not None
                 and not service.deletion_requested
                 and await session.scalar(referrals.day_rewards(user.id).limit(1)) is not None
             )
         ref = compact_id(service_id)
+        external = service.source == "external"
         url = subscriptions.subscription_url(service, self.views.cipher)
         if command == "u":
             if not url:
@@ -294,7 +299,7 @@ class CommerceView:
             )
             return
         if command == "x":
-            if not service.client_ref_enc or service.deletion_requested:
+            if external or not service.client_ref_enc or service.deletion_requested:
                 raise CommerceError("This service cannot be deleted now.")
             await self.send(
                 "confirm_delete",
@@ -323,7 +328,7 @@ class CommerceView:
             status = "deleting"
         elif status == "active" and expiry is not None and expiry <= datetime.now(UTC):
             status = "expired"
-        if status in {"active", "expired"} and service.location_id and expiry:
+        if not external and status in {"active", "expired"} and service.location_id and expiry:
             renew = await self.action("operation_renew", f"r:{ref}:{token_urlsafe(6)}")
             if service.traffic_total:
                 renew.extend(
@@ -333,13 +338,18 @@ class CommerceView:
             rows.append(await self.action("operation_add_days", f"a:{ref}:{token_urlsafe(6)}"))
             if has_gift:
                 rows.append(await self.action("referral_claim", f"f:{ref}:{token_urlsafe(6)}"))
-        if service.client_ref_enc and not service.deletion_requested:
+        if not external and service.client_ref_enc and not service.deletion_requested:
             rows.append(await self.action("delete_service", f"x:{ref}:{page}"))
         rows.append(await self.action("back", f"v:{page}"))
         remaining = (
             None
             if service.traffic_total is None
             else max(0, service.traffic_total - service.traffic_used_cached)
+        )
+        expiry_label = (
+            "service_link_first_use"
+            if service.plan_snapshot.get("starts_on_first_use")
+            else "unlimited"
         )
         await self.send(
             "service_summary",
@@ -348,7 +358,7 @@ class CommerceView:
                 "plan": await self.plan_name(service),
                 "location": str(service.plan_snapshot.get("location") or "—"),
                 "status": await self.text(f"service_status_{status}"),
-                "expires": jalali_date(expiry) if expiry else await self.text("unlimited"),
+                "expires": jalali_date(expiry) if expiry else await self.text(expiry_label),
                 "used": await self.quota(service.traffic_used_cached),
                 "total": await self.quota(service.traffic_total),
                 "remaining": await self.quota(remaining),

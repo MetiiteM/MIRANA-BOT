@@ -1,5 +1,20 @@
 # Decisions
 
+## Linking existing subscriptions
+
+- Search configured 3x-ui panels through their recorded inbound list
+  endpoint. Compare the supplied URL with each configured subscription base
+  and reject ambiguous credentials, including shared subscription IDs. Never
+  make an HTTP request to the supplied URL.
+- An existing panel Telegram owner must match the sender. For unassigned
+  clients, require a private-looking identifier (a canonical random UUID or
+  a subscription token). A UUID alone does not disclose a separate update
+  link. An existing local owner takes precedence over a later claim; panel
+  reconciliation hides the link if the remote owner changes.
+- Preserve a single owner through the service's unique panel reference.
+  External services have no bot adjustments or remote deletion, and linking
+  neither provisions a new client nor creates an order.
+
 ## Customer copy in 0.4.1
 
 - Use short headings, spacing, and contextual Unicode emoji in normal

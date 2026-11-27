@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Protocol
+from uuid import UUID
 
 from app.core.errors import AppError
 
@@ -59,6 +60,7 @@ class Capability(StrEnum):
     SUB_URL = "sub_url"
     USAGE = "usage"
     DELETE = "delete"
+    LOOKUP_SUBSCRIPTION = "lookup_subscription"
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +120,7 @@ class ClientState:
     traffic_bytes: int | None
     device_limit: int | None
     enabled: bool
+    telegram_id: int | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +133,13 @@ class Usage:
         return self.upload_bytes + self.download_bytes
 
 
+@dataclass(frozen=True, slots=True)
+class LocatedSubscription:
+    client: ClientState
+    usage: Usage
+    url: str | None = field(repr=False)
+
+
 class PanelDriver(Protocol):
     @property
     def capabilities(self) -> frozenset[Capability]: ...
@@ -138,6 +148,7 @@ class PanelDriver(Protocol):
     async def list_inbounds(self) -> list[InboundInfo]: ...
     async def create_client(self, request: CreateClient) -> ClientRef: ...
     async def get_client(self, ref: ClientRef) -> ClientState: ...
+    async def lookup_subscription(self, credential: UUID | str) -> LocatedSubscription | None: ...
     async def update_client(self, ref: ClientRef, patch: ClientPatch) -> None: ...
     async def renew(self, ref: ClientRef, add_days: int) -> None: ...
     async def add_traffic(self, ref: ClientRef, add_bytes: int) -> None: ...

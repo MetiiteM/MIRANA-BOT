@@ -13,6 +13,7 @@ from app.bot.commerce import CommerceView, _id
 from app.bot.marketing import DiscountInput, prompt_discount, show_referrals, submit_discount
 from app.bot.middleware import notify, private_message
 from app.bot.payments import PaymentView, ReceiptInput, accept_receipt
+from app.bot.subscription_import import SubscriptionInput, prompt_subscription, submit_subscription
 from app.bot.support import SupportInput, SupportView
 from app.bot.views import BotContext, BotViews
 from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
@@ -144,6 +145,12 @@ def create_router() -> Router:
     ) -> None:
         await submit_discount(CommerceView(message, ctx, views), state)
 
+    @router.message(SubscriptionInput.waiting)
+    async def subscription(
+        message: Message, ctx: BotContext, views: BotViews, state: FSMContext
+    ) -> None:
+        await submit_subscription(CommerceView(message, ctx, views), state)
+
     @router.message(SupportInput.waiting)
     async def support_message(
         message: Message, ctx: BotContext, views: BotViews, state: FSMContext
@@ -201,6 +208,8 @@ async def handle_callback(
     if target is None:
         await _unavailable(query, ctx, views)
         return
+    if await state.get_state() == SubscriptionInput.waiting.state:
+        await state.clear()
     if target.kind == "s":
         await query.answer()
         await SupportView(message, ctx, views, state).callback(target.value)
@@ -228,6 +237,8 @@ async def handle_callback(
             await state.clear()
         if target.value == "h":
             await show_home(message, ctx, views)
+        elif target.value == "i":
+            await prompt_subscription(CommerceView(message, ctx, views), state)
         elif target.value.startswith("k:"):
             view = CommerceView(message, ctx, views)
             try:

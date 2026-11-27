@@ -38,6 +38,12 @@ _TITLED = frozenset(
         "services_list",
         "services_empty",
         "service_summary",
+        "service_link_prompt",
+        "service_link_invalid",
+        "service_link_not_found",
+        "service_link_unavailable",
+        "service_link_success",
+        "service_link_existing",
         "subscription_link",
         "confirm_delete",
         "confirm_trial",
@@ -107,6 +113,7 @@ class BotViews:
         rows: list[list[InlineKeyboardButton]] | None = None,
         *,
         heading: str = "",
+        edit_message_id: int | None = None,
     ) -> None:
         if heading:
             body = await self.texts.render(key, ctx.user.language, values, html=False)
@@ -118,7 +125,9 @@ class BotViews:
             text = f"<b>{heading}</b>{separator}{body}"
         if rows is None and ctx.via_callback:
             rows = [await self.back_button(message, ctx)]
-        await self.present(message, ctx, text, rows, parse_mode=ParseMode.HTML)
+        await self.present(
+            message, ctx, text, rows, parse_mode=ParseMode.HTML, edit_message_id=edit_message_id
+        )
 
     async def present(
         self,
@@ -128,8 +137,28 @@ class BotViews:
         rows: list[list[InlineKeyboardButton]] | None,
         *,
         parse_mode: ParseMode | None = None,
+        edit_message_id: int | None = None,
     ) -> None:
         markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+        if edit_message_id is not None and message.bot:
+            try:
+                await message.bot.edit_message_text(
+                    text,
+                    chat_id=message.chat.id,
+                    message_id=edit_message_id,
+                    parse_mode=parse_mode,
+                    reply_markup=markup,
+                )
+                return
+            except TelegramBadRequest as error:
+                if _is_unchanged(error):
+                    return
+                reason = error.message.casefold()
+                if not any(
+                    fragment in reason
+                    for fragment in ("message to edit not found", "message can't be edited")
+                ):
+                    raise
         bot_message = message.bot and message.from_user and message.from_user.id == message.bot.id
         if ctx.via_callback and bot_message:
             try:

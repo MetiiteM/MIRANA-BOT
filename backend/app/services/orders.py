@@ -128,6 +128,7 @@ async def checkout_service(session: AsyncSession, order: Order, offer: Offer) ->
     service = await owned_service(session, order.user_id, order.service_id, lock=True)
     if (
         service.deletion_requested
+        or service.source == "external"
         or service.status not in {"active", "expired"}
         or await pending_adjustment(session, service.id, except_order=order.id)
     ):
@@ -158,6 +159,7 @@ async def adjustment_offer(
     service = await owned_service(session, user.id, service_id)
     if (
         service.status not in {"active", "expired"}
+        or service.source == "external"
         or service.deletion_requested
         or not service.location_id
     ):

@@ -2560,6 +2560,8 @@ export interface components {
             location_id: number | null;
             /** Status */
             status: string;
+            /** Source */
+            source: string;
             /** Deletion Requested */
             deletion_requested: boolean;
             /** Expires At */

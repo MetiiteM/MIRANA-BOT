@@ -88,7 +88,7 @@ export function Services() {
   const query = useQuery({ queryKey: ["services", offset, status], queryFn: () => read(api.GET(path("/services"), { params: { query: { offset, limit, status: status || undefined } } })) })
   const close = () => { select(undefined); setDeleting(false) }
   return <>
-    <PageHeader title="سرویس‌ها" description="اشتراک‌های صادرشده، مصرف و تاریخ انقضا" />
+    <PageHeader title="سرویس‌ها" description="اشتراک‌ها، مصرف و تاریخ انقضا" />
     <Listing query={query} onPage={setOffset} filters={<StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["active", "pending", "expired", "suspended", "deleted", "failed"]} />} columns={[
       { title: "سرویس", render: row => num(row.id) }, { title: "کاربر", render: row => num(row.user_id) },
       { title: "وضعیت", render: row => <Status value={row.status} /> }, { title: "مصرف", render: row => bytes(row.traffic_used_cached) },
@@ -97,10 +97,11 @@ export function Services() {
     {selected && <Dialog title={`سرویس ${num(selected.id)}`} onClose={close}>
       <Details items={[
         ["کاربر", num(selected.user_id)], ["پنل", num(selected.panel_id)], ["وضعیت", <Status value={selected.status} />],
+        ["منشأ", selected.source === "external" ? "افزوده‌شده از پنل اتصال" : "صادرشده از ربات"],
         ["مصرف", bytes(selected.traffic_used_cached)], ["سقف حجم", bytes(selected.traffic_total)],
         ["انقضا", date(selected.expires_at)], ["آخرین همگام‌سازی", date(selected.last_synced_at)],
       ]} />
-      {can(session, "services.write") && selected.status !== "deleted" && !selected.deletion_requested &&
+      {can(session, "services.write") && selected.source !== "external" && selected.status !== "deleted" && !selected.deletion_requested &&
         (deleting ? <Form danger action="ثبت درخواست حذف" cancel={() => setDeleting(false)} onSave={async () => {
           await secure(() => read(api.DELETE(path("/services/{service_id}"), { params: { path: { service_id: selected.id } } })))
           await cache.invalidateQueries({ queryKey: ["services"] })

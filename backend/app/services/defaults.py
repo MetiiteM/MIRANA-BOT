@@ -355,6 +355,43 @@ TEXTS = {
         "You have no subscriptions yet. After purchase, find your link and renew here.",
     },
     "service_name": {"fa": "#{{ id }} · {{ plan }}", "en": "#{{ id }} · {{ plan }}"},
+    "service_link_button": {
+        "fa": "🔗 افزودن اشتراک موجود",
+        "en": "🔗 Add an existing subscription",
+    },
+    "service_link_prompt": {
+        "fa": "🔗 افزودن اشتراک موجود\n\n"
+        "لینک به‌روزرسانی اشتراک یا UUID را در یک پیام بفرستید. "
+        "پس از ثبت، مصرف و تاریخ انقضا را در «سرویس‌های من» می‌بینید.",
+        "en": "🔗 Add an existing subscription\n\n"
+        "Send your subscription update link or UUID in one message. "
+        "After linking it, find its usage and expiry in My services.",
+    },
+    "service_link_invalid": {
+        "fa": "🔗 ورودی قابل خواندن نیست\n\nلینک کامل به‌روزرسانی یا یک UUID بفرستید.",
+        "en": "🔗 Input not recognized\n\nSend the full update link or a single UUID.",
+    },
+    "service_link_not_found": {
+        "fa": "🔗 اشتراک ثبت نشد\n\n"
+        "با این ورودی اشتراک قابل ثبت پیدا نشد. لینک یا UUID را بررسی کنید و دوباره بفرستید.",
+        "en": "🔗 Subscription not linked\n\n"
+        "No subscription could be linked using this input. Check the link or UUID and try again.",
+    },
+    "service_link_unavailable": {
+        "fa": "⏳ جست‌وجو موقتاً در دسترس نیست\n\nکمی بعد لینک یا UUID را دوباره بفرستید.",
+        "en": "⏳ Lookup is temporarily unavailable\n\nSend the link or UUID again in a moment.",
+    },
+    "service_link_success": {
+        "fa": "✅ اشتراک به «سرویس‌های من» اضافه شد\n\nشناسهٔ سرویس در میرانا: {{ id }}",
+        "en": "✅ Subscription added to My services\n\nMirana service ID: {{ id }}",
+    },
+    "service_link_existing": {
+        "fa": "📦 اشتراک در «سرویس‌های من» ثبت است\n\nشناسهٔ سرویس در میرانا: {{ id }}",
+        "en": "📦 Subscription is in My services\n\nMirana service ID: {{ id }}",
+    },
+    "service_link_open": {"fa": "مشاهدهٔ اشتراک", "en": "View subscription"},
+    "service_link_name": {"fa": "اشتراک افزوده‌شده", "en": "Linked subscription"},
+    "service_link_first_use": {"fa": "از اولین اتصال محاسبه می‌شود", "en": "Starts on first use"},
     "subscription": {"fa": "اشتراک", "en": "Subscription"},
     "service_summary": {
         "fa": "📦 سرویس {{ id }} · {{ plan }}\n\n"

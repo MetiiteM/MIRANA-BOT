@@ -169,6 +169,16 @@ quotes. Trial availability depends on a configured, published trial plan and
 the member's cooldown. The worker syncs usage about every five minutes and
 queues expiry or traffic notifications with a signed renewal button.
 
+In My services, Add an existing subscription links a 3x-ui VLESS or VMess
+client by its subscription update link or UUID. The bot matches the input
+against clients in configured panels, honors a configured Telegram owner,
+and accepts a private subscription credential for unassigned clients.
+External subscriptions show usage and expiry. If the customer supplied only a
+UUID and the panel has no Telegram owner, they can later add the full update
+link to see it and its QR. Linking is read-only on the panel and does not
+create an order. The external service does not have bot renewal or deletion
+controls.
+
 Plan buttons include the duration, data allowance and price. Back from the
 purchase quote returns to location selection. Back from the payment method
 screen returns to the quote. In the service screen, remaining data and the
