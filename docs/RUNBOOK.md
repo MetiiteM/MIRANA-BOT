@@ -33,18 +33,24 @@ deployment files. Local settings and database contents are excluded.
 ## Install from a private Git repository
 
 Use a private repository with read access for the Linux account doing the
-checkout. On GitHub, attach the server's public SSH key under **Settings →
-Deploy keys** and leave write access disabled. The private key stays on the
-server. [GitHub deploy keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
+checkout. If Git or SSH is missing, install `git` and `openssh-client` via apt
+as part of the one-time GitHub setup.
 
-Run the [Quick start command](../README.md#quick-start) as your regular Linux
-user in an interactive terminal. If you are using a fork, substitute the SSH
-URL of your private repository. The command uses your SSH key for Git and
-`sudo` for host dependencies, installation, and first-owner enrollment.
+1. From the account that will clone Mirana, run `ssh-keygen -t ed25519` if the
+   account has no SSH key. Accept the default location and keep existing keys.
+2. Copy the public key with `cat ~/.ssh/id_ed25519.pub`. Add it under the
+   repository's **Settings → Deploy keys** and leave write access disabled.
+3. Run `git ls-remote git@github.com:MetiiteM/MIRANA-BOT HEAD` to confirm access.
+   If GitHub returns `Permission denied (publickey)`, check that the current
+   Linux account owns the key you registered. [GitHub deploy keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
 
-On an existing installation, replace the release tag at the end of the command.
-It preserves host settings and uses the same encrypted backup and automatic
-rollback as a bundle update. Enrollment runs only when a setup code is pending.
+Run the [Quick Start command](../README.md#quick-start) in an interactive
+terminal. Clone as the Linux user that has the SSH key. The setup script runs
+directly as root or uses `sudo` to install and start Mirana.
+
+If cloning succeeded and setup was interrupted, resume with
+`bash MIRANA-BOT/deploy/install.sh --setup` from the same directory. The installer
+resumes an existing deployment and opens enrollment if the owner is pending.
 
 ## Install on Ubuntu from a bundle
 
@@ -107,6 +113,16 @@ to check the active address or `sudo botctl domain clear` to return to
 loopback TLS and polling.
 
 ## Update and roll back
+
+From the directory containing the existing `MIRANA-BOT` checkout, replace
+`vX.Y.Z` with the new release tag and run:
+
+```bash
+git -C MIRANA-BOT fetch origin tag vX.Y.Z && git -C MIRANA-BOT checkout --detach vX.Y.Z && bash MIRANA-BOT/deploy/install.sh --setup
+```
+
+The installer preserves host settings and uses the same encrypted backup
+and automatic rollback as a bundle update.
 
 Transfer and verify the newer bundle. Run
 `sudo bash mirana-NEW_VERSION.run --non-interactive` or

@@ -6,6 +6,7 @@ usage() {
     cat <<'EOF'
 Usage: sudo bash mirana-VERSION.run [--domain NAME] [--bot-token TOKEN] [--non-interactive]
        bash mirana-VERSION.run --verify
+       bash deploy/install.sh --setup
        sudo bash deploy/install.sh --from-source [--domain NAME] [--non-interactive]
        bash deploy/install.sh --from-source --verify
 
@@ -17,6 +18,27 @@ EOF
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
 esac
+
+setup=false
+if [[ "${1:-}" == '--setup' ]]; then
+    if (( $# != 1 )); then
+        usage >&2
+        exit 2
+    fi
+    if [[ ! -t 0 ]]; then
+        printf 'Run Mirana setup from an interactive Ubuntu terminal.\n' >&2
+        exit 1
+    fi
+    if (( EUID != 0 )); then
+        if ! command -v sudo > /dev/null; then
+            printf 'Mirana setup needs sudo or a root shell.\n' >&2
+            exit 1
+        fi
+        exec sudo bash "$0" --setup
+    fi
+    setup=true
+    set -- --from-source
+fi
 
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -102,5 +124,11 @@ fi
 systemctl enable --now docker.service
 docker compose version > /dev/null
 python3 "$stage/deploy/host.py" apply --source "$stage" "$@"
-exit $?
+if $setup; then
+    if [[ -f /opt/mirana/enrollment.json ]]; then
+        /usr/local/bin/botctl admin enroll
+    fi
+    /usr/local/bin/botctl status
+fi
+exit 0
 # __MIRANA_ARCHIVE__

@@ -354,12 +354,12 @@ before restoring into an empty database in one transaction.
 
 **Build (on the dev host):** `python scripts/build_bundle.py` produces **one file**: `dist/<name>-<version>.run` (+ `.sha256`). It is a self-extracting installer containing the source, prebuilt web UI, migrations, `docker-compose.yml`, `Caddyfile` template, Dockerfile and `install.sh`. Version comes from a `VERSION` file.
 
-The repository Quick Start installs the Git prerequisites when needed, checks
-out the selected private release tag, and runs `deploy/install.sh --from-source`
-with `sudo`. It opens owner enrollment when a setup code is pending and reports
-service status. The installer stages committed files and builds the web UI in
-Docker. The release directory and update transaction are shared with bundle
-installation.
+The repository Quick Start uses the server's Git and SSH access to check out the
+selected private release tag and runs `deploy/install.sh --setup`. In setup mode
+the installer uses existing root access or calls `sudo`, then opens pending
+owner enrollment and reports service status. It stages committed files and
+builds the web UI in Docker. The release directory and update transaction are
+shared with bundle installation.
 
 See the [operations runbook](RUNBOOK.md) for the deployed command syntax
 and the installation, recovery, and migration procedures.

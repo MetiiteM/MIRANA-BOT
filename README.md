@@ -15,15 +15,14 @@ plans, payments, and connections to 3x-ui panels.
 
 ## Quick start
 
-Use Ubuntu 22.04 or 24.04 LTS with at least 1 GiB of RAM plus swap and 3 GiB
-of available disk space. Have a Telegram bot token, `sudo` access, and a
-[read-only GitHub deploy key](docs/RUNBOOK.md#install-from-a-private-git-repository)
-ready for the Linux user running the command.
+Use Ubuntu 22.04 or 24.04 LTS. Have a Telegram bot token and set up
+[read-only GitHub access](docs/RUNBOOK.md#install-from-a-private-git-repository)
+for the Linux user running the command.
 
 Paste this single command into an interactive Bash session on the server.
 
 ```bash
-bash -ec 'if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then sudo apt-get update && sudo apt-get install -y git openssh-client; fi; work=$(mktemp -d); cleanup() { rm -rf -- "$work"; }; trap cleanup EXIT; git clone --depth 1 --branch "$1" -- git@github.com:MetiiteM/MIRANA-BOT.git "$work/source"; sudo bash "$work/source/deploy/install.sh" --from-source; if sudo test -f /opt/mirana/enrollment.json; then sudo botctl admin enroll; fi; sudo botctl status' -- v0.5.0
+git clone -b v0.5.1 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer checks the host, sets up Docker Compose as needed, and installs
@@ -34,10 +33,9 @@ Once signed in, add a 3x-ui panel, configure a location, and publish a plan.
 
 ## Updates
 
-Run the same command with a newer release tag in place of `v0.5.0`. The installer
-backs up the database, applies migrations, and checks the new deployment. If a
-health check fails during the upgrade, it restores the previous release and
-database.
+Use the [upgrade command](docs/RUNBOOK.md#update-and-roll-back) with the new
+release tag. The installer backs up the database, applies migrations, and
+restores the previous release and database if a health check fails.
 
 ## Documentation
 

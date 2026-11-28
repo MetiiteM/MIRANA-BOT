@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Added a one-line Quick Start for private repository installs and upgrades,
-  including first-owner enrollment and a service status check.
+## 0.5.1
+
+- Moved interactive setup, owner enrollment, and service status into the
+  installer for a short Git Quick Start. Setup works as root or uses sudo.
 
 ## 0.5.0
 
