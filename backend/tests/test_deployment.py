@@ -3,6 +3,8 @@ import hashlib
 import io
 import secrets
 import shutil
+import subprocess
+import sys
 import tarfile
 from argparse import Namespace
 from collections.abc import Iterator
@@ -28,6 +30,20 @@ def test_health_probe_uses_the_process_readiness_marker(
     assert health.main(["file"]) == 1
     marker.touch()
     assert health.main(["file"]) == 0
+
+
+def test_receipt_modules_defer_loading_vision_libraries() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from app.payments import receipts\n"
+            "from app.payments.verification import ocr\n"
+            "assert 'cv2' not in sys.modules and 'numpy' not in sys.modules",
+        ],
+        check=True,
+    )
 
 
 def test_bundle_contains_web_and_migrations_without_local_data(tmp_path: Path) -> None:
@@ -130,7 +146,8 @@ def test_broken_candidate_recovers_pre_update_snapshot(
     order = []
 
     def run(stack: host.Stack, *args: str, **_options: object) -> None:
-        order.append((stack.release, args[0]))
+        action = " ".join(args) if args[0] == "build" else args[0]
+        order.append((stack.release, action))
 
     def start(stack: host.Stack, _previous: str = "") -> None:
         order.append((stack.release, "start"))
@@ -156,7 +173,6 @@ def test_broken_candidate_recovers_pre_update_snapshot(
     monkeypatch.setattr(
         host.Stack, "audit", lambda stack, action: order.append((stack.release, action))
     )
-    monkeypatch.setattr(host, "firewall", lambda **_: None)
     monkeypatch.setattr(host, "install_entry", lambda _: None)
     monkeypatch.setattr(host, "snapshot", snapshot)
     monkeypatch.setattr(host, "unpack", unpack)
@@ -164,6 +180,7 @@ def test_broken_candidate_recovers_pre_update_snapshot(
     args = Namespace(domain=None, bot_token=None, non_interactive=True)
     with pytest.raises(host.OperationError, match="Candidate readiness"):
         host.apply_release(installed, bundle, args)
+    assert order[:2] == [("0.4.0", "build web"), ("0.4.0", "build caddy")]
     assert order.index(("0.3.0", "snapshot")) < order.index(("0.4.0", "migrate"))
     assert order[-3:] == [("0.3.0", "restore"), ("0.3.0", "start"), ("0.3.0", "rollback")]
     assert host.active(installed) == old

@@ -125,10 +125,6 @@ if ! command -v docker > /dev/null || ! command -v dockerd > /dev/null ||
         apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
     fi
 fi
-if ! command -v ufw > /dev/null; then
-    apt-get update
-    apt-get install -y ufw
-fi
 systemctl enable --now docker.service
 docker compose version > /dev/null
 python3 "$stage/deploy/host.py" apply --source "$stage" "$@"

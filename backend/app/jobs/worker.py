@@ -4,6 +4,7 @@ import signal
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
+from time import monotonic
 from uuid import uuid4
 
 from aiogram import Bot
@@ -98,6 +99,10 @@ async def run(
     sessions = create_session_factory(engine)
     worker = str(uuid4())
     broadcast_task = None
+    schedule_interval = min(
+        5.0, min((job.interval.total_seconds() for job in schedules), default=5.0)
+    )
+    next_schedule_check = 0.0
     logger.info("Worker started.")
     ready = False
     try:
@@ -112,10 +117,14 @@ async def run(
             broadcast_task = asyncio.create_task(broadcast_delivery.run(bot, sessions, stop))
         while not stop.is_set():
             try:
+                now = monotonic()
+                check_schedule = bool(schedules) and now >= next_schedule_check
                 async with sessions.begin() as session:
-                    if schedules:
+                    if check_schedule:
                         await schedule_due(session, schedules)
                     claimed = await queue.claim(session, worker, handlers.keys())
+                if check_schedule:
+                    next_schedule_check = now + schedule_interval
                 if not ready:
                     await mark_ready()
                     ready = True

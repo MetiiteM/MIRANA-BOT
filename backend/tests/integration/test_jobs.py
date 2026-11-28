@@ -135,6 +135,42 @@ async def test_periodic_scheduler_deduplicates_across_workers(sessions: Sessions
         assert await session.scalar(select(func.count()).select_from(Job)) == 1
 
 
+async def test_busy_worker_limits_periodic_schedule_checks(
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with sessions.begin() as session:
+        for _ in range(3):
+            await queue.enqueue(session, "synthetic", {})
+    monkeypatch.setattr(worker, "create_engine", lambda settings: sessions.kw["bind"])
+    ticks = iter((100.0, 102.0, 105.0))
+    monkeypatch.setattr(worker, "monotonic", lambda: next(ticks))
+    scheduled: list[int] = []
+    completed: list[int] = []
+    stop = asyncio.Event()
+
+    async def schedule(session: AsyncSession, definitions: list[PeriodicJob]) -> None:
+        scheduled.append(len(completed))
+
+    async def handler(session: AsyncSession, job: Job) -> None:
+        completed.append(job.id)
+        if len(completed) == 3:
+            stop.set()
+
+    monkeypatch.setattr(worker, "schedule_due", schedule)
+    await asyncio.wait_for(
+        worker.run(
+            Settings(),
+            stop,
+            {"synthetic": handler},
+            [PeriodicJob("maintenance", "synthetic", timedelta(minutes=1))],
+        ),
+        timeout=10,
+    )
+    assert scheduled == [0, 2]
+    assert len(completed) == 3
+
+
 async def test_worker_finishes_active_job_on_stop(
     sessions: Sessions,
     monkeypatch: pytest.MonkeyPatch,

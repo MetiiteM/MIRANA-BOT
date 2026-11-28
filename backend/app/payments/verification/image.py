@@ -1,10 +1,14 @@
-from io import BytesIO
+from __future__ import annotations
 
-import cv2
-import numpy as np
+from io import BytesIO
+from typing import TYPE_CHECKING
+
 from PIL import Image
 
 from app.payments.verification.ocr import OcrError
+
+if TYPE_CHECKING:
+    import numpy as np
 
 _EDITORS = ("adobe photoshop", "photoshop", "gimp", "canva", "snapseed", "paint.net", "picsart")
 
@@ -28,6 +32,9 @@ def metadata_signals(image: Image.Image) -> tuple[str, ...]:
 
 def inspect(image: bytes) -> tuple[str, tuple[str, ...]]:
     """Measure appearance and a recompression heuristic on the private image."""
+    import cv2
+    import numpy as np
+
     gray = cv2.imdecode(np.frombuffer(image, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
     if gray is None:
         raise OcrError("The private receipt image could not be decoded.")
@@ -46,6 +53,9 @@ def inspect(image: bytes) -> tuple[str, tuple[str, ...]]:
 
 
 def _uneven_compression(gray: np.ndarray[tuple[int, ...], np.dtype[np.uint8]]) -> bool:
+    import cv2
+    import numpy as np
+
     small = cv2.resize(gray, (320, 320), interpolation=cv2.INTER_AREA)
     with BytesIO() as output, Image.fromarray(small) as source:
         source.save(output, format="JPEG", quality=88)

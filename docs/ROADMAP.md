@@ -178,7 +178,7 @@ Follow-up: a private tagged Git checkout can install or update the same
 **Tasks**
 - `deploy/Dockerfile` (multi-stage: build web UI, slim Python runtime with Tesseract `fas`), `docker-compose.yml` (web, worker, postgres, caddy; healthchecks; named volumes; only Caddy exposes ports), `Caddyfile.tmpl`.
 - `scripts/build_bundle.py`: produces `dist/<name>-<version>.run` (self-extracting, single file) + `.sha256`. Works from Windows.
-- `install.sh` (inside the bundle): idempotent; installs Docker if missing; firewall; creates `/opt/<name>` with one `.env` (generated secrets, mode 600); minimal prompts or flags (`--bot-token`, `--domain`, `--non-interactive`); starts stack, migrates, health-checks; creates the first owner and prints a one-time enrollment link/code; installs `botctl`.
+- `install.sh` (inside the bundle): idempotent; installs Docker if missing; creates `/opt/<name>` with one `.env` (generated secrets, mode 600); minimal prompts or flags (`--bot-token`, `--domain`, `--non-interactive`); starts stack, migrates, health-checks; creates the first owner and prints a one-time enrollment link/code; installs `botctl`. The host operator manages firewall rules.
 - No domain = polling mode + panel on 127.0.0.1; `botctl domain set <domain>` verifies DNS, configures Caddy for automatic certificates, switches to webhook, verifies.
 - Update = run a newer `.run`: backup -> migrate -> restart -> health check -> **automatic rollback**; `botctl rollback`.
 - `botctl export` / `botctl import`: single encrypted archive (DB, receipts, settings, secrets) to move servers.

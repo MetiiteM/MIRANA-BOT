@@ -43,6 +43,11 @@
 
 ## Phase 11 packaging
 
+- Host and provider firewall policy belongs to the operator. Installation
+  and domain changes preserve policy on hosts shared with other applications.
+- Private release tags include compiled frontend assets. This moves the Node
+  build to the release machine and keeps the server installer on the existing
+  Git access path. Docker keeps Python dependencies in a cacheable layer.
 - The installer pairs each accepted Ubuntu version with its official Docker
   package suite. The supported versions follow the
   [Docker Engine support list](https://docs.docker.com/engine/install/ubuntu/#os-requirements)

@@ -358,8 +358,9 @@ The repository Quick Start uses the server's Git and SSH access to check out the
 selected private release tag and runs `deploy/install.sh --setup`. In setup mode
 the installer uses existing root access or calls `sudo`, then opens pending
 owner enrollment and reports service status. It stages committed files and
-builds the web UI in Docker. The release directory and update transaction are
-shared with bundle installation.
+uses the compiled web UI when the selected tag includes it. Older tags and
+source-only checkouts build the UI in Docker. The release directory and update
+transaction are shared with bundle installation.
 
 See the [operations runbook](RUNBOOK.md) for the deployed command syntax
 and the installation, recovery, and migration procedures.
@@ -369,7 +370,7 @@ and the installation, recovery, and migration procedures.
 scp dist/<name>-1.0.0.run root@SERVER:/tmp/ && ssh root@SERVER 'bash /tmp/<name>-1.0.0.run'
 ```
 (or an optional `botctl deploy user@host` helper that does exactly this after confirmation.) The installer is idempotent and:
-1. checks Ubuntu version/resources, installs Docker + compose plugin if missing, sets firewall (22/80/443 only);
+1. checks Ubuntu version/resources and installs Docker and the Compose plugin if missing. The host operator manages firewall rules;
 2. creates `/opt/<name>` with a private `.env` and named volumes for PostgreSQL, backups, and TLS state. Encrypted receipts travel with the PostgreSQL database.
 3. asks only for what cannot be chosen from a list: bot token and (optionally) domain, using numbered choices for everything else (e.g. `1) set domain now  2) later`); flags `--bot-token`, `--domain`, `--non-interactive` exist for scripting; panel URL/credentials can be added later from the terminal panel or web panel;
 4. builds/starts the stack (web, worker, postgres, caddy), runs migrations, health-checks;

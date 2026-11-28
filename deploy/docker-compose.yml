@@ -80,7 +80,7 @@ services:
     tmpfs: [/tmp]
     command: ["python", "-m", "app.jobs.worker"]
     healthcheck:
-      test: &ready-file ["CMD", "python", "-m", "app.cli.health", "file"]
+      test: &ready-file ["CMD-SHELL", 'test -f "$$MIRANA_READY_FILE"']
       interval: 5s
       timeout: 5s
       retries: 12

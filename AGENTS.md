@@ -15,6 +15,7 @@ Read `docs/SPEC.md` (what and why) and `docs/ROADMAP.md` (order of work) before 
 - **No Redis.** Queue, locks and rate limits use PostgreSQL (`SELECT ... FOR UPDATE SKIP LOCKED`, advisory locks) or in-process structures.
 - **Private project:** release tags may be published to an owner-approved private Git remote. The server uses read-only checkout credentials. Source installs fetch the selected tag and build dependencies. Bundle installs need only package and image downloads.
 - Reverse proxy and automatic HTTPS: **Caddy** (a container in production).
+- The host operator manages firewall rules. The installer and domain commands must leave host and provider firewalls under operator control.
 - Timestamps: store **UTC**, display `Asia/Tehran`, show Jalali dates in UI and bot.
 - **Production access rule:** the owner may have given Codex SSH access to the production server. **Never connect to, deploy to, or change production unless the current prompt explicitly says so.** Never run destructive remote commands.
 

@@ -6,9 +6,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-import cv2
-import numpy as np
-
 from app.core.errors import AppError
 
 _PERSIAN_LETTERS = re.compile(r"[آ-ی]")
@@ -29,6 +26,9 @@ class OcrProvider(Protocol):
 
 
 def _prepare(image: bytes) -> bytes:
+    import cv2
+    import numpy as np
+
     try:
         gray = cv2.imdecode(np.frombuffer(image, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
         if gray is None:

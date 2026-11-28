@@ -23,7 +23,7 @@ for the Linux user running the command.
 Paste this single command into an interactive Bash session on the server.
 
 ```bash
-git clone -b v0.5.2 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
+git clone -b v0.5.3 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer checks the host, sets up Docker Compose as needed, and installs
@@ -31,6 +31,8 @@ Mirana under `/opt/mirana`. On first install, it asks for the bot token and
 whether to use a public HTTPS domain or an SSH tunnel. The command then opens
 owner enrollment using the printed one-time code and shows service status.
 Once signed in, add a 3x-ui panel, configure a location, and publish a plan.
+Release tags include a compiled web panel. Firewall rules are managed by the
+host operator.
 
 ## Updates
 

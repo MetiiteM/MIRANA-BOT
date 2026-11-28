@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.5.3
+
+- Removed automatic UFW installation and activation from setup, upgrades, and
+  domain changes. Firewall policy is managed by the server operator.
+- Packaged the compiled panel in Git release tags, built app and proxy images
+  in sequence, and cached Python dependencies across source updates.
+- Reduced idle overhead with file-based worker and bot probes, deferred OCR
+  library loading, and fewer duplicate periodic queue checks.
+
 ## 0.5.2
 
 - The Linux installer accepts Ubuntu 26.04 LTS and 26.10 and uses the official

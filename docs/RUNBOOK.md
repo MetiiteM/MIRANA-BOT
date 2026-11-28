@@ -15,18 +15,30 @@ root. Run `npm ci --prefix web` first on a fresh checkout.
 python scripts/check.py
 ```
 
-Commit the release changes, then tag that commit and push the version to the
-private remote. Use the version from `VERSION` in the tag.
+Commit the release changes. Build the panel in a separate checkout of that
+commit and attach the compiled assets to the release tag.
 
 ```powershell
 $version = (Get-Content VERSION -Raw).Trim()
+$releaseCheckout = Join-Path ([IO.Path]::GetTempPath()) "mirana-release-$version"
+git worktree add --detach "$releaseCheckout" HEAD
+Push-Location "$releaseCheckout"
+npm ci --prefix web
+npm run build --prefix web
+git add -f -- web/dist
+git commit -m "Package the web panel for v$version"
 git tag -a "v$version" -m "Mirana $version"
-git push release main "v$version"
+Pop-Location
+git push --atomic release main "v$version"
 ```
 
-Create a new version for each subsequent update. If you need an offline
-source bundle, run `python scripts/build_bundle.py` from the corresponding
-tag and keep the resulting `dist/mirana-<version>.run` and `.sha256` together.
+This keeps the compiled assets in the installable tag. The installer uses
+them directly, so tagged installs skip the Node build on the VPS.
+
+Create a new version for each subsequent update. To package an offline
+bundle from a tag that already contains the panel, run
+`python scripts/build_bundle.py --skip-web-build` from that tag and keep the
+resulting `dist/mirana-<version>.run` and `.sha256` together.
 The bundle includes the compiled web panel, source, migrations, and
 deployment files. Local settings and database contents are excluded.
 
@@ -59,9 +71,9 @@ or 26.10. Allow at least 1 GiB of RAM plus swap and 3 GiB of free disk.
 Run these commands beside the transferred bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.5.2.run.sha256
-bash mirana-0.5.2.run --verify
-sudo bash mirana-0.5.2.run
+sha256sum --check mirana-0.5.3.run.sha256
+bash mirana-0.5.3.run --verify
+sudo bash mirana-0.5.3.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public

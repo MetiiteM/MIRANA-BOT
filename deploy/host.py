@@ -199,23 +199,6 @@ def confirm(message: str, *, yes: bool = False) -> bool:
     return yes or input(f"{message}\n1) Yes  2) No [2]: ").strip() == "1"
 
 
-def firewall(*, public: bool) -> None:
-    ports = {"22"}
-    client = os.environ.get("SSH_CONNECTION", "").split()
-    if len(client) == 4 and client[3].isdigit() and 1 <= int(client[3]) <= 65535:
-        ports.add(client[3])
-    if sshd := shutil.which("sshd"):
-        result = subprocess.run([sshd, "-T"], capture_output=True, text=True, check=False)
-        if result.returncode == 0:
-            ports.update(re.findall(r"^port ([0-9]{1,5})$", result.stdout, flags=re.MULTILINE))
-    for port in sorted(ports):
-        checked(["ufw", "allow", f"{port}/tcp"])
-    if public:
-        checked(["ufw", "allow", "80/tcp"])
-        checked(["ufw", "allow", "443/tcp"])
-    checked(["ufw", "--force", "enable"])
-
-
 @dataclass(frozen=True)
 class Stack:
     root: Path
@@ -695,8 +678,8 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
             source, stack.path, ignore=shutil.ignore_patterns("source.tar.gz", "docker.asc")
         )
     save_env(stack)
-    firewall(public=bool(stack.domain))
-    stack.run("build", "web", "caddy")
+    stack.run("build", "web")
+    stack.run("build", "caddy")
     (old or stack).run("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "postgres")
     archive = None
     try:
@@ -731,7 +714,6 @@ def change_configuration(before: Stack, values: dict[str, str], action: str) -> 
     after.internal("validate")
     if after.domain and after.domain != before.domain:
         check_dns(after.domain)
-        firewall(public=True)
     try:
         journal_snapshot(before, after)
         save_env(after)
