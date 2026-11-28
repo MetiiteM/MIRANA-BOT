@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.2
+
+- The Linux installer accepts Ubuntu 26.04 LTS and 26.10 and uses the official
+  Docker package suite for each supported Ubuntu release.
+
 ## 0.5.1
 
 - Moved interactive setup, owner enrollment, and service status into the

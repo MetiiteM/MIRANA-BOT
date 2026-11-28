@@ -43,6 +43,10 @@
 
 ## Phase 11 packaging
 
+- The installer pairs each accepted Ubuntu version with its official Docker
+  package suite. The supported versions follow the
+  [Docker Engine support list](https://docs.docker.com/engine/install/ubuntu/#os-requirements)
+  at the time of release.
 - The terminal panel takes layout cues from the [BackPack CLI](https://github.com/AminMGMT/BackPack/blob/main/docs/cli-menu.md).
   Mirana renders its own wordmark and numbered choices with Textual. The
   prompt accepts Enter to submit a choice and keeps confirmation defaults.

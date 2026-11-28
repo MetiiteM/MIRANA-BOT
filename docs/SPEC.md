@@ -20,7 +20,7 @@ Status: v1 draft. Source of truth for *what* we build and *why*. Order of work l
 | Hosts | **Dev:** Windows Server in Iran, native (no Docker). **Prod:** foreign Linux server, Docker Compose. Code is cross-platform. No Redis |
 | Distribution | Private tagged Git checkout for one-command install and update. A self-extracting bundle is available for offline source delivery. |
 | Terminal tool | `botctl` CLI + compact **fully numeric** terminal panel (TUI): choose by number, type only when unavoidable (domain, token, names). Also the break-glass recovery path |
-| Production OS | Ubuntu (22.04/24.04 LTS) |
+| Production OS | Ubuntu 22.04, 24.04, and 26.04 LTS, plus Ubuntu 26.10 |
 | Telegram access | Dev host reaches Telegram directly; proxy support stays optional and off by default |
 | Language | Python backend; React/TypeScript web panel |
 | Panel | 3x-ui (MHSanaei) v2.9.4 first, via a driver layer |

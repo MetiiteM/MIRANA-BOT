@@ -54,14 +54,14 @@ resumes an existing deployment and opens enrollment if the owner is pending.
 
 ## Install on Ubuntu from a bundle
 
-Use a dedicated Ubuntu 22.04 or 24.04 systemd host with at least 1 GiB of RAM
-plus swap and 3 GiB of free disk. Run these commands beside the transferred
-bundle and checksum.
+Use a dedicated systemd host running Ubuntu 22.04 LTS, 24.04 LTS, 26.04 LTS,
+or 26.10. Allow at least 1 GiB of RAM plus swap and 3 GiB of free disk.
+Run these commands beside the transferred bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.4.2.run.sha256
-bash mirana-0.4.2.run --verify
-sudo bash mirana-0.4.2.run
+sha256sum --check mirana-0.5.2.run.sha256
+bash mirana-0.5.2.run --verify
+sudo bash mirana-0.5.2.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public

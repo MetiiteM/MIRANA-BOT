@@ -15,14 +15,15 @@ plans, payments, and connections to 3x-ui panels.
 
 ## Quick start
 
-Use Ubuntu 22.04 or 24.04 LTS. Have a Telegram bot token and set up
+Supported hosts run Ubuntu 22.04 LTS, 24.04 LTS, 26.04 LTS, or 26.10.
+Have a Telegram bot token and set up
 [read-only GitHub access](docs/RUNBOOK.md#install-from-a-private-git-repository)
 for the Linux user running the command.
 
 Paste this single command into an interactive Bash session on the server.
 
 ```bash
-git clone -b v0.5.1 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
+git clone -b v0.5.2 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer checks the host, sets up Docker Compose as needed, and installs

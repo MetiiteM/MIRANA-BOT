@@ -10,8 +10,9 @@ Usage: sudo bash mirana-VERSION.run [--domain NAME] [--bot-token TOKEN] [--non-i
        sudo bash deploy/install.sh --from-source [--domain NAME] [--non-interactive]
        bash deploy/install.sh --from-source --verify
 
-Install or update Mirana on Ubuntu 22.04 or 24.04. Supply a token interactively
-for a first install, or set MIRANA_BOT_TOKEN for automated installation.
+Install or update Mirana on Ubuntu 22.04, 24.04, 26.04, or 26.10.
+Supply a token interactively for a first install, or set MIRANA_BOT_TOKEN
+for automated installation.
 EOF
 }
 
@@ -76,10 +77,17 @@ if [[ $EUID != 0 ]]; then
     exit 1
 fi
 . /etc/os-release
-if [[ ${ID:-} != ubuntu || ! ${VERSION_ID:-} =~ ^(22\.04|24\.04)$ ]]; then
-    printf 'Mirana requires Ubuntu 22.04 or 24.04 LTS.\n' >&2
-    exit 1
-fi
+case "${ID:-}:${VERSION_ID:-}" in
+    ubuntu:22.04) docker_suite=jammy ;;
+    ubuntu:24.04) docker_suite=noble ;;
+    ubuntu:26.04) docker_suite=resolute ;;
+    ubuntu:26.10) docker_suite=stonking ;;
+    *)
+        printf 'Mirana requires Ubuntu 22.04, 24.04, 26.04, or 26.10. Detected: %s.\n' \
+            "${PRETTY_NAME:-${ID:-unknown} ${VERSION_ID:-}}" >&2
+        exit 1
+        ;;
+esac
 if [[ ! -d /run/systemd/system ]]; then
     printf 'A systemd Ubuntu host is required.\n' >&2
     exit 1
@@ -109,7 +117,7 @@ if ! command -v docker > /dev/null || ! command -v dockerd > /dev/null ||
     fi
     install -m 0644 "$stage/docker.asc" /etc/apt/keyrings/mirana-docker.asc
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/mirana-docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' \
-        "$(dpkg --print-architecture)" "$VERSION_CODENAME" > /etc/apt/sources.list.d/mirana-docker.list
+        "$(dpkg --print-architecture)" "$docker_suite" > /etc/apt/sources.list.d/mirana-docker.list
     apt-get update
     if command -v docker > /dev/null && command -v dockerd > /dev/null; then
         apt-get install -y docker-buildx-plugin docker-compose-plugin
