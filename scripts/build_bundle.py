@@ -28,13 +28,8 @@ SOURCE_FILES = (
     "deploy/host.py",
     "deploy/init-db.sql",
     "deploy/install.sh",
-    "web/index.html",
-    "web/package.json",
-    "web/package-lock.json",
-    "web/tsconfig.json",
-    "web/vite.config.ts",
 )
-SOURCE_TREES = ("backend/app", "backend/migrations", "web/src", "web/dist")
+SOURCE_TREES = ("backend/app", "backend/migrations", "web/dist")
 
 
 def bundle_files(root: Path) -> Iterator[Path]:

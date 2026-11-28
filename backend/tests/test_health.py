@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -44,4 +47,65 @@ async def test_readiness_uses_and_disposes_lifespan_engine(
         response = await client.get("/readyz")
     assert response.status_code == status
     probe.assert_awaited_once_with(engine)
+    engine.dispose.assert_awaited_once()
+
+
+@pytest.mark.parametrize("paused", [False, True])
+@pytest.mark.asyncio
+async def test_embedded_polling_respects_release_pause_and_web_lifespan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, paused: bool
+) -> None:
+    pause_file = tmp_path / "paused"
+    monkeypatch.setenv("MIRANA_PAUSE_FILE", str(pause_file))
+    if paused:
+        pause_file.touch()
+    engine = SimpleNamespace(dispose=AsyncMock())
+    monkeypatch.setattr(main, "create_engine", lambda settings: engine)
+    monkeypatch.setattr(main, "database_is_ready", AsyncMock(return_value=True))
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+    closed = asyncio.Event()
+
+    @asynccontextmanager
+    async def bot_session():
+        yield
+        closed.set()
+
+    async def start_polling(bot, **options):
+        assert options["handle_signals"] is False
+        assert options["close_bot_session"] is False
+        started.set()
+        await stopped.wait()
+
+    dispatcher = SimpleNamespace(
+        resolve_used_update_types=lambda: ["message"],
+        start_polling=start_polling,
+        stop_polling=AsyncMock(side_effect=stopped.set),
+    )
+    bot = SimpleNamespace(
+        session=bot_session(),
+        get_webhook_info=AsyncMock(return_value=SimpleNamespace(url="")),
+    )
+    monkeypatch.setattr(
+        main,
+        "build_bot",
+        lambda settings, sessions: SimpleNamespace(bot=bot, dispatcher=dispatcher),
+    )
+    app = main.create_app(
+        Settings(
+            database_url="postgresql+asyncpg://localhost/test_db", telegram_polling_in_web=True
+        )
+    )
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        assert (await client.get("/readyz")).status_code == 200
+        assert (await client.post("/tg/webhook")).status_code == 404
+        if paused:
+            assert not started.is_set()
+        else:
+            await asyncio.wait_for(started.wait(), timeout=2)
+    assert dispatcher.stop_polling.await_count == int(not paused)
+    assert closed.is_set()
     engine.dispose.assert_awaited_once()

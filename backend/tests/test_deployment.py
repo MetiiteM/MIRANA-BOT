@@ -58,6 +58,8 @@ def test_bundle_contains_web_and_migrations_without_local_data(tmp_path: Path) -
         "backend/app/__pycache__/main.pyc",
         "backend/migrations/env.py",
         "web/src/main.tsx",
+        "web/package.json",
+        "backend/tests/test_private.py",
         "web/dist/index.html",
         "web/dist/assets/main.js",
         ".env",
@@ -75,7 +77,9 @@ def test_bundle_contains_web_and_migrations_without_local_data(tmp_path: Path) -
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
         names = archive.getnames()
         assert "web/dist/assets/main.js" in names
-        assert "web/src/main.tsx" in names
+        assert "web/src/main.tsx" not in names
+        assert "web/package.json" not in names
+        assert "backend/tests/test_private.py" not in names
         assert "backend/migrations/env.py" in names
         assert "deploy/install.sh" in names
         assert all(Path(name).name != ".env" and "__pycache__" not in name for name in names)
@@ -185,3 +189,16 @@ def test_broken_candidate_recovers_pre_update_snapshot(
     assert order[-3:] == [("0.3.0", "restore"), ("0.3.0", "start"), ("0.3.0", "rollback")]
     assert host.active(installed) == old
     assert not (installed / "pending.json").exists()
+
+
+@pytest.mark.parametrize(("version", "legacy"), [("0.5.3", True), ("0.5.4", False)])
+def test_host_can_stop_both_container_layouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, legacy: bool
+) -> None:
+    stack = host.Stack(tmp_path, version, host.new_env("test", ""))
+    commands: list[list[str]] = []
+    monkeypatch.setattr(host, "checked", lambda args, **options: commands.append(args) or b"")
+    stack.stop_app()
+    assert ("--profile" in commands[0]) is legacy
+    assert ("bot" in commands[0]) is legacy
+    assert stack.service_name("bot") == ("bot" if legacy else "web")

@@ -45,7 +45,7 @@ Multi-tenant SaaS, other messengers, Mini App, automatic bank-API reconciliation
                       Panel drivers  Payments  Jobs/workers (provisioning, OCR, notify, reconcile)
                       (3x-ui, ...)   (card, crypto...)
 ```
-- One Python package, run as 2 processes: **web** (FastAPI + bot webhook) and **worker** (jobs/schedules). In production both are containers (Docker Compose); in dev they are plain processes.
+- Production uses four named containers: **mirana-web** (FastAPI and Telegram polling or webhook), **mirana-worker** (jobs and schedules), **mirana-db** (PostgreSQL), and **mirana-proxy** (Caddy). Windows development runs native processes and can start polling separately.
 - All state in PostgreSQL. No in-memory-only state that matters.
 
 ## 5. Tech notes
@@ -352,7 +352,7 @@ before restoring into an empty database in one transaction.
 ## 16. Deployment & distribution
 **Principle:** simple, compact, one command. No scattered files, no manual steps.
 
-**Build (on the dev host):** `python scripts/build_bundle.py` produces **one file**: `dist/<name>-<version>.run` (+ `.sha256`). It is a self-extracting installer containing the source, prebuilt web UI, migrations, `docker-compose.yml`, `Caddyfile` template, Dockerfile and `install.sh`. Version comes from a `VERSION` file.
+**Build (on the dev host):** `python scripts/build_bundle.py` produces a compressed, self-extracting `dist/<name>-<version>.run` and a separate `.sha256` checksum. The installer contains the backend, compiled web UI, migrations, and deployment configuration. Version comes from `VERSION`.
 
 The repository Quick Start uses the server's Git and SSH access to check out the
 selected private release tag and runs `deploy/install.sh --setup`. In setup mode

@@ -44,6 +44,7 @@ x-app: &app
 
 services:
   postgres:
+    container_name: mirana-db
     image: postgres:15-bookworm
     restart: unless-stopped
     logging: *logging
@@ -64,6 +65,10 @@ services:
       start_period: 10s
   web:
     <<: *app
+    container_name: mirana-web
+    environment:
+      <<: *app-env
+      TELEGRAM_POLLING_IN_WEB: "true"
     networks: [backend, ingress]
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--no-access-log", "--forwarded-allow-ips", "*"]
     healthcheck:
@@ -74,32 +79,20 @@ services:
       start_period: 10s
   worker:
     <<: *app
+    container_name: mirana-worker
     environment:
       <<: *app-env
       MIRANA_READY_FILE: /tmp/mirana-worker-ready
     tmpfs: [/tmp]
     command: ["python", "-m", "app.jobs.worker"]
     healthcheck:
-      test: &ready-file ["CMD-SHELL", 'test -f "$$MIRANA_READY_FILE"']
-      interval: 5s
-      timeout: 5s
-      retries: 12
-      start_period: 10s
-  bot:
-    <<: *app
-    profiles: [polling]
-    environment:
-      <<: *app-env
-      MIRANA_READY_FILE: /tmp/mirana-bot-ready
-    tmpfs: [/tmp]
-    command: ["python", "-m", "app.bot"]
-    healthcheck:
-      test: *ready-file
+      test: ["CMD-SHELL", 'test -f "$$MIRANA_READY_FILE"']
       interval: 5s
       timeout: 5s
       retries: 12
       start_period: 10s
   caddy:
+    container_name: mirana-proxy
     image: "mirana-proxy:${MIRANA_RELEASE:?Release is required}"
     build:
       context: ..

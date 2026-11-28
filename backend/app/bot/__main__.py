@@ -3,11 +3,12 @@ import asyncio
 from aiogram.exceptions import TelegramAPIError
 
 from app.bot.dispatcher import build_bot
+from app.bot.polling import check_polling, poll_updates
 from app.core.config import Settings
 from app.core.db import create_engine, create_session_factory
 from app.core.errors import ConfigurationError
 from app.core.logging import configure_logging
-from app.core.readiness import mark_ready, waiting_for_release
+from app.core.readiness import mark_ready
 
 
 async def poll(settings: Settings) -> None:
@@ -17,20 +18,9 @@ async def poll(settings: Settings) -> None:
     try:
         runtime = build_bot(settings, create_session_factory(engine))
         async with runtime.bot.session:
-            webhook = await runtime.bot.get_webhook_info()
-            if webhook.url:
-                raise ConfigurationError(
-                    "The configured bot has a Telegram webhook. Use a separate polling bot."
-                )
+            await check_polling(runtime)
             await mark_ready()
-            while await waiting_for_release():
-                await asyncio.sleep(1)
-            await runtime.dispatcher.start_polling(
-                runtime.bot,
-                allowed_updates=runtime.dispatcher.resolve_used_update_types(),
-                close_bot_session=False,
-                tasks_concurrency_limit=16,
-            )
+            await poll_updates(runtime)
     finally:
         await engine.dispose()
 

@@ -1,3 +1,4 @@
+from asyncio import Task
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -19,6 +20,7 @@ from app.api.telegram import router as telegram_router
 from app.api.web_assets import DEFAULT_DIST
 from app.api.web_assets import router as web_router
 from app.bot.dispatcher import BotRuntime, build_bot
+from app.bot.polling import embedded_polling
 from app.core.config import Settings
 from app.core.db import create_engine, create_session_factory, database_is_ready
 from app.core.errors import (
@@ -65,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.admin_sessions = create_session_factory(engine) if engine is not None else None
         app.state.engine = engine
         app.state.bot_runtime = None
+        app.state.polling_task = None
         try:
             if runtime.telegram_mode == "webhook":
                 if engine is None or runtime.telegram_webhook_secret is None:
@@ -80,6 +83,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         yield
                     finally:
                         await bot.dispatcher.emit_shutdown(bot=bot.bot)
+            elif runtime.telegram_polling_in_web:
+                if engine is None:
+                    raise ConfigurationError("Embedded polling requires DATABASE_URL.")
+                polling_bot = build_bot(runtime, create_session_factory(engine))
+                async with embedded_polling(polling_bot) as task:
+                    app.state.polling_task = task
+                    yield
             else:
                 yield
         finally:
@@ -128,7 +138,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/readyz")
     async def readiness(request: Request) -> JSONResponse:
         engine: AsyncEngine | None = request.app.state.engine
-        if engine is not None and await database_is_ready(engine):
+        polling_task: Task[None] | None = request.app.state.polling_task
+        if (
+            engine is not None
+            and (polling_task is None or not polling_task.done())
+            and await database_is_ready(engine)
+        ):
             return JSONResponse({"status": "ready"})
         return JSONResponse({"status": "unavailable"}, status_code=503)
 

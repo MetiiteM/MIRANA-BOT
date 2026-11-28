@@ -23,7 +23,7 @@ for the Linux user running the command.
 Paste this single command into an interactive Bash session on the server.
 
 ```bash
-git clone -b v0.5.3 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
+git clone -b v0.5.4 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer checks the host, sets up Docker Compose as needed, and installs
@@ -33,6 +33,10 @@ owner enrollment using the printed one-time code and shows service status.
 Once signed in, add a 3x-ui panel, configure a location, and publish a plan.
 Release tags include a compiled web panel. Firewall rules are managed by the
 host operator.
+
+Mirana runs four containers: `mirana-web`, `mirana-worker`, `mirana-db`, and
+`mirana-proxy`. The web service handles Telegram updates in both domain and
+SSH tunnel mode.
 
 ## Updates
 

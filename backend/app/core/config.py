@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     app_encryption_key: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_mode: Literal["polling", "webhook"] = "polling"
+    telegram_polling_in_web: bool = False
     telegram_webhook_secret: SecretStr | None = None
     telegram_proxy_url: SecretStr | None = None
     telegram_api_base_url: HttpUrl = HttpUrl("https://api.telegram.org")

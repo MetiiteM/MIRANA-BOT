@@ -34,6 +34,7 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 TOKEN = re.compile(r"[0-9]{5,16}:[A-Za-z0-9_-]{25,}")
 DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 SERVICES = ("caddy", "web", "worker", "bot", "postgres")
+EMBEDDED_POLLING_RELEASE = (0, 5, 4)
 CONFIG_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_PROXY_URL", "TELEGRAM_API_BASE_URL", "LOG_LEVEL")
 LOCAL_KEYS = (
     "POSTGRES_PASSWORD",
@@ -223,6 +224,13 @@ class Stack:
     def webhook(self) -> str:
         return f"{self.origin}/tg/webhook" if self.domain else ""
 
+    @property
+    def has_polling_service(self) -> bool:
+        return version_of(self.release) < EMBEDDED_POLLING_RELEASE
+
+    def service_name(self, service: str) -> str:
+        return "web" if service == "bot" and not self.has_polling_service else service
+
     def arguments(self, *args: str, polling: bool = False) -> list[str]:
         return [
             "docker",
@@ -235,7 +243,11 @@ class Stack:
             str(self.root / ".env"),
             "-f",
             str(self.path / "deploy/docker-compose.yml"),
-            *(["--profile", "polling"] if polling or not self.domain else []),
+            *(
+                ["--profile", "polling"]
+                if self.has_polling_service and (polling or not self.domain)
+                else []
+            ),
             *args,
         ]
 
@@ -356,7 +368,8 @@ class Stack:
             self.internal(*telegram)
 
     def stop_app(self) -> None:
-        self.run("stop", "caddy", "web", "worker", "bot", polling=True)
+        services = ("caddy", "web", "worker")
+        self.run("stop", *services, *(["bot"] if self.has_polling_service else []), polling=True)
 
     def pg(
         self, *args: str, stdin: BinaryIO | None = None, stdout: BinaryIO | None = None
@@ -889,9 +902,9 @@ def manage_domain(stack: Stack, args: argparse.Namespace) -> None:
 def command(stack: Stack, args: argparse.Namespace) -> None:
     if args.command == "status":
         print(f"Mirana {stack.release} · {stack.origin}", flush=True)
-        stack.run("ps")
+        stack.run("ps", "--format", "table {{.Name}}\t{{.Status}}")
     elif args.command == "restart" and confirm("Restart the selected Mirana services?"):
-        stack.run("restart", *([args.service] if args.service else []))
+        stack.run("restart", *([stack.service_name(args.service)] if args.service else []))
         stack.health()
         stack.audit("restart")
     elif args.command == "stop" and confirm("Stop the web panel, polling and worker?"):
@@ -1034,7 +1047,11 @@ def host_menu(stack: Stack, code: int) -> bool:
             return False
         args = ["config", "set", CONFIG_KEYS[selected]]
     elif code == 33:
-        available = [service for service in SERVICES if service != "bot" or not stack.domain]
+        available = [
+            service
+            for service in SERVICES
+            if service != "bot" or (stack.has_polling_service and not stack.domain)
+        ]
         selected = choose("Restart", ["All services", *available])
         if selected is None:
             return False
@@ -1112,7 +1129,7 @@ def main(argv: list[str] | None = None) -> int:
                 "--tail",
                 "100",
                 *(["--follow"] if args.follow else []),
-                *([args.service] if args.service else []),
+                *([stack.service_name(args.service)] if args.service else []),
             )
         elif (
             argv

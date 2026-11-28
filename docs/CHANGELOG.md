@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.5.4
+
+- Consolidated production polling into the web process and gave all four
+  containers stable names. Simplified the terminal status table.
+- Trimmed the Git deployment snapshot and compressed offline bundle to
+  runtime files and the compiled panel in release tags.
+
 ## 0.5.3
 
 - Removed automatic UFW installation and activation from setup, upgrades, and

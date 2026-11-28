@@ -43,6 +43,11 @@
 
 ## Phase 11 packaging
 
+- Polling installations run the Telegram dispatcher in the web service. Both
+  Telegram modes share the web process and database session factory, while
+  PostgreSQL, Caddy, and the job worker each keep their own container.
+- Tagged installations and offline bundles stage the backend, deployment
+  files, migrations, and compiled panel. Development trees stay in Git.
 - Host and provider firewall policy belongs to the operator. Installation
   and domain changes preserve policy on hosts shared with other applications.
 - Private release tags include compiled frontend assets. This moves the Node

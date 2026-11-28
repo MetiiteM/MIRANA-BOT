@@ -32,15 +32,17 @@ Pop-Location
 git push --atomic release main "v$version"
 ```
 
-This keeps the compiled assets in the installable tag. The installer uses
-them directly, so tagged installs skip the Node build on the VPS.
+This keeps the compiled assets in the installable tag. The installer stages
+the compiled panel and the files it needs to run, so tagged installs skip the
+Node build and leave development files outside the deployed release.
 
 Create a new version for each subsequent update. To package an offline
 bundle from a tag that already contains the panel, run
 `python scripts/build_bundle.py --skip-web-build` from that tag and keep the
 resulting `dist/mirana-<version>.run` and `.sha256` together.
-The bundle includes the compiled web panel, source, migrations, and
-deployment files. Local settings and database contents are excluded.
+The compressed bundle includes the compiled panel, backend, migrations, and
+deployment files. Local settings, database contents, and development files
+are excluded.
 
 ## Install from a private Git repository
 
@@ -71,9 +73,9 @@ or 26.10. Allow at least 1 GiB of RAM plus swap and 3 GiB of free disk.
 Run these commands beside the transferred bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.5.3.run.sha256
-bash mirana-0.5.3.run --verify
-sudo bash mirana-0.5.3.run
+sha256sum --check mirana-0.5.4.run.sha256
+bash mirana-0.5.4.run --verify
+sudo bash mirana-0.5.4.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public
@@ -102,7 +104,8 @@ Security after signing in.
 
 ### Local panel over SSH
 
-The tunnel mode runs the polling bot and binds the panel to loopback.
+Tunnel mode runs Telegram polling inside `mirana-web` and binds the panel to
+loopback.
 Obtain the local CA certificate through SSH and trust it in the browser
 profile or workstation certificate store used for administration.
 
@@ -175,6 +178,10 @@ For numeric file menus, place move archives and update bundles under
 `/opt/mirana/transfer` as root.
 
 ## Terminal panel and lost access
+
+`sudo botctl status` lists the four containers and their status.
+`botctl logs bot` reads the shared web and Telegram logs. `botctl restart bot`
+restarts `mirana-web`, because the two share a process in production.
 
 Run `sudo botctl` in an 80×24 or larger terminal. Use `ssh -t` when invoking
 the menu as a remote command. Type a choice and press Enter. Use 0 to go

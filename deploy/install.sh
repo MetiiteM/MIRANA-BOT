@@ -53,7 +53,19 @@ if [[ "${1:-}" == '--from-source' ]]; then
         printf 'Run this source installer from a Git checkout of Mirana.\n' >&2
         exit 1
     fi
-    git -c "safe.directory=$source_root" -C "$source_root" archive --format=tar.gz HEAD > "$archive"
+    source_git=(git -c "safe.directory=$source_root" -C "$source_root")
+    archive_paths=(
+        .dockerignore .env.example VERSION alembic.ini pyproject.toml README.md
+        docs/DEVELOPMENT.md docs/RUNBOOK.md
+        deploy backend/app backend/migrations
+    )
+    if "${source_git[@]}" cat-file -e HEAD:web/dist/index.html 2>/dev/null; then
+        archive_paths+=(web/dist)
+    else
+        archive_paths+=(web/index.html web/package.json web/package-lock.json)
+        archive_paths+=(web/tsconfig.json web/vite.config.ts web/src)
+    fi
+    "${source_git[@]}" archive --format=tar.gz HEAD -- "${archive_paths[@]}" > "$archive"
 else
     line=$(awk '/^# __MIRANA_ARCHIVE__$/ { print NR + 1; exit }' "$0")
     tail -n +"$line" "$0" > "$archive"
