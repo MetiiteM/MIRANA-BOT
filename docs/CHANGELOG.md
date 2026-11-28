@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added a lightweight terminal landing screen with the panel address, a
+  copyable SSH tunnel command, and direct access to domain setup.
+- Made Telegram authorization discoverable in web navigation and added a
+  private management shortcut for linked owners. Grouped the Telegram
+  console by customers and sales, bot content, and system settings.
+
 ## 0.5.4
 
 - Consolidated production polling into the web process and gave all four

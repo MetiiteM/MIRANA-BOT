@@ -1,5 +1,5 @@
 import { QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
-import { Activity, CircleDollarSign, ClipboardList, CreditCard, HardDrive, LayoutDashboard, LifeBuoy, ListTree, LogOut, MapPin, Megaphone, Menu, Moon, Package, ReceiptText, Server, Settings2, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react"
+import { Activity, CircleDollarSign, ClipboardList, CreditCard, HardDrive, LayoutDashboard, LifeBuoy, ListTree, LogOut, MapPin, Megaphone, Menu, Moon, Package, ReceiptText, Send, Server, Settings2, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react"
 import { StrictMode, useEffect, useState, type ComponentType } from "react"
 import { createRoot } from "react-dom/client"
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
@@ -14,7 +14,7 @@ import { Marketing, OperatorArea, Operators } from "./Marketing"
 import { Dashboard, Orders, Services, Users } from "./Operations"
 import { Payments } from "./Payments"
 import { Preferences, usePreferences, useWording, type InterfaceLanguage, type InterfaceTheme } from "./preferences"
-import { Admins, Roles, Security } from "./Security"
+import { Admins, Roles, Security, TelegramManagement } from "./Security"
 import { Audit, Jobs, Settings } from "./System"
 import { Button, Dialog, ErrorNote, Loading, PageHeader } from "./ui"
 import "./style.css"
@@ -37,9 +37,9 @@ const queryClient = new QueryClient({
   } },
 })
 
-interface Destination { href: string; title: string; permissions: string[]; icon: LucideIcon; View: ComponentType; operatorOnly?: boolean }
+interface Destination { href: string; title: string; permissions: string[]; icon: LucideIcon; View: ComponentType; operatorOnly?: boolean; excludeOperator?: boolean }
 const available = (link: Destination, session: Session) =>
-  (!link.operatorOnly || session.role === "operator") && (!link.permissions.length || can(session, ...link.permissions))
+  (!link.operatorOnly || session.role === "operator") && (!link.excludeOperator || session.role !== "operator") && (!link.permissions.length || can(session, ...link.permissions))
 const groups: { title: string; links: Destination[] }[] = [
   { title: "عملیات", links: [
     { href: "/", title: "نمای کلی", permissions: ["dashboard.read"], icon: LayoutDashboard, View: Dashboard },
@@ -55,6 +55,7 @@ const groups: { title: string; links: Destination[] }[] = [
     { href: "/panels", title: "پنل‌های اتصال", permissions: ["panels.read", "panels.write"], icon: Server, View: Panels },
     { href: "/builder", title: "منوساز ربات", permissions: ["menus.read", "menus.write"], icon: ListTree, View: BotBuilder },
     { href: "/settings", title: "تنظیمات ربات", permissions: ["settings.read"], icon: Settings2, View: Settings },
+    { href: "/telegram", title: "مدیریت در تلگرام", permissions: ["settings.read", "dashboard.read", "payments.read", "menus.read", "users.read", "orders.read", "jobs.read", "catalog.read", "catalog.write"], icon: Send, View: TelegramManagement, excludeOperator: true },
     { href: "/cards", title: "کارت‌های بانکی", permissions: ["cards.read"], icon: CreditCard, View: Cards },
     { href: "/broadcasts", title: "ارسال گروهی", permissions: ["broadcasts.read"], icon: Megaphone, View: Broadcasts },
     { href: "/marketing", title: "بازاریابی و تخفیف", permissions: ["marketing.read", "operator.scoped"], icon: CircleDollarSign, View: Marketing },
@@ -75,7 +76,7 @@ const groups: { title: string; links: Destination[] }[] = [
 const englishDestinations: Record<string, string> = {
   "/": "Overview", "/orders": "Orders", "/services": "Subscriptions", "/payments": "Payments and receipts",
   "/users": "Customers", "/tickets": "Support tickets", "/plans": "Plans", "/locations": "Locations",
-  "/panels": "Connection panels", "/builder": "Bot menu editor", "/settings": "Bot settings",
+  "/panels": "Connection panels", "/builder": "Bot menu editor", "/settings": "Bot settings", "/telegram": "Telegram administration",
   "/cards": "Bank cards", "/broadcasts": "Broadcasts", "/marketing": "Marketing and discounts",
   "/operator": "My customers", "/operations": "Operations status", "/backups": "Backups", "/jobs": "Jobs",
   "/audit": "Audit log", "/admins": "Administrators", "/operators": "Operators",
@@ -90,12 +91,14 @@ function ThemeButton({ dark, toggle }: { dark: boolean; toggle: () => void }) {
 
 function Navigation({ session, close }: { session: Session; close?: () => void }) {
   const word = useWording()
+  const { pathname } = useLocation()
   return <nav className="navigation" aria-label={word("مسیرهای پنل", "Admin navigation")}>
     {groups.map((group, index) => {
       const links = group.links.filter(link => available(link, session))
-      return links.length ? <div className="nav-group" key={group.title}><h2>{word(group.title, englishGroups[index])}</h2>
-        {links.map(({ href, title, icon: Icon }) => <NavLink key={href} to={href} end={href === "/"} onClick={close}><Icon size={19} /><span>{word(title, englishDestinations[href])}</span></NavLink>)}
-      </div> : null
+      return links.length ? <details className="nav-group" key={group.title} open={links.some(link => link.href === pathname)}>
+        <summary>{word(group.title, englishGroups[index])}</summary>
+        <div>{links.map(({ href, title, icon: Icon }) => <NavLink key={href} to={href} end={href === "/"} onClick={close}><Icon size={19} /><span>{word(title, englishDestinations[href])}</span></NavLink>)}</div>
+      </details> : null
     })}
   </nav>
 }
@@ -155,7 +158,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
         <main className="workspace-content" id="main-content">
           <ErrorNote error={logoutError} />
           <Routes>
-            {visible.map(({ href, View }) => <Route key={href} path={href} element={language === "en" && href !== "/security" && href !== "/settings"
+            {visible.map(({ href, View }) => <Route key={href} path={href} element={language === "en" && !["/security", "/settings", "/telegram"].includes(href)
               ? <div className="page-content" lang="fa" dir="rtl"><View /></div> : <View />} />)}
             {!visible.some(link => link.href === "/") && <Route path="/" element={<Navigate to={visible[0]?.href ?? "/security"} replace />} />}
             <Route path="*" element={<PageHeader title="صفحه در دسترس نیست" description="از منوی پنل یکی از صفحه‌های مجاز را انتخاب کنید." />} />

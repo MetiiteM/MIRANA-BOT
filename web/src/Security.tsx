@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser"
 import { Fingerprint, KeyRound, Laptop, Send, ShieldCheck } from "lucide-react"
 import { useState } from "react"
+import { Link } from "react-router-dom"
 import { api, ApiError, path, read, rememberSession, type Model } from "./api/client"
 import { can, sessionKey, useSecure, useSession } from "./auth"
 import { date, digits, num, optionalInteger, integer, string } from "./format"
@@ -24,10 +25,11 @@ function AuthenticatorQr({ rows }: { rows: string[] }) {
   </svg>
 }
 
-function TelegramAccess() {
+function TelegramAccess({ showTitle = true }: { showTitle?: boolean }) {
   const cache = useQueryClient()
   const secure = useSecure()
   const word = useWording()
+  const session = useSession()
   const [dialog, setDialog] = useState<"issue" | "revoke">()
   const [grant, setGrant] = useState<Model<"TelegramGrantOut">>()
   const [copied, setCopied] = useState(false)
@@ -45,12 +47,13 @@ function TelegramAccess() {
         : access.available ? word("برای مدیریت در پیوی ربات، یک کد ورود بسازید.", "Create a sign-in code to manage the bot in private chat.")
           : word("این قابلیت به ربات تنظیم‌شده، تأیید دومرحله‌ای و مجوز مدیریت نیاز دارد.", "Set up the bot and two-step verification to use Telegram administration.")
   function close() { setDialog(undefined); setGrant(undefined); setCopied(false) }
-  return <Section title={word("مدیریت در تلگرام", "Telegram administration")}>
+  return <Section title={showTitle ? word("مدیریت در تلگرام", "Telegram administration") : undefined}>
     <ErrorNote error={query.error} />{query.isPending && <Loading />}
     {access && <div className="security-line">
       <Send size={22} aria-hidden="true" />
       <div><strong>{word("گفت‌وگوی خصوصی ربات میرانا", "Private chat with the Mirana bot")}</strong><p>{description}</p></div>
       <div className="toolbar telegram-access-actions">
+        {!access.linked && can(session, "admins.read") && <Link to="/admins" className="button button-secondary">{word("مدیران", "Administrators")}</Link>}
         {access.available && <Button variant="secondary" onClick={() => setDialog("issue")}>{word("ساخت کد ورود", "Create sign-in code")}</Button>}
         {(access.active_until || access.pending_until) &&
           <Button variant="ghost" onClick={() => setDialog("revoke")}>{word("قطع دسترسی", "Revoke access")}</Button>}
@@ -89,6 +92,14 @@ function TelegramAccess() {
       </Form>
     </Dialog>}
   </Section>
+}
+
+export function TelegramManagement() {
+  const word = useWording()
+  return <>
+    <PageHeader title={word("مدیریت در تلگرام", "Telegram administration")} description={word("دسترسی مدیریت را برای گفت‌وگوی خصوصی ربات فعال کنید.", "Authorize administration in the bot’s private chat.")} />
+    <TelegramAccess showTitle={false} />
+  </>
 }
 
 export function Security() {

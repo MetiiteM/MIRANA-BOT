@@ -96,6 +96,20 @@ def eligible(ctx: admin_auth.Current, bot_id: int | None) -> bool:
     )
 
 
+async def has_linked_owner(db: AsyncSession, telegram_id: int) -> bool:
+    owner = await db.scalar(
+        select(Admin.id)
+        .join(Role, Role.id == Admin.role_id)
+        .where(
+            Admin.telegram_id == telegram_id,
+            Admin.status == "active",
+            Role.key == "owner",
+        )
+        .limit(1)
+    )
+    return owner is not None
+
+
 async def _web_session(
     db: AsyncSession,
     row: TelegramAdminAccess,

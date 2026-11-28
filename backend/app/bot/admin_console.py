@@ -65,6 +65,11 @@ SECTIONS = {
     "r": Section("ta_payments", "payments.read", Payment),
     "j": Section("ta_jobs", "jobs.read", Job, "jobs.retry"),
 }
+GROUPS = {
+    "c": ("ta_group_sales", ("u", "o", "r")),
+    "b": ("ta_group_bot", ("p", "m", "t")),
+    "s": ("ta_group_system", ("s", "j")),
+}
 
 
 @dataclass(slots=True)
@@ -140,18 +145,29 @@ class Console:
                     jobs=counts.dead_letter_jobs,
                 )
             )
-        buttons = [
-            (self.t(section.title), f"l:{key}:0")
-            for key, section in SECTIONS.items()
-            if section.readable(self.access)
-        ]
-        if self.access.allows("menus.read"):
-            buttons.append((self.t("ta_texts"), "t"))
-        if self.access.allows("settings.read"):
-            buttons.append((self.t("ta_settings"), "s"))
-        screen.rows.extend(buttons[index : index + 2] for index in range(0, len(buttons), 2))
+        for group, (title, _) in GROUPS.items():
+            if self.group_links(group):
+                screen.add(self.t(title), f"g:{group}")
         screen.add(self.t("ta_logout"), "x")
         return screen
+
+    def group_links(self, group: str) -> list[Link]:
+        links: list[Link] = []
+        for key in GROUPS[group][1]:
+            if (section := SECTIONS.get(key)) is not None:
+                if section.readable(self.access):
+                    links.append((self.t(section.title), f"l:{key}:0"))
+            elif key == "t" and self.access.allows("menus.read"):
+                links.append((self.t("ta_texts"), "t"))
+            elif key == "s" and self.access.allows("settings.read"):
+                links.append((self.t("ta_settings"), "s"))
+        return links
+
+    def group(self, group: str) -> Screen:
+        screen = Screen(self.t(GROUPS[group][0]))
+        for label, route in self.group_links(group):
+            screen.add(label, route)
+        return self.back(screen)
 
     def status(self, enabled: bool) -> str:
         return self.t("ta_enabled" if enabled else "ta_disabled")
@@ -208,7 +224,8 @@ class Console:
             paging.append((self.t("ta_next"), f"l:{key}:{compact_id(offset + PAGE)}"))
         if paging:
             screen.rows.append(paging)
-        return self.back(screen)
+        group = next(group for group, (_, keys) in GROUPS.items() if key in keys)
+        return self.back(screen, f"g:{group}")
 
     async def record(self, key: str, item_id: int) -> Rows:
         section = SECTIONS[key]
@@ -289,7 +306,7 @@ class Console:
             screen.add(self.t("ta_maintenance"), "s:m")
             for idx, (title, _) in enumerate(_SETTINGS.values()):
                 screen.add(self.t(title), f"s:{idx}")
-            return self.back(screen)
+            return self.back(screen, "g:s")
         key = tuple(_SETTINGS)[index]
         title, values = _SETTINGS[key]
         current = await admin_content.get_setting(self.db, key)
@@ -351,7 +368,7 @@ class Console:
                     for lang in ("fa", "en")
                 ]
             )
-        return self.back(screen)
+        return self.back(screen, "g:b")
 
     async def text_detail(self, index: int, lang: defaults.Language, edit: bool = False) -> Screen:
         self.access.require("menus.read")
@@ -510,6 +527,8 @@ class Console:
         match parts:
             case ["h"]:
                 return await self.home()
+            case ["g", group] if group in GROUPS:
+                return self.group(group)
             case ["l", key, offset] if key in SECTIONS:
                 return await self.listing(key, int(offset, 36))
             case ["d", key, item, offset] if key in SECTIONS:

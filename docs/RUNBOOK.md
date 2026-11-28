@@ -106,6 +106,8 @@ Security after signing in.
 
 Tunnel mode runs Telegram polling inside `mirana-web` and binds the panel to
 loopback.
+Run `sudo botctl` and choose **1 Web panel access** to see the address,
+certificate command, and SSH tunnel command.
 Obtain the local CA certificate through SSH and trust it in the browser
 profile or workstation certificate store used for administration.
 
@@ -183,8 +185,9 @@ For numeric file menus, place move archives and update bundles under
 `botctl logs bot` reads the shared web and Telegram logs. `botctl restart bot`
 restarts `mirana-web`, because the two share a process in production.
 
-Run `sudo botctl` in an 80×24 or larger terminal. Use `ssh -t` when invoking
-the menu as a remote command. Type a choice and press Enter. Use 0 to go
+Run `sudo botctl` in an 80×24 or larger terminal. Select
+**2 Management console** for operational settings and administrator accounts.
+Use `ssh -t` when invoking the menu as a remote command. Type a choice and press Enter. Use 0 to go
 back, 8 and 9 for pages, and 1 or 2 to confirm or decline a change. Enter by
 itself selects the displayed default. Esc goes back from a text field.
 Mutations write to the application audit trail. The private web panel
@@ -212,14 +215,15 @@ Persian or English bot message. The confirmation shows the proposed change.
 
 1. Open **Administrators** in the web panel and set the administrator's
    numeric Telegram ID.
-2. Open **Account Security → Telegram management → Create sign-in code** and
+2. Open **Telegram administration → Create sign-in code** in web navigation and
    complete the identity check.
 3. Paste the displayed `/admin CODE` command into the bot's private chat
-   within three minutes. Use `/admin` to reopen the active panel.
-4. Choose **End access** in Telegram or **Revoke access** in Account Security
+   within three minutes. Use **Manage the bot** in the owner's private menu
+   or `/admin` to reopen the active panel.
+4. Choose **End access** in Telegram or **Revoke access** in the web panel
    to close the session. Signing out of its issuing web session also revokes it.
 
-Under **Bot settings** choose the language, display currency, payment window
+Under **Settings and system → Bot settings** choose the language, display currency, payment window
 or reminder thresholds and confirm the proposed value. Payment window and
 maintenance changes require recent identity verification.
 

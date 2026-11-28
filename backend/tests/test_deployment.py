@@ -10,6 +10,7 @@ from argparse import Namespace
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from deploy import host
@@ -202,3 +203,21 @@ def test_host_can_stop_both_container_layouts(
     assert ("--profile" in commands[0]) is legacy
     assert ("bot" in commands[0]) is legacy
     assert stack.service_name("bot") == ("bot" if legacy else "web")
+
+
+def test_host_web_access_opens_without_loading_container_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stack = host.Stack(tmp_path, "0.5.4", host.new_env("test", ""))
+    tty = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(host, "sys", SimpleNamespace(stdin=tty, stdout=tty))
+    monkeypatch.setattr(host, "active", lambda _: stack)
+    monkeypatch.setattr(host.subprocess, "run", lambda *args, **kw: pytest.fail("Opened Docker"))
+    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.5 48709 93.184.216.34 2205")
+    monkeypatch.setenv("SUDO_USER", "operator")
+    answers = iter(("1", "0", "0"))
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    host.delegate(stack, [])
+    output = capsys.readouterr().out
+    assert "https://localhost:8443" in output
+    assert "ssh -p 2205 -N -L 8443:127.0.0.1:8443 operator@93.184.216.34" in output

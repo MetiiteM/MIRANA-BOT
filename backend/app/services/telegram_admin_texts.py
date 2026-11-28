@@ -1,4 +1,8 @@
 TEXTS = {
+    "ta_owner_entry": {"fa": "🛠 مدیریت ربات", "en": "🛠 Manage the bot"},
+    "ta_group_sales": {"fa": "کاربران و فروش", "en": "Customers and sales"},
+    "ta_group_bot": {"fa": "ربات و محتوا", "en": "Bot and content"},
+    "ta_group_system": {"fa": "تنظیمات و سیستم", "en": "Settings and system"},
     "ta_settings": {"fa": "⚙️ تنظیمات ربات", "en": "⚙️ Bot settings"},
     "ta_default_language": {"fa": "زبان پیش‌فرض کاربران", "en": "Default customer language"},
     "ta_currency": {"fa": "واحد نمایش مبلغ", "en": "Display currency"},
@@ -22,10 +26,9 @@ TEXTS = {
     },
     "ta_open": {"fa": "باز کردن در پیوی", "en": "Open private chat"},
     "ta_locked": {
-        "fa": "از «امنیت حساب ← مدیریت در تلگرام» در پنل وب، کد یک‌بارمصرف بگیرید "
+        "fa": "از «مدیریت در تلگرام» در منوی پنل وب، کد یک‌بارمصرف بگیرید "
         "و دستور آن را اینجا بفرستید.",
-        "en": "In the web panel, open Account security → Telegram management "
-        "and send the one-time command here.",
+        "en": "In the web panel, open Telegram administration and send the one-time command here.",
     },
     "ta_invalid": {
         "fa": "کد معتبر نیست یا مهلت آن گذشته است. از بخش امنیت پنل وب کد تازه بگیرید.",

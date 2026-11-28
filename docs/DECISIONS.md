@@ -43,6 +43,10 @@
 
 ## Phase 11 packaging
 
+- The hosted terminal opens a small host-side menu so web access, domain
+  setup, and status can be reached without starting the container CLI.
+- The linked owner shortcut enters the existing Telegram authorization flow.
+  A linked identity alone grants no management permissions.
 - Polling installations run the Telegram dispatcher in the web service. Both
   Telegram modes share the web process and database session factory, while
   PostgreSQL, Caddy, and the job worker each keep their own container.

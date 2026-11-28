@@ -148,8 +148,10 @@ summary { min-block-size: 44px; padding-block: 9px; }
 .sidebar .brand-mark { background: #bbe8cb; color: #163e31; }
 .sidebar .brand small { color: var(--rail-muted); }
 .navigation { display: grid; gap: 12px; }
-.navigation h2 { padding: 6px 10px 3px; color: var(--rail-muted); font-weight: 630; font-size: .75rem; }
-.nav-group { display: grid; gap: 2px; }
+.navigation summary { padding: 10px; cursor: pointer; color: var(--rail-muted); font-weight: 630; font-size: .85rem; min-height: 44px; }
+.navigation summary:focus-visible { outline-color: #b3e9c3; }
+.nav-group > div { display: grid; gap: 2px; }
+.nav-group:not([open]) > div { display: none; }
 .navigation a {
   position: relative; display: flex; align-items: center; min-height: 44px; gap: 10px;
   padding: 6px 11px; color: var(--rail-text); font-weight: 550; font-size: .87rem;

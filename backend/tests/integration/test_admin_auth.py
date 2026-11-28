@@ -1000,6 +1000,13 @@ async def test_telegram_admin_login_confirmation_and_revocation(
 
     path = BASE + "/auth/telegram"
     assert (await case.client.get(path)).status_code == 401
+    await feed(runtime, command_payload(70, "/start"))
+    markup = stub.sends[-1].reply_markup
+    assert markup and any(
+        button.url == "https://t.me/example_mirana_bot?start=manage"
+        for row in markup.inline_keyboard
+        for button in row
+    )
     await feed(runtime, command_payload(1, "/admin"))
     assert stub.sends[-1].reply_markup is None
     session = await case.login()
@@ -1027,6 +1034,15 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     foreign["message"]["from"] = {**foreign["message"]["from"], "id": synthetic_id + 1}
     await feed(runtime, foreign)
     assert stub.sends[-1].reply_markup is None
+    foreign["update_id"] = 71
+    foreign["message"]["text"] = "/start"
+    await feed(runtime, foreign)
+    markup = stub.sends[-1].reply_markup
+    assert markup and all(
+        button.url != "https://t.me/example_mirana_bot?start=manage"
+        for row in markup.inline_keyboard
+        for button in row
+    )
     await feed(runtime, command_payload(4, f"/admin {code}"))
     home = stub.sends[-1]
     assert home.protect_content is True and code not in home.text
@@ -1039,8 +1055,10 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         target = data or callback_for(stub.screens[-1], label)
         await feed(runtime, callback_payload(next(turns), target, photo=photo))
 
-    go_plans = callback_for(home, "پلن‌ها")
-    await choose("", data=callback_for(home, "⚙️ تنظیمات ربات"))
+    await choose("", data=callback_for(home, "ربات و محتوا"))
+    go_plans = callback_for(stub.screens[-1], "پلن‌ها")
+    await choose("", data=callback_for(home, "تنظیمات و سیستم"))
+    await choose("⚙️ تنظیمات ربات")
     await choose("واحد نمایش مبلغ")
     await choose("ریال")
     await choose("تأیید و اعمال")
@@ -1054,6 +1072,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     await choose("", data=obsolete)
     async with sessions() as db:
         assert (await db.get_one(Plan, plan_id)).enabled
+    await choose("ربات و محتوا")
     await choose("پلن‌ها")
     await choose("Synthetic plan · فعال")
     await choose("غیرفعال‌کردن")
@@ -1074,12 +1093,14 @@ async def test_telegram_admin_login_confirmation_and_revocation(
             == 1
         )
 
+    await choose("ربات و محتوا")
     await choose("متن‌های ربات")
     await choose("خوشامدگویی · فارسی")
     await choose("ویرایش متن")
     await feed(runtime, command_payload(next(turns), "/admin_text <hello>"))
     assert "&lt;hello&gt;" in stub.screens[-1].text
     await choose("تأیید و اعمال")
+    await choose("کاربران و فروش")
     await choose("رسیدهای در انتظار")
     await choose(f"#{payment_id} · 500,001 ریال")
     await choose("مشاهدهٔ تصویر رسید")
@@ -1093,6 +1114,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 1
 
     await feed(runtime, command_payload(next(turns), "/admin"))
+    await choose("تنظیمات و سیستم")
     await choose("⚙️ تنظیمات ربات")
     await choose("حالت نگهداری")
     await choose("فعال‌کردن")

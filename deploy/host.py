@@ -880,9 +880,27 @@ def manage_domain(stack: Stack, args: argparse.Namespace) -> None:
     if args.action == "status":
         print(stack.origin)
         if not stack.domain:
-            print(
-                "Forward TCP 8443 over SSH and trust the local CA from botctl domain certificate."
-            )
+            connection = os.environ.get("SSH_CONNECTION", "").split()
+            address, port = "SERVER_IP", ""
+            user = os.environ.get("SUDO_USER", "root")
+            if not re.fullmatch(r"[a-zA-Z0-9_.-]+", user):
+                user = "root"
+            if len(connection) == 4:
+                try:
+                    server_ip = ipaddress.ip_address(connection[2])
+                    if server_ip.is_global:
+                        address = str(server_ip)
+                    if connection[3].isdigit() and 1 <= int(connection[3]) <= 65535:
+                        port = f"-p {int(connection[3])} " if connection[3] != "22" else ""
+                except ValueError:
+                    pass
+            certificate = "botctl domain certificate"
+            if user != "root":
+                certificate = f"sudo {certificate}"
+            print("On your computer, download and trust the local CA:")
+            print(f"ssh {port}{user}@{address} '{certificate}' > mirana-local-ca.crt")
+            print("Keep this SSH tunnel open, then open the URL above:")
+            print(f"ssh {port}-N -L 8443:127.0.0.1:8443 {user}@{address}")
         return
     if args.action == "certificate":
         if stack.domain:
@@ -965,7 +983,7 @@ def command(stack: Stack, args: argparse.Namespace) -> None:
         rollback(stack)
 
 
-def choose(title: str, choices: list[str]) -> int | None:
+def choose(title: str, choices: list[str], *, exit_label: str = "Back") -> int | None:
     page = 0
     while True:
         start = page * 7
@@ -979,7 +997,7 @@ def choose(title: str, choices: list[str]) -> int | None:
             print("8) Previous page")
         if start + 7 < len(choices):
             print("9) Next page")
-        answer = input("0) Back [0]: ").strip()
+        answer = input(f"0) {exit_label} [0]: ").strip()
         if answer in ("", "0"):
             return None
         if answer == "8" and page:
@@ -1075,19 +1093,31 @@ def delegate(stack: Stack, argv: list[str]) -> None:
         raise OperationError("An interactive SSH terminal is required. Try ssh -t.")
     while True:
         stack = active(stack.root)
-        invocation = stack.arguments("exec", "-e", "MIRANA_HOST_PANEL=1", "web", "botctl")
-        code = subprocess.run(invocation, env=stack.environment(), check=False).returncode
-        if code == 0:
+        print(f"Mirana {stack.release} · {stack.origin}")
+        selected = choose(
+            "Server",
+            ["Web panel access", "Management console", "Container status", "Domain and TLS"],
+            exit_label="Exit",
+        )
+        if selected is None:
             return
         try:
-            display = host_menu(stack, code)
+            if selected == 0:
+                manage_domain(stack, argparse.Namespace(action="status"))
+                display = True
+            elif selected == 1:
+                invocation = stack.arguments("exec", "-e", "MIRANA_HOST_PANEL=1", "web", "botctl")
+                code = subprocess.run(invocation, env=stack.environment(), check=False).returncode
+                display = code != 0 and host_menu(stack, code)
+            else:
+                display = host_menu(stack, 20 if selected == 2 else 31)
         except KeyboardInterrupt:
             display = True
         except OperationError as error:
             print(f"Mirana: {error}", file=sys.stderr)
             display = True
         if display:
-            input("0) Return to the terminal panel [0]: ")
+            input("0) Back to server menu [0]: ")
 
 
 def main(argv: list[str] | None = None) -> int:

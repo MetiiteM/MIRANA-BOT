@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.bot.callbacks import CallbackKind, CallbackSigner
 from app.core.config import Settings
 from app.core.security import SecretBox
-from app.services import defaults
+from app.services import defaults, telegram_admin
 from app.services.bot_content import Audience, MenuItem, MenuTree, TextCatalog, clip_text, load_menu
 from app.services.bot_users import BotUser
 from app.services.settings import SettingsStore
@@ -252,6 +252,18 @@ class BotViews:
                 rows.append(buttons)
         if node.parent_id is not None:
             rows.append(await self.back_button(message, ctx, node.parent_id))
+        elif message.bot is not None:
+            async with self.sessions() as session:
+                owner = await telegram_admin.has_linked_owner(session, ctx.user.telegram_id)
+            if owner and (username := (await message.bot.me()).username):
+                label = await self.texts.render("ta_owner_entry", ctx.user.language, html=False)
+                rows.append(
+                    [
+                        InlineKeyboardButton(
+                            text=clip_text(label, 64), url=f"https://t.me/{username}?start=manage"
+                        )
+                    ]
+                )
         if welcome:
             await self.send(message, ctx, "welcome", {"name": ctx.user.name}, rows)
         elif node.parent_id is None or not node.label(ctx.user.language):

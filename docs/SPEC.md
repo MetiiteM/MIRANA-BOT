@@ -411,16 +411,24 @@ Two layers, one binary:
   - **Backups & updates:** backup now, list/restore, export/import, update from bundle, rollback.
   - **Settings & admins:** maintenance on/off, domain, tokens, create admin, reset password/2FA, revoke sessions. **Bot content and plans** toggles plan and menu availability and edits the Persian or English welcome, rules, guide, connection guide, and maintenance messages.
 - `botctl` is also the **break-glass path**: shell access to the server is the trust boundary, so lost password/2FA is recoverable here without weakening the web login.
+- On a deployed host, the initial `botctl` screen shows the panel address
+  and offers web access, domain setup, status, and the full management
+  console. Viewing connection instructions uses the host CLI directly.
 - Every mutating command writes the same audit log as the web panel.
 
 ### Private Telegram management
 
-Link a numeric Telegram ID to the administrator account. From web Account
-Security, confirm identity and issue an `/admin CODE` command. The code
+Link a numeric Telegram ID to the administrator account. From **Telegram
+administration** in the web navigation, confirm identity and issue an
+`/admin CODE` command. The code
 expires within three minutes and is consumed once, in the linked account's
 private chat with the configured bot. `/admin` reopens the menu while access
 is active. Access expires within 30 minutes and follows the issuing web
 session. It can also be ended from either interface.
+
+Linked active owners see a management shortcut in their private customer
+menu. It opens the same authenticated console. The console groups authorized
+actions under Customers and sales, Bot and content, and Settings and system.
 
 The menu checks current role permissions for each operation. It covers
 overview counts, plans, customer menu visibility, the five bilingual bot
