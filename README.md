@@ -11,7 +11,7 @@ plans, payments, and connections to 3x-ui panels.
 - Accept card-to-card transfers with receipt review, and manage customer wallets.
 - Manage plans, orders, customers, support tickets, and bot menus from the web
   dashboard.
-- Monitor panel health and manage encrypted backups with `botctl`.
+- Monitor panel health and manage encrypted backups with `miranabot`.
 
 ## Quick start
 
@@ -23,7 +23,7 @@ for the Linux user running the command.
 Paste this single command into an interactive Bash session on the server.
 
 ```bash
-git clone -b v0.5.4 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
+git clone -b v0.5.5 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer checks the host, sets up Docker Compose as needed, and installs
@@ -33,6 +33,8 @@ owner enrollment using the printed one-time code and shows service status.
 Once signed in, add a 3x-ui panel, configure a location, and publish a plan.
 Release tags include a compiled web panel. Firewall rules are managed by the
 host operator.
+
+Run `miranabot` for the terminal menu and `miranabot status` for service status.
 
 Mirana runs four containers: `mirana-web`, `mirana-worker`, `mirana-db`, and
 `mirana-proxy`. The web service handles Telegram updates in both domain and

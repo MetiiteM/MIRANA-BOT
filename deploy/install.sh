@@ -142,9 +142,9 @@ docker compose version > /dev/null
 python3 "$stage/deploy/host.py" apply --source "$stage" "$@"
 if $setup; then
     if [[ -f /opt/mirana/enrollment.json ]]; then
-        /usr/local/bin/botctl admin enroll
+        /usr/local/bin/miranabot admin enroll
     fi
-    /usr/local/bin/botctl status
+    /usr/local/bin/miranabot status
 fi
 exit 0
 # __MIRANA_ARCHIVE__

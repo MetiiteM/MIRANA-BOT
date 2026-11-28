@@ -37,9 +37,9 @@ connects directly by default and uses `TELEGRAM_PROXY_URL` only when configured.
 
 ```text
 python scripts/doctor.py
-botctl migrate
-botctl seed
-botctl telegram-test
+miranabot migrate
+miranabot seed
+miranabot telegram-test
 python -m app.main
 ```
 
@@ -65,8 +65,8 @@ Each test creates and removes a temporary schema in that database. The check
 script runs Ruff, strict mypy, pytest, frontend lint and unit tests, and
 dependency audits. The audits need network access.
 
-`botctl config get LOG_LEVEL` shows a non-secret setting. `botctl config get
-TELEGRAM_BOT_TOKEN` reports whether the token is set. `botctl config set
+`miranabot config get LOG_LEVEL` shows a non-secret setting. `miranabot config get
+TELEGRAM_BOT_TOKEN` reports whether the token is set. `miranabot config set
 TELEGRAM_BOT_TOKEN` prompts without echo and writes to `.env`. Start a new API
 or worker process to load changes. Set a Fernet key as `APP_ENCRYPTION_KEY`
 before storing encrypted credentials. Keep that key with the environment's
@@ -84,8 +84,8 @@ In `.env`, set the development bot's `TELEGRAM_BOT_TOKEN` and the existing
 `APP_ENCRYPTION_KEY`. Start polling from the project root:
 
 ```text
-botctl migrate
-botctl seed
+miranabot migrate
+miranabot seed
 python -m app.bot
 ```
 
@@ -109,17 +109,17 @@ In the local `.env`, set `APP_ENVIRONMENT=development` and
 
 ```text
 python -m pip install -e ".[dev]"
-botctl migrate
-botctl seed
-botctl panel add Staging --staging
-botctl panel inbounds Staging
-botctl dev seed-catalog Staging <inbound-id>
+miranabot migrate
+miranabot seed
+miranabot panel add Staging --staging
+miranabot panel inbounds Staging
+miranabot dev seed-catalog Staging <inbound-id>
 ```
 
 Supply the subscription base URL when registering the staging panel. Start
 `python -m app.bot` and `python -m app.jobs.worker` in separate terminals. In
 the bot, choose **Buy subscription**, select the demo plan and location, then
-run `botctl dev mark-paid <order-id>` using the order number shown in Telegram.
+run `miranabot dev mark-paid <order-id>` using the order number shown in Telegram.
 The worker provisions the service and delivers the link, QR and connection
 guide. The same command can simulate payment for a renewal, traffic addition
 or duration addition from **My services**.
@@ -133,17 +133,17 @@ to receive dead-letter alerts. Both settings are in the database.
 
 ## Test card transfers and the wallet
 
-Install the updated Python dependencies, run `botctl migrate` and
-`botctl seed`, and use the development bot with an isolated panel. For a fresh
-database, `botctl payments setup` enrolls the owner with a password, an
-authenticator and a private Telegram ID. Use `botctl payments bind-reviewer
+Install the updated Python dependencies, run `miranabot migrate` and
+`miranabot seed`, and use the development bot with an isolated panel. For a fresh
+database, `miranabot payments setup` enrolls the owner with a password, an
+authenticator and a private Telegram ID. Use `miranabot payments bind-reviewer
 <admin-id> <telegram-id>` for an existing admin. The bound administrator needs
 the `payments.review` permission and must start the bot in private chat.
 
-Run `botctl cards add --daily-limit <rials>` to configure a destination card.
+Run `miranabot cards add --daily-limit <rials>` to configure a destination card.
 The command prompts for the card number and fresh administrator credentials.
-`botctl cards list` shows masked card numbers and IDs. Use
-`botctl cards set-active <card-id>` to change availability for new payments.
+`miranabot cards list` shows masked card numbers and IDs. Use
+`miranabot cards set-active <card-id>` to change availability for new payments.
 
 Start `python -m app.bot` and `python -m app.jobs.worker` in separate terminals.
 As a customer, select **Card transfer** from an order quote or **Top up wallet**
@@ -169,9 +169,9 @@ processes new receipt uploads using the local Tesseract executable.
 
 The default mode is assisted review. Use `/reviews` in the reviewer's private
 chat to see amounts, masked card evidence and risk reasons.
-`botctl payments review-mode` selects manual, assisted or eligible automatic
-approval. `botctl payments risk-policy` displays the current limits.
-`botctl payments risk-policy ./policy.json` applies a complete policy with
+`miranabot payments review-mode` selects manual, assisted or eligible automatic
+approval. `miranabot payments risk-policy` displays the current limits.
+`miranabot payments risk-policy ./policy.json` applies a complete policy with
 defaults for omitted fields. Both mutations require administrator
 authentication. The automatic approval limit starts at zero Rial.
 
@@ -212,7 +212,7 @@ npm --prefix web run build
 
 On the development host, open `http://localhost:<API_PORT>/` directly in your
 browser. The default port is `8000`. The address used for sign-in must match
-`ADMIN_ORIGIN` when configured. Use `botctl create-owner` if you need to create
+`ADMIN_ORIGIN` when configured. Use `miranabot create-owner` if you need to create
 the first owner. Choose a password of 12–128 characters. On the localhost
 development panel, sign in with that username and password and turn on
 two-step verification later from **امنیت حساب** if desired. Scan the setup QR
@@ -294,8 +294,8 @@ and removes its temporary databases.
 
 ## Admin API
 
-Run `botctl migrate` and `botctl seed`. Create the first owner with
-`botctl create-owner`. An owner created by `botctl payments setup` can also
+Run `miranabot migrate` and `miranabot seed`. Create the first owner with
+`miranabot create-owner`. An owner created by `miranabot payments setup` can also
 sign in using the enrolled credentials. Start the API with `python -m app.main`.
 
 The private API is under `/api/admin`. Use `http://localhost:<API_PORT>` as

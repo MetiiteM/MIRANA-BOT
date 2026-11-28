@@ -27,7 +27,7 @@ Read `docs/SPEC.md` (what and why) and `docs/ROADMAP.md` (order of work) before 
 - HTTP client: `httpx`
 - Auth: `argon2-cffi`, `pyotp` (TOTP), `webauthn` (passkeys)
 - Image/OCR: Pillow, OpenCV (headless), Tesseract (`fas`+`eng`) behind an `OcrProvider` interface
-- CLI/TUI: `typer` + `rich` + `textual` for the `botctl` terminal tool (also the admin recovery path)
+- CLI/TUI: `typer` + `rich` + `textual` for the `miranabot` terminal tool (also the admin recovery path)
 - Web UI: **React + Vite + TypeScript**, TanStack Query, Tailwind, shadcn/ui, RTL-first, self-hosted fonts (Vazirmatn). No external CDNs at runtime.
 
 ## 4. Repo layout
@@ -45,7 +45,7 @@ backend/
     bot/         dispatcher, handlers, middlewares, menu_engine, texts
     api/         routers, deps, auth
     jobs/        queue, workers, schedules
-    cli/         `botctl`: Typer commands + Textual terminal panel (see SPEC 16b)
+    cli/         `miranabot`: Typer commands + Textual terminal panel (see SPEC 16b)
   migrations/
   tests/
 web/             React app
@@ -63,7 +63,7 @@ scripts/         cross-platform Python dev scripts (check.py, build_bundle.py, d
 - Migrations: every schema change = a reviewed Alembic migration. Never edit applied migrations.
 - Logging: structured JSON logs, correlation id per update/request, **never log secrets, tokens, card numbers in full, receipt images, or passwords**.
 
-### Terminal UI rules (`botctl`)
+### Terminal UI rules (`miranabot`)
 - The terminal panel is **fully numeric**: every screen is a numbered list; the user presses a number to choose. `0` = back/exit. Yes/no confirmations use `1` = yes, `2` = no (destructive actions default to no).
 - Long lists paginate with 7 items per page: `8` = previous page, `9` = next page.
 - **Typing is the last resort.** Only ask for typed text when no choice list is possible (domain, bot token, a new name, a search term, an amount). Everything else is chosen from lists (plans, users from recent/search results, panels, cards, reasons, durations via presets such as 1) 30 days 2) 60 days ...). Offer sensible defaults accepted with Enter. Numbers typed are digits only.

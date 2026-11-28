@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Linux host entry point installed as botctl. Uses only the system Python."""
+"""Linux host entry point for miranabot. Uses only the system Python."""
 
 import argparse
 import base64
@@ -29,6 +29,7 @@ from typing import Any, BinaryIO
 
 ROOT = Path("/opt/mirana")
 ENTRY = Path("/usr/local/bin/botctl")
+COMMAND_ENTRY = Path("/usr/local/bin/miranabot")
 RECOVERY_UNIT = Path("/etc/systemd/system/mirana-recovery.service")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 TOKEN = re.compile(r"[0-9]{5,16}:[A-Za-z0-9_-]{25,}")
@@ -51,6 +52,7 @@ REQUIRED_KEYS = {
 }
 OPTIONAL_KEYS = {*CONFIG_KEYS, "ADMIN_IP_ALLOWLIST"} - REQUIRED_KEYS
 PG_MAINTENANCE = "mirana_maintenance"
+PG_VOLUME = "mirana_postgres"
 LOCAL_ORIGIN = "https://localhost:8443"
 
 
@@ -376,6 +378,26 @@ class Stack:
     ) -> bytes:
         return self.run("exec", "-T", "postgres", *args, stdin=stdin, stdout=stdout)
 
+    def prepare_database(self) -> None:
+        self.run("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "postgres")
+        for user, variable in (
+            ("mirana", "POSTGRES_APP_PASSWORD"),
+            (PG_MAINTENANCE, "POSTGRES_PASSWORD"),
+        ):
+            try:
+                self.pg(
+                    "sh",
+                    "-c",
+                    f'PGCONNECT_TIMEOUT=5 PGPASSWORD="${variable}" exec psql -X -w -h postgres '
+                    f'-U {user} -d mirana -c "SELECT 1" >/dev/null',
+                )
+            except OperationError:
+                raise OperationError(
+                    f"Could not sign in to PostgreSQL as {user}. If this server has an existing "
+                    "Mirana database, restore the original /opt/mirana/.env or recover its "
+                    "credentials before retrying."
+                ) from None
+
     def migrate(self) -> None:
         self.app("botctl", "migrate")
         self.app("botctl", "seed")
@@ -523,8 +545,16 @@ def replace_database(stack: Stack, dump: Path) -> None:
 
 
 def active(root: Path) -> Stack:
-    release = (root / "active").read_text(encoding="ascii").strip()
-    return Stack(root, release, parse_env((root / ".env").read_text(encoding="utf-8")))
+    marker, env = root / "active", root / ".env"
+    if not marker.is_file():
+        raise OperationError(
+            "Setup has not finished. From the existing Git checkout run "
+            "bash deploy/install.sh --setup, or rerun the installer bundle."
+        )
+    if not env.is_file():
+        raise OperationError("Restore the original /opt/mirana/.env before starting Mirana.")
+    release = marker.read_text(encoding="ascii").strip()
+    return Stack(root, release, parse_env(env.read_text(encoding="utf-8")))
 
 
 def mark_active(stack: Stack) -> None:
@@ -604,12 +634,21 @@ def journal_snapshot(current: Stack, attempted: Stack) -> Path:
     return archive
 
 
+def install_launcher(source: Path) -> None:
+    write(ENTRY, source.read_bytes(), 0o755)
+    launcher = (
+        "#!/usr/bin/env python3\nfrom runpy import run_path\n"
+        f"run_path({str(ENTRY)!r}, run_name='__main__')\n"
+    )
+    write(COMMAND_ENTRY, launcher.encode("utf-8"), 0o755)
+
+
 def install_entry(stack: Stack) -> None:
-    write(ENTRY, (stack.path / "deploy/host.py").read_bytes(), 0o755)
+    install_launcher(stack.path / "deploy/host.py")
     unit = (
         "[Unit]\nDescription=Recover an interrupted Mirana deployment\n"
         "After=docker.service\nRequires=docker.service\n"
-        "[Service]\nType=oneshot\nExecStart=/usr/local/bin/botctl _recover\n"
+        "[Service]\nType=oneshot\nExecStart=/usr/local/bin/miranabot _recover\n"
         "[Install]\nWantedBy=multi-user.target\n"
     )
     write(RECOVERY_UNIT, unit.encode(), 0o644)
@@ -626,7 +665,9 @@ def issue_enrollment(stack: Stack) -> None:
     write_json(
         marker, {"digest": hashlib.sha256(code.encode()).hexdigest(), "expires": time.time() + 900}
     )
-    print("Run sudo botctl admin enroll within 15 minutes. Enter this one-time code when prompted.")
+    print(
+        "Run sudo miranabot admin enroll within 15 minutes. Enter this one-time code when prompted."
+    )
     print(code)
 
 
@@ -636,7 +677,7 @@ def enroll(stack: Stack) -> None:
         marker.unlink(missing_ok=True)
         raise OperationError("An administrator is already enrolled.")
     if not marker.is_file():
-        raise OperationError("Create a new setup code with botctl admin enrollment-code.")
+        raise OperationError("Create a new setup code with miranabot admin enrollment-code.")
     record = read_json(marker)
     supplied = getpass.getpass("One-time enrollment code: ")
     digest = hashlib.sha256(supplied.encode()).hexdigest()
@@ -660,12 +701,14 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
     release = (source / "VERSION").read_text(encoding="ascii").strip()
     version_of(release)
     old = active(root) if (root / "active").is_file() else None
+    if old is None:
+        install_launcher(source / "deploy/host.py")
     if old is not None:
         if version_of(release) < version_of(old.release):
-            raise OperationError("Use botctl rollback for an older release.")
+            raise OperationError("Use miranabot rollback for an older release.")
         if args.domain is not None or args.bot_token is not None:
             raise OperationError(
-                "Use botctl domain or config to change settings after installation."
+                "Use miranabot domain or config to change settings after installation."
             )
         if release == old.release:
             old.start()
@@ -682,6 +725,25 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
         if supplied:
             values["TELEGRAM_BOT_TOKEN"] = option_token(supplied, args.non_interactive)
     else:
+        volumes = checked(
+            [
+                "docker",
+                "--context",
+                "default",
+                "volume",
+                "ls",
+                "--filter",
+                f"name={PG_VOLUME}",
+                "--format",
+                "{{.Name}}",
+            ],
+            capture=True,
+        )
+        if PG_VOLUME.encode("ascii") in volumes.splitlines():
+            raise OperationError(
+                "Found the existing Mirana PostgreSQL volume. Restore the original "
+                "/opt/mirana/.env before retrying setup."
+            )
         values = new_env(option_token(args.bot_token, args.non_interactive), choose_domain(args))
     stack = Stack(root, release, values)
     if stack.domain:
@@ -691,9 +753,9 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
             source, stack.path, ignore=shutil.ignore_patterns("source.tar.gz", "docker.asc")
         )
     save_env(stack)
+    (old or stack).prepare_database()
     stack.run("build", "web")
     stack.run("build", "caddy")
-    (old or stack).run("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "postgres")
     archive = None
     try:
         if old is not None:
@@ -719,7 +781,7 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
     issue_enrollment(stack)
     print(f"Mirana {release} is running at {stack.origin}.")
     if not stack.domain:
-        print("Reach the localhost panel over SSH. See botctl domain status for the address.")
+        print("Reach the localhost panel over SSH. See miranabot domain status for the address.")
 
 
 def change_configuration(before: Stack, values: dict[str, str], action: str) -> Stack:
@@ -843,7 +905,7 @@ def preflight(args: argparse.Namespace) -> None:
 
 
 def operator_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="botctl", description=__doc__)
+    parser = argparse.ArgumentParser(prog="miranabot", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "backup", "rollback", "stop", "start", "_recover"):
         sub.add_parser(name)
@@ -894,7 +956,7 @@ def manage_domain(stack: Stack, args: argparse.Namespace) -> None:
                         port = f"-p {int(connection[3])} " if connection[3] != "22" else ""
                 except ValueError:
                     pass
-            certificate = "botctl domain certificate"
+            certificate = "miranabot domain certificate"
             if user != "root":
                 certificate = f"sudo {certificate}"
             print("On your computer, download and trust the local CA:")
@@ -908,7 +970,7 @@ def manage_domain(stack: Stack, args: argparse.Namespace) -> None:
         sys.stdout.buffer.write(stack.ca())
         return
     if args.action == "set" and not args.domain:
-        raise OperationError("Enter the domain as botctl domain set example.com.")
+        raise OperationError("Enter the domain as miranabot domain set example.com.")
     name = domain_name(args.domain) if args.action == "set" else ""
     if name == stack.domain:
         print(stack.origin)
@@ -1127,7 +1189,7 @@ def main(argv: list[str] | None = None) -> int:
             preflight(installer_parser().parse_args(argv[1:]))
             return 0
         if os.geteuid() != 0:
-            raise OperationError("Run the deployed botctl with sudo.")
+            raise OperationError("Run miranabot with sudo.")
         os.umask(0o077)
         if argv[:1] == ["apply"]:
             args = installer_parser().parse_args(argv[1:])
@@ -1139,7 +1201,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if argv[:1] in (["--help"], ["-h"]):
             operator_parser().print_help()
-            print("Run botctl without arguments for the terminal panel.")
+            print("Run miranabot without arguments for the terminal panel.")
             print("Other commands: doctor, maintenance, admin, panel, payments, users, jobs.")
             return 0
         if argv[:1] == ["update"]:

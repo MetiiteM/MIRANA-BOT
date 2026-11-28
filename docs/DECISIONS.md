@@ -1,5 +1,13 @@
 # Decisions
 
+## Deployment recovery in 0.5.5
+
+- Keep the existing CLI entry point available so scripts and release rollback
+  work after introducing `miranabot`.
+- Check both PostgreSQL credentials over the Compose network before building
+  images. Require the existing configuration if the database volume survives
+  an interrupted or manually removed installation.
+
 ## Linking existing subscriptions
 
 - Search configured 3x-ui panels through their recorded inbound list

@@ -672,7 +672,7 @@ class TerminalPanel(App[int]):
 
     async def host_action(self, code: int) -> None:
         if not self.hosted:
-            self.redraw("This operation is available from botctl on the Linux installation.")
+            self.redraw("This operation is available from miranabot on the Linux installation.")
             return
         self.exit(code)
 

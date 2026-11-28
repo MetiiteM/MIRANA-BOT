@@ -65,6 +65,9 @@ directly as root or uses `sudo` to install and start Mirana.
 If cloning succeeded and setup was interrupted, resume with
 `bash MIRANA-BOT/deploy/install.sh --setup` from the same directory. The installer
 resumes an existing deployment and opens enrollment if the owner is pending.
+If setup reports a PostgreSQL sign-in failure for an existing database, restore
+the original `/opt/mirana/.env` before retrying. It contains the credentials
+and encryption key used by that installation.
 
 ## Install on Ubuntu from a bundle
 
@@ -73,9 +76,9 @@ or 26.10. Allow at least 1 GiB of RAM plus swap and 3 GiB of free disk.
 Run these commands beside the transferred bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.5.4.run.sha256
-bash mirana-0.5.4.run --verify
-sudo bash mirana-0.5.4.run
+sha256sum --check mirana-0.5.5.run.sha256
+bash mirana-0.5.5.run --verify
+sudo bash mirana-0.5.5.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public
@@ -93,12 +96,12 @@ For bundle installs or to resume a canceled setup, run the commands below.
 Use the printed enrollment code within 15 minutes.
 
 ```bash
-sudo botctl admin enroll
-sudo botctl status
+sudo miranabot admin enroll
+sudo miranabot status
 ```
 
 Choose an owner username and password, then verify an authenticator code.
-`sudo botctl admin enrollment-code` can issue a fresh code while the
+`sudo miranabot admin enrollment-code` can issue a fresh code while the
 database has no administrator. Save web recovery codes from Account
 Security after signing in.
 
@@ -106,13 +109,13 @@ Security after signing in.
 
 Tunnel mode runs Telegram polling inside `mirana-web` and binds the panel to
 loopback.
-Run `sudo botctl` and choose **1 Web panel access** to see the address,
+Run `sudo miranabot` and choose **1 Web panel access** to see the address,
 certificate command, and SSH tunnel command.
 Obtain the local CA certificate through SSH and trust it in the browser
 profile or workstation certificate store used for administration.
 
 ```bash
-ssh YOUR_HOST 'sudo botctl domain certificate' > mirana-local-ca.crt
+ssh YOUR_HOST 'sudo miranabot domain certificate' > mirana-local-ca.crt
 ssh -N -L 8443:127.0.0.1:8443 YOUR_HOST
 ```
 
@@ -123,10 +126,10 @@ apply over the tunnel.
 ### Public domain and Telegram webhook
 
 Point the DNS records to the server and allow inbound TCP 80 and 443 at
-the provider firewall. Run `sudo botctl domain set YOUR_DOMAIN`. Mirana
+the provider firewall. Run `sudo miranabot domain set YOUR_DOMAIN`. Mirana
 checks public DNS, waits for a trusted certificate and its own health
-response, and registers the Telegram webhook. Use `botctl domain status`
-to check the active address or `sudo botctl domain clear` to return to
+response, and registers the Telegram webhook. Use `miranabot domain status`
+to check the active address or `sudo miranabot domain clear` to return to
 loopback TLS and polling.
 
 ## Update and roll back
@@ -143,49 +146,50 @@ and automatic rollback as a bundle update.
 
 Transfer and verify the newer bundle. Run
 `sudo bash mirana-NEW_VERSION.run --non-interactive` or
-`sudo botctl update /path/to/mirana-NEW_VERSION.run`. The installer builds
+`sudo miranabot update /path/to/mirana-NEW_VERSION.run`. The installer builds
 the candidate before pausing application services and making an encrypted
 snapshot. It then migrates, starts the candidate, and checks PostgreSQL,
 the worker, Caddy, and Telegram configuration. A failure after the
 snapshot triggers restoration of the previous release and database.
 An interrupted update with a pending recovery record is also recovered
-at reboot or when the operator next runs `botctl`.
+at reboot or when the operator next runs `miranabot`.
 
-`sudo botctl rollback` restores the last pre-update snapshot. Export newer
+`sudo miranabot rollback` restores the last pre-update snapshot. Export newer
 data you need to retain before confirming the restore.
 
 ## Back up or move to another host
 
-- `sudo botctl backup` creates an encrypted restore point under
-  `/opt/mirana/history`. Use `sudo botctl restore FILE` to restore a
+- `sudo miranabot backup` creates an encrypted restore point under
+  `/opt/mirana/history`. Use `sudo miranabot restore FILE` to restore a
   same-release archive from that installation.
-- `sudo botctl export [FILE]` produces one passphrase-protected archive.
+- `sudo miranabot export [FILE]` produces one passphrase-protected archive.
   It includes PostgreSQL, encrypted receipt images, settings, and the
   environment secrets needed to decrypt existing data. The worker also
   creates nightly database backups with its configured retention policy.
 - Install the same release on the destination in SSH tunnel mode with a
-  separate temporary bot token. When ready to cut over, run `sudo botctl stop` and then
-  `sudo botctl export` on the source. Copy the final export, keep its
-  passphrase separate, and run `sudo botctl import FILE` on the destination.
+  separate temporary bot token. When ready to cut over, run `sudo miranabot stop` and then
+  `sudo miranabot export` on the source. Copy the final export, keep its
+  passphrase separate, and run `sudo miranabot import FILE` on the destination.
   The destination keeps its
   database credentials, local archive key, and domain configuration.
   Import restores the source bot token and application encryption key.
   Set the public domain on the destination after import if needed.
-- Check the destination's `botctl status`, web login, receipt access, and
+- Check the destination's `miranabot status`, web login, receipt access, and
   Telegram delivery before retiring the source. To resume the source,
   clear the domain on the destination if it has a webhook, stop the
-  destination, and run `sudo botctl start` on the source.
+  destination, and run `sudo miranabot start` on the source.
 
 For numeric file menus, place move archives and update bundles under
 `/opt/mirana/transfer` as root.
 
 ## Terminal panel and lost access
 
-`sudo botctl status` lists the four containers and their status.
-`botctl logs bot` reads the shared web and Telegram logs. `botctl restart bot`
+`sudo miranabot status` lists the four containers and their status.
+Existing scripts can still use `botctl`.
+`miranabot logs bot` reads the shared web and Telegram logs. `miranabot restart bot`
 restarts `mirana-web`, because the two share a process in production.
 
-Run `sudo botctl` in an 80×24 or larger terminal. Select
+Run `sudo miranabot` in an 80×24 or larger terminal. Select
 **2 Management console** for operational settings and administrator accounts.
 Use `ssh -t` when invoking the menu as a remote command. Type a choice and press Enter. Use 0 to go
 back, 8 and 9 for pages, and 1 or 2 to confirm or decline a change. Enter by
@@ -197,10 +201,10 @@ If an administrator loses access, use trusted shell access and select the
 account under **Settings and admins**. The corresponding commands are
 
 ```text
-sudo botctl admin list
-sudo botctl admin reset-password ADMIN_ID
-sudo botctl admin reset-2fa ADMIN_ID
-sudo botctl admin revoke-sessions ADMIN_ID
+sudo miranabot admin list
+sudo miranabot admin reset-password ADMIN_ID
+sudo miranabot admin reset-2fa ADMIN_ID
+sudo miranabot admin revoke-sessions ADMIN_ID
 ```
 
 The 2FA reset verifies a new authenticator code before replacing factors.
@@ -232,9 +236,9 @@ to use **Telegram report topics** in Bot Settings for operational reports.
 
 ## Rotate credentials and respond to incidents
 
-- For a Telegram token rotation, switch to polling with `botctl domain clear`
+- For a Telegram token rotation, switch to polling with `miranabot domain clear`
   if needed, revoke the old token in BotFather, and set the replacement with
-  `botctl config set TELEGRAM_BOT_TOKEN`. Re-enable the domain once the
+  `miranabot config set TELEGRAM_BOT_TOKEN`. Re-enable the domain once the
   replacement works.
 - Reset administrator credentials using the recovery procedure above.
   Rotate a VPN panel credential on that panel, then store the replacement
@@ -242,7 +246,7 @@ to use **Telegram report topics** in Bot Settings for operational reports.
 - The application key protects stored panel credentials, receipts, and
   administrator factors. Keep it with encrypted off-host exports. A key
   compromise requires re-encrypting stored data before changing the key.
-- During an outage, use `botctl maintenance on` when purchases should pause.
+- During an outage, use `miranabot maintenance on` when purchases should pause.
   Check service status, logs, jobs, and panel health before deciding on a
   restore or rollback.
 

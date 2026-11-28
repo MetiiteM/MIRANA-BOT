@@ -19,7 +19,7 @@ Status: v1 draft. Source of truth for *what* we build and *why*. Order of work l
 | Users | Mostly Iranian users; bot hosted on a foreign server |
 | Hosts | **Dev:** Windows Server in Iran, native (no Docker). **Prod:** foreign Linux server, Docker Compose. Code is cross-platform. No Redis |
 | Distribution | Private tagged Git checkout for one-command install and update. A self-extracting bundle is available for offline source delivery. |
-| Terminal tool | `botctl` CLI + compact **fully numeric** terminal panel (TUI): choose by number, type only when unavoidable (domain, token, names). Also the break-glass recovery path |
+| Terminal tool | `miranabot` CLI + compact **fully numeric** terminal panel (TUI): choose by number, type only when unavoidable (domain, token, names). Also the break-glass recovery path |
 | Production OS | Ubuntu 22.04, 24.04, and 26.04 LTS, plus Ubuntu 26.10 |
 | Telegram access | Dev host reaches Telegram directly; proxy support stays optional and off by default |
 | Language | Python backend; React/TypeScript web panel |
@@ -27,7 +27,7 @@ Status: v1 draft. Source of truth for *what* we build and *why*. Order of work l
 | Web panel auth | Password + TOTP or Passkey (WebAuthn). The unenrolled localhost development owner can sign in with a password. |
 | Payments | Phase 1: card-to-card with receipt verification. Later: crypto, gateways |
 | Mini App | Later phase, after bot + web panel |
-| Domain/TLS | Added later with one command (`botctl domain set`); Caddy obtains certificates automatically |
+| Domain/TLS | Added later with one command (`miranabot domain set`); Caddy obtains certificates automatically |
 
 ## 3. Non-goals (for now)
 Multi-tenant SaaS, other messengers, Mini App, automatic bank-API reconciliation, mobile app, support for panels other than 3x-ui. They stay in the backlog (section 18), and the architecture must not block them.
@@ -369,37 +369,41 @@ and the installation, recovery, and migration procedures.
 ```
 scp dist/<name>-1.0.0.run root@SERVER:/tmp/ && ssh root@SERVER 'bash /tmp/<name>-1.0.0.run'
 ```
-(or an optional `botctl deploy user@host` helper that does exactly this after confirmation.) The installer is idempotent and:
+(or an optional `miranabot deploy user@host` helper that does exactly this after confirmation.) The installer is idempotent and:
 1. checks Ubuntu version/resources and installs Docker and the Compose plugin if missing. The host operator manages firewall rules;
 2. creates `/opt/<name>` with a private `.env` and named volumes for PostgreSQL, backups, and TLS state. Encrypted receipts travel with the PostgreSQL database.
 3. asks only for what cannot be chosen from a list: bot token and (optionally) domain, using numbered choices for everything else (e.g. `1) set domain now  2) later`); flags `--bot-token`, `--domain`, `--non-interactive` exist for scripting; panel URL/credentials can be added later from the terminal panel or web panel;
 4. builds/starts the stack (web, worker, postgres, caddy), runs migrations, health-checks;
 5. creates the first owner and prints a **one-time setup link/code** to enroll password + TOTP/Passkey;
-6. installs the `botctl` command in PATH and prints a short summary.
+6. installs `miranabot` in PATH, keeps `botctl` as an alias, and prints a short summary.
+
+Before building the application, the installer checks both PostgreSQL roles
+over the Compose network. An existing PostgreSQL volume requires the original
+configuration to preserve database access and the application encryption key.
 
 Without a domain the bot polls and Caddy serves `https://localhost:8443`
 over a loopback binding. Access the panel through SSH using the CA certificate
-from `botctl domain certificate`. For a public domain, `botctl domain set`
+from `miranabot domain certificate`. For a public domain, `miranabot domain set`
 verifies DNS and TLS before registering the Telegram webhook.
 
-**Update:** run the newer `.run` file on the server. It does: backup -> load new version -> migrate -> restart -> health check -> **automatic rollback** if unhealthy. Previous version is kept for `botctl rollback`.
+**Update:** run the newer `.run` file on the server. It does: backup -> load new version -> migrate -> restart -> health check -> **automatic rollback** if unhealthy. Previous version is kept for `miranabot rollback`.
 
-**Move to another server:** `botctl export` creates **one encrypted file** (DB dump, receipts, settings, secrets) protected by a passphrase; on the new server run the installer, then `botctl import file`. Nothing else to copy.
+**Move to another server:** `miranabot export` creates **one encrypted file** (DB dump, receipts, settings, secrets) protected by a passphrase; on the new server run the installer, then `miranabot import file`. Nothing else to copy.
 
 **Dev environment:** native on Windows (Python venv, PostgreSQL, Node). Separate dev bot token, separate staging 3x-ui panel. Never test writes on the live panel. `python scripts/doctor.py` checks the dev setup.
 
 **Hardening:** non-root containers, only Caddy publishes ports, DB not exposed, secrets only in `.env`, security headers, log rotation, automatic nightly backups with retention.
 
-## 16b. Terminal tool: `botctl`
+## 16b. Terminal tool: `miranabot`
 
-`botctl create-owner` prompts for a username and a 12–128-character password
+`miranabot create-owner` prompts for a username and a 12–128-character password
 on localhost development. For hosted use, it also prompts for an optional
-Telegram binding and enrolls TOTP. `botctl payments setup` enrolls TOTP for
+Telegram binding and enrolls TOTP. `miranabot payments setup` enrolls TOTP for
 Telegram receipt review.
 
 Two layers, one binary:
 - **Commands (scriptable):** `status`, `logs [service] [-f]`, `restart [service]`, `update <bundle>`, `rollback`, `backup`, `restore <file>`, `export`, `import`, `domain set|status`, `config set|get` (bot token, proxy, panel), `doctor`, `maintenance on|off`, `admin create|reset-password|reset-2fa|revoke-sessions|list`, `panel add|list|health`, `payments pending|approve|reject`, `users find|block|unblock|credit`, `jobs list|retry`, `deploy`.
-- **Terminal panel (TUI, `botctl` with no arguments): fully numeric.**
+- **Terminal panel (TUI, `miranabot` with no arguments): fully numeric.**
   - Submit a numbered choice with Enter. Use `0` to go back or exit, `1` to confirm, and `2` to decline. Lists paginate by 7. Use `8` for the previous page and `9` for the next page.
   - Typing only when unavoidable (domain, bot token, new name, search term, amount). Everything else is picked from lists or presets (e.g. durations `1) 30d 2) 60d 3) 90d`), with defaults accepted by Enter.
   - Compact 80×24 layout with an inline terminal prompt, a Mirana wordmark on the main menu, and short descriptions beside the main choices. The menu fits plain SSH terminals.
@@ -410,8 +414,8 @@ Two layers, one binary:
   - **Logs:** `1) live all  2) web  3) worker  4) errors only ...`.
   - **Backups & updates:** backup now, list/restore, export/import, update from bundle, rollback.
   - **Settings & admins:** maintenance on/off, domain, tokens, create admin, reset password/2FA, revoke sessions. **Bot content and plans** toggles plan and menu availability and edits the Persian or English welcome, rules, guide, connection guide, and maintenance messages.
-- `botctl` is also the **break-glass path**: shell access to the server is the trust boundary, so lost password/2FA is recoverable here without weakening the web login.
-- On a deployed host, the initial `botctl` screen shows the panel address
+- `miranabot` is also the **break-glass path**: shell access to the server is the trust boundary, so lost password/2FA is recoverable here without weakening the web login.
+- On a deployed host, the initial `miranabot` screen shows the panel address
   and offers web access, domain setup, status, and the full management
   console. Viewing connection instructions uses the host CLI directly.
 - Every mutating command writes the same audit log as the web panel.

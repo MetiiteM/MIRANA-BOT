@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.5.5
 
+- Made `miranabot` the terminal command and kept `botctl` available for
+  existing scripts.
+- Check PostgreSQL credentials before building application images and show how
+  to resume setup when an existing database needs its original configuration.
 - Added a lightweight terminal landing screen with the panel address, a
   copyable SSH tunnel command, and direct access to domain setup.
 - Made Telegram authorization discoverable in web navigation and added a

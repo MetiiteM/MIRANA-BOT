@@ -12,17 +12,17 @@ How to use:
 ---
 
 ## Phase 0: Environment & scaffolding
-**Goal:** a clean, runnable cross-platform skeleton with tooling, config, logging, DB connection, health endpoints and the first `botctl` commands.
+**Goal:** a clean, runnable cross-platform skeleton with tooling, config, logging, DB connection, health endpoints and the first `miranabot` commands.
 **Tasks**
 - `python scripts/doctor.py`: checks Python 3.12+, Node LTS, PostgreSQL, Git, Tesseract (`fas`), and Telegram reachability (with proxy if configured); prints what is missing with install hints. Works on Windows and Linux.
 - Create repo layout from AGENTS.md section 4, `pyproject.toml`, ruff/mypy/pytest config, `.gitignore`, `.gitattributes` (LF), `.env.example`, `VERSION`, `scripts/check.py`.
 - `core/config.py` (Pydantic Settings, including `TELEGRAM_PROXY_URL` and Telegram API base URL), `core/logging.py` (JSON logs, correlation ids, secret redaction), `core/db.py` (async engine/session, asyncpg), Alembic init.
 - FastAPI app with `/healthz` and `/readyz`. Worker entrypoint stub.
-- `botctl` skeleton (Typer): `doctor`, `migrate`, `config get|set`, `telegram-test` (direct connection by default; proxy optional). (TUI comes in Phase 11; command set grows each phase.)
+- `miranabot` skeleton (Typer): `doctor`, `migrate`, `config get|set`, `telegram-test` (direct connection by default; proxy optional). (TUI comes in Phase 11; command set grows each phase.)
 - `docs/DECISIONS.md` and `docs/CHANGELOG.md` created.
-**Acceptance:** doctor runs on Windows; app starts; `/healthz` and `/readyz` respond; migrations work; `botctl telegram-test` reports reachability; `check.py` green; no secrets committed.
+**Acceptance:** doctor runs on Windows; app starts; `/healthz` and `/readyz` respond; migrations work; `miranabot telegram-test` reports reachability; `check.py` green; no secrets committed.
 **Prompt**
-> [Common header] PHASE 0. Scaffold the project exactly per AGENTS.md. Implement the cross-platform doctor script, config (with Telegram proxy/base-URL settings), JSON logging with secret redaction, async DB layer with asyncpg, Alembic, FastAPI health endpoints, worker stub, the botctl skeleton and the check script. Add tests for config validation, log redaction and health endpoints. Do not implement any business features.
+> [Common header] PHASE 0. Scaffold the project exactly per AGENTS.md. Implement the cross-platform doctor script, config (with Telegram proxy/base-URL settings), JSON logging with secret redaction, async DB layer with asyncpg, Alembic, FastAPI health endpoints, worker stub, the miranabot skeleton and the check script. Add tests for config validation, log redaction and health endpoints. Do not implement any business features.
 
 ---
 
@@ -178,16 +178,16 @@ Follow-up: a private tagged Git checkout can install or update the same
 **Tasks**
 - `deploy/Dockerfile` (multi-stage: build web UI, slim Python runtime with Tesseract `fas`), `docker-compose.yml` (web, worker, postgres, caddy; healthchecks; named volumes; only Caddy exposes ports), `Caddyfile.tmpl`.
 - `scripts/build_bundle.py`: produces `dist/<name>-<version>.run` (self-extracting, single file) + `.sha256`. Works from Windows.
-- `install.sh` (inside the bundle): idempotent; installs Docker if missing; creates `/opt/<name>` with one `.env` (generated secrets, mode 600); minimal prompts or flags (`--bot-token`, `--domain`, `--non-interactive`); starts stack, migrates, health-checks; creates the first owner and prints a one-time enrollment link/code; installs `botctl`. The host operator manages firewall rules.
-- No domain = polling mode + panel on 127.0.0.1; `botctl domain set <domain>` verifies DNS, configures Caddy for automatic certificates, switches to webhook, verifies.
-- Update = run a newer `.run`: backup -> migrate -> restart -> health check -> **automatic rollback**; `botctl rollback`.
-- `botctl export` / `botctl import`: single encrypted archive (DB, receipts, settings, secrets) to move servers.
-- `botctl` full command set and **fully numeric terminal panel (TUI)** per SPEC 16b and the AGENTS.md TUI rules: numbered menus, `0` back, `1/2` yes/no, pagination by 7, typing only when unavoidable (domain, token, names, search, amounts), presets and defaults everywhere else. Screens: dashboard, payments review, users, orders, panels, logs, jobs/health, backups/updates, settings/admins. Compact (80x24), works over SSH; break-glass admin recovery.
-- Optional `botctl deploy user@host` that uploads and runs the bundle after explicit confirmation.
+- `install.sh` (inside the bundle): idempotent; installs Docker if missing; creates `/opt/<name>` with one `.env` (generated secrets, mode 600); minimal prompts or flags (`--bot-token`, `--domain`, `--non-interactive`); starts stack, migrates, health-checks; creates the first owner and prints a one-time enrollment link/code; installs `miranabot`. The host operator manages firewall rules.
+- No domain = polling mode + panel on 127.0.0.1; `miranabot domain set <domain>` verifies DNS, configures Caddy for automatic certificates, switches to webhook, verifies.
+- Update = run a newer `.run`: backup -> migrate -> restart -> health check -> **automatic rollback**; `miranabot rollback`.
+- `miranabot export` / `miranabot import`: single encrypted archive (DB, receipts, settings, secrets) to move servers.
+- `miranabot` full command set and **fully numeric terminal panel (TUI)** per SPEC 16b and the AGENTS.md TUI rules: numbered menus, `0` back, `1/2` yes/no, pagination by 7, typing only when unavoidable (domain, token, names, search, amounts), presets and defaults everywhere else. Screens: dashboard, payments review, users, orders, panels, logs, jobs/health, backups/updates, settings/admins. Compact (80x24), works over SSH; break-glass admin recovery.
+- Optional `miranabot deploy user@host` that uploads and runs the bundle after explicit confirmation.
 - Hardening checklist and `docs/RUNBOOK.md`: install, update, rollback, domain, move server, rotate secrets, incident response.
-**Acceptance:** on a fresh Linux VM a single command installs and runs the bot; update with a deliberately broken version rolls back; export/import restores on a second VM; TUI usable over SSH and every flow completable with number keys except the unavoidable typed fields; lost-2FA recovery works via `botctl`; services survive reboot.
+**Acceptance:** on a fresh Linux VM a single command installs and runs the bot; update with a deliberately broken version rolls back; export/import restores on a second VM; TUI usable over SSH and every flow completable with number keys except the unavoidable typed fields; lost-2FA recovery works via `miranabot`; services survive reboot.
 **Prompt**
-> [Common header] PHASE 11. Build the Docker Compose packaging, the single-file self-extracting bundle builder (runs on Windows), the idempotent Linux installer, domain/TLS command, update with automatic rollback, export/import, the full botctl command set and the fully numeric Textual terminal panel (numbers for every choice, typing only for domain/token/names/search/amounts), plus the runbook. Test the installer only on a disposable Linux target I name; never touch production.
+> [Common header] PHASE 11. Build the Docker Compose packaging, the single-file self-extracting bundle builder (runs on Windows), the idempotent Linux installer, domain/TLS command, update with automatic rollback, export/import, the full miranabot command set and the fully numeric Textual terminal panel (numbers for every choice, typing only for domain/token/names/search/amounts), plus the runbook. Test the installer only on a disposable Linux target I name; never touch production.
 
 **Follow-up release 0.4.0.** Add a private, role-aware Telegram console
 authorized from web account security. Share audited content operations with

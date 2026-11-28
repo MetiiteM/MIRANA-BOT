@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
@@ -13,6 +14,7 @@ from alembic.util.exc import CommandError
 from dotenv import set_key
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli import control
@@ -96,13 +98,20 @@ def migrate() -> None:
     """Upgrade the configured development database to the latest revision."""
     settings = load_settings()
     if not Path("alembic.ini").is_file():
-        fail("Run botctl migrate from the project root.")
+        fail("Run miranabot migrate from the project root.")
     configure_logging(settings)
     migration_errors = (ConfigurationError, ValidationError, CommandError) + DATABASE_ERRORS
     try:
         command.upgrade(AlembicConfig("alembic.ini"), "head")
     except migration_errors as error:
-        fail(f"Migration failed ({type(error).__name__}). Check PostgreSQL and DATABASE_URL.")
+        original = error.orig if isinstance(error, DBAPIError) else error
+        state = getattr(original, "sqlstate", None)
+        identifier = type(error).__name__
+        if isinstance(state, str) and re.fullmatch(r"[0-9A-Z]{5}", state):
+            identifier += f", PostgreSQL {state}"
+        if state == "28P01":
+            fail(f"Migration failed ({identifier}). PostgreSQL rejected the database password.")
+        fail(f"Migration failed ({identifier}). Check PostgreSQL and DATABASE_URL.")
     typer.echo("Database is at the latest migration revision.")
 
 
@@ -124,7 +133,7 @@ def seed() -> None:
     try:
         changed = asyncio.run(_seed(settings))
     except seed_errors as error:
-        fail(f"Seed failed ({type(error).__name__}). Check PostgreSQL and run botctl migrate.")
+        fail(f"Seed failed ({type(error).__name__}). Check PostgreSQL and run miranabot migrate.")
     typer.echo("Installed missing defaults." if changed else "Defaults already present.")
 
 
@@ -144,7 +153,7 @@ def get_config(key: SettingKey) -> None:
 def set_config(key: SettingKey) -> None:
     """Validate a prompted value and write it to the local .env file."""
     if not Path(".env.example").is_file():
-        fail("Run botctl config set from the project root.")
+        fail("Run miranabot config set from the project root.")
     field = key.value.lower()
     secret = key in {
         SettingKey.DATABASE_URL,

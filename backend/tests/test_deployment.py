@@ -137,6 +137,77 @@ def test_loopback_and_public_bindings_use_one_validated_environment(
         host.domain_name("example.test { reverse_proxy elsewhere }")
 
 
+def test_status_explains_how_to_resume_unfinished_setup(tmp_path: Path) -> None:
+    with pytest.raises(host.OperationError, match="Setup has not finished.*--setup"):
+        host.active(tmp_path)
+
+
+def test_setup_preserves_existing_database_without_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, source = tmp_path / "installed", tmp_path / "source"
+    source.mkdir()
+    (source / "VERSION").write_text("0.5.5\n", encoding="ascii")
+    monkeypatch.setattr(host, "install_launcher", lambda _: None)
+    monkeypatch.setattr(host, "checked", lambda *args, **kwargs: b"mirana_postgres\n")
+    args = Namespace(domain=None, bot_token=None, non_interactive=True)
+
+    with pytest.raises(host.OperationError, match="Restore the original"):
+        host.apply_release(root, source, args)
+
+    assert not (root / ".env").exists()
+    assert not (root / "active").exists()
+
+
+@pytest.mark.parametrize("failed_user", [None, "mirana", "mirana_maintenance"])
+def test_setup_checks_database_passwords_before_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed_user: str | None
+) -> None:
+    commands: list[tuple[str, ...]] = []
+    connections: list[str] = []
+    stack = host.Stack(tmp_path, "0.5.5", host.new_env("test", ""))
+
+    def run(_stack: host.Stack, *args: str) -> None:
+        commands.append(args)
+
+    def pg(_stack: host.Stack, shell: str, flag: str, command: str) -> None:
+        assert (shell, flag) == ("sh", "-c")
+        assert "-h postgres" in command
+        user = command.split("-U ", 1)[1].split()[0]
+        connections.append(user)
+        if user == failed_user:
+            raise host.OperationError("psql rejected the connection")
+
+    monkeypatch.setattr(host.Stack, "run", run)
+    monkeypatch.setattr(host.Stack, "pg", pg)
+    if failed_user is None:
+        stack.prepare_database()
+    else:
+        with pytest.raises(host.OperationError, match=f"sign in to PostgreSQL as {failed_user}"):
+            stack.prepare_database()
+
+    assert len(commands) == 1
+    assert commands[0][0] == "up"
+    assert commands[0][-1] == "postgres"
+    assert connections == (
+        ["mirana"] if failed_user == "mirana" else ["mirana", "mirana_maintenance"]
+    )
+
+
+def test_miranabot_launcher_follows_installed_legacy_wrapper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry, launcher = tmp_path / "botctl", tmp_path / "miranabot"
+    source = tmp_path / "host.py"
+    source.write_text("print('installed')\n", encoding="utf-8")
+    monkeypatch.setattr(host, "ENTRY", entry)
+    monkeypatch.setattr(host, "COMMAND_ENTRY", launcher)
+    host.install_launcher(source)
+    assert entry.read_bytes() == source.read_bytes()
+    entry.write_text("print('rolled back')\n", encoding="utf-8")
+    assert subprocess.check_output([sys.executable, str(launcher)], text=True) == "rolled back\n"
+
+
 def test_broken_candidate_recovers_pre_update_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -171,6 +242,9 @@ def test_broken_candidate_recovers_pre_update_snapshot(
         yield path, old.values, stack.release
 
     monkeypatch.setattr(host.Stack, "run", run)
+    monkeypatch.setattr(
+        host.Stack, "prepare_database", lambda stack: order.append((stack.release, "database"))
+    )
     monkeypatch.setattr(host.Stack, "start", start)
     monkeypatch.setattr(
         host.Stack, "migrate", lambda stack: order.append((stack.release, "migrate"))
@@ -185,7 +259,11 @@ def test_broken_candidate_recovers_pre_update_snapshot(
     args = Namespace(domain=None, bot_token=None, non_interactive=True)
     with pytest.raises(host.OperationError, match="Candidate readiness"):
         host.apply_release(installed, bundle, args)
-    assert order[:2] == [("0.4.0", "build web"), ("0.4.0", "build caddy")]
+    assert order[:3] == [
+        ("0.3.0", "database"),
+        ("0.4.0", "build web"),
+        ("0.4.0", "build caddy"),
+    ]
     assert order.index(("0.3.0", "snapshot")) < order.index(("0.4.0", "migrate"))
     assert order[-3:] == [("0.3.0", "restore"), ("0.3.0", "start"), ("0.3.0", "rollback")]
     assert host.active(installed) == old

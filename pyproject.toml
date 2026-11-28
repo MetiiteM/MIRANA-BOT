@@ -45,6 +45,7 @@ dev = [
 ]
 
 [project.scripts]
+miranabot = "app.cli.main:app"
 botctl = "app.cli.main:app"
 
 [tool.setuptools.dynamic]
