@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.middleware import Throttle
 from app.bot.notifications import TelegramDelivery
-from app.bot.service_media import jalali_date
+from app.bot.service_media import gibibytes, jalali_date
 from app.core.errors import CommerceError, TrialCooldown
 from app.core.security import SecretBox
 from app.jobs import queue
@@ -115,22 +115,40 @@ class ProvisioningHarness:
 
 
 async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessions) -> None:
+    assert gibibytes(107_374_182) == "0.1"
+    assert gibibytes(1024**2) == "0.001"
     ticks = iter(range(100))
     runtime, stub, config = await init_bot(sessions, throttle=Throttle(lambda: float(next(ticks))))
     config = config.model_copy(
         update={"app_environment": "development", "enable_dev_payments": True}
     )
     cipher = SecretBox(config)
-    _, _, _, harness = await configure(sessions, cipher)
+    _, plan_id, _, harness = await configure(sessions, cipher)
+    async with sessions.begin() as session:
+        plan = await session.get_one(Plan, plan_id)
+        plan.name = "50 گیگ 30 روز"
+        plan.traffic_bytes = 50 * 1024**3
     await feed(runtime, command_payload(1))
     home = stub.screens[-1]
     await feed(runtime, callback_payload(2, callback_for(home, "🛒 خرید اشتراک")))
     plans = stub.screens[-1].reply_markup
     assert isinstance(plans, InlineKeyboardMarkup)
-    assert "روز" in plans.inline_keyboard[0][0].text
-    assert "گیبی‌بایت" in plans.inline_keyboard[0][0].text
-    assert "تومان" in plans.inline_keyboard[0][0].text
+    label = plans.inline_keyboard[0][0].text
+    assert label.count("روز") == 1 and label.startswith("50 گیگ 30 روز · ")
+    assert "گیگابایت" not in label and "تومان" in label
+    for update_id, style in ((80, "both"), (81, "details")):
+        async with sessions.begin() as session:
+            await SettingsStore().set(
+                session, defaults.PLAN_BUTTON_STYLE, style, actor=audit.SYSTEM
+            )
+        await feed(runtime, callback_payload(update_id, callback_for(home, "🛒 خرید اشتراک")))
+        buttons = stub.screens[-1].reply_markup
+        assert isinstance(buttons, InlineKeyboardMarkup)
+        label = buttons.inline_keyboard[0][0].text
+        assert "50 گیگابایت" in label and "30 روز" in label and "تومان" in label
+        assert ("50 گیگ 30 روز ·" in label) is (style == "both")
     await feed(runtime, callback_payload(3, first_callback(stub.screens[-1])))
+    assert "50 گیگابایت" in stub.screens[-1].text
     location = first_callback(stub.screens[-1])
     await feed(runtime, callback_payload(4, location))
     await feed(runtime, callback_payload(5, location))

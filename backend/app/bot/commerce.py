@@ -17,6 +17,11 @@ from app.services.bot_content import clip_text
 from app.services.settings import SettingsStore
 
 _PAGE = 8
+_PLAN_BUTTON_TEXT = {
+    "name": "plan_choice_name",
+    "details": "plan_choice_details",
+    "both": "plan_choice",
+}
 _KINDS = {
     "r": orders.OrderKind.RENEW,
     "g": orders.OrderKind.ADD_TRAFFIC,
@@ -100,6 +105,7 @@ class CommerceView:
             store = SettingsStore()
             flags = await store.get(session, defaults.BOT_FEATURE_FLAGS)
             currency = await store.get(session, defaults.CURRENCY_DISPLAY)
+            style = await store.get(session, defaults.PLAN_BUTTON_STYLE)
             offers = await catalog.offers(session, user, flags=frozenset(flags), plan_id=plan_id)
         if not offers:
             await self.send("no_plans", rows=[await self.action("back", "h")])
@@ -112,9 +118,9 @@ class CommerceView:
             rows = []
             for offer in items[:_PAGE]:
                 label = await self.text(
-                    "plan_choice",
+                    _PLAN_BUTTON_TEXT[style],
                     {
-                        "name": clip_text(offer.name, 20),
+                        "name": clip_text(offer.name, 20 if style == "both" else 36),
                         "days": offer.days,
                         "quota": await self.quota(offer.traffic_bytes),
                         "price": await self.price(offer.price, currency),

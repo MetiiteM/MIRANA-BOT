@@ -3,6 +3,22 @@ TEXTS = {
         "fa": "رسید برای پرداخت شمارهٔ {{ payment }} ثبت شد.\nمبلغ فاکتور: {{ amount_rial }}",
         "en": "A receipt was submitted for payment #{{ payment }}.\nInvoice: {{ amount_rial }}",
     },
+    "topic_test": {
+        "fa": "✅ پیام آزمایشی میرانا به این تاپیک رسید.",
+        "en": "✅ Mirana's test message reached this topic.",
+    },
+    "topic_backup_ready": {
+        "fa": "🔐 پشتیبان رمزگذاری‌شدهٔ میرانا · کار شمارهٔ {{ backup }}",
+        "en": "🔐 Encrypted Mirana backup · Job #{{ backup }}",
+    },
+    "topic_backup_large": {
+        "fa": "پشتیبان شمارهٔ {{ backup }} روی سرور آماده است. فایل از سقف ارسال تلگرام بزرگ‌تر است.",
+        "en": "Backup #{{ backup }} is on the server. It exceeds Telegram's upload limit.",
+    },
+    "topic_backup_expired": {
+        "fa": "پشتیبان شمارهٔ {{ backup }} آماده شد، اما فایل هنگام ارسال دیگر روی سرور موجود نبود.",
+        "en": "Backup #{{ backup }} completed, but the file was no longer available for delivery.",
+    },
     "topic_sale_new": {
         "fa": "خرید تکمیل شد. سفارش {{ order }} · سرویس {{ service }}\nمبلغ: {{ amount_rial }}",
         "en": "Purchase completed. Order #{{ order }} · Service #{{ service }}\n{{ amount_rial }}",

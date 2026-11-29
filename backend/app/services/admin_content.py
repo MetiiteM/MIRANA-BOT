@@ -18,6 +18,7 @@ _ROUTINE_SETTINGS = frozenset(
     {
         defaults.DEFAULT_LANGUAGE.key,
         defaults.CURRENCY_DISPLAY.key,
+        defaults.PLAN_BUTTON_STYLE.key,
         defaults.EXPIRY_WARNING_DAYS.key,
         defaults.TRAFFIC_WARNING_PERCENT.key,
     }

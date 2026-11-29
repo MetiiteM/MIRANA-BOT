@@ -194,6 +194,17 @@ async def test_topic_routes_and_daily_midnight_cutoff(
         assert message.chat_id == daily.chat_id and message.message_thread_id == daily.thread_id
         assert jalali_date(boundary - timedelta(days=1)) in message.text
         assert "شارژ کیف پول" in message.text
+        general = defaults.TopicDestination(chat_id=errors.chat_id, thread_id=1)
+        await store.set(
+            db, defaults.ADMIN_TOPICS, defaults.TopicRoutes(backups=general), actor=audit.SYSTEM
+        )
+        assert await topic_reports.enqueue(db, "backups", "topic_test", "general")
+        check = await db.scalar(select(Job).where(Job.payload["template"].astext == "topic_test"))
+        assert check is not None
+        await topic_delivery.send_report(runtime.bot, db, check)
+        message = telegram.sends[-1]
+        assert message.chat_id == general.chat_id and message.message_thread_id is None
+        assert "پیام آزمایشی" in message.text
 
 
 async def test_reconciliation_reports_and_retention_preserves_evidence(

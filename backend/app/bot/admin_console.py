@@ -54,6 +54,7 @@ _TEXT_KEYS = {"maintenance": "ta_text_maintenance"}
 _SETTINGS: dict[str, tuple[str, tuple[JsonValue, ...]]] = {
     "default_language": ("ta_default_language", ("fa", "en")),
     "currency_display": ("ta_currency", ("toman", "rial")),
+    "plan_button_style": ("ta_plan_button_style", ("name", "details", "both")),
     "payment_window_minutes": ("ta_payment_window", (15, 30, 45, 60, 90)),
     "expiry_warning_days": ("ta_expiry_days", (0, 1, 3, 5, 7)),
     "traffic_warning_percent": ("ta_traffic_percent", (70, 80, 90, 95, 100)),
@@ -179,9 +180,13 @@ class Console:
         return screen
 
     async def home(self, notice: str = "") -> Screen:
-        screen = Screen(
-            self.t("ta_title"), [self.t("ta_expiry", time=jalali_time(self.access.active_until))]
+        deadline = self.access.active_until
+        access_label = (
+            self.t("ta_expiry", time=jalali_time(deadline))
+            if deadline is not None
+            else self.t("ta_owner_access_active")
         )
+        screen = Screen(self.t("ta_title"), [access_label])
         if notice:
             screen.lines.insert(0, notice)
         if self.access.allows("dashboard.read"):
@@ -215,11 +220,11 @@ class Console:
                 links.append((self.t("ta_texts"), "t"))
             elif key == "s" and self.access.allows("settings.read"):
                 links.append((self.t("ta_settings"), "s"))
-            elif key == "z" and self.access.current.role_key == "owner":
+            elif key == "z" and self.access.role_key == "owner":
                 links.append((self.t("ta_updates"), key))
             elif (
                 key == "w"
-                and self.access.current.role_key == "owner"
+                and self.access.role_key == "owner"
                 and web_destination(self.origin) is None
             ):
                 links.append((self.t("ta_web_panel"), key))
@@ -235,8 +240,15 @@ class Console:
     def owner_web_link(
         self, screen: Screen, path: str = "", *, label: str = "ta_open_web_panel"
     ) -> None:
-        if self.access.current.role_key == "owner" and (url := web_destination(self.origin, path)):
+        if self.access.role_key == "owner" and (url := web_destination(self.origin, path)):
             screen.url = (self.t(label), url)
+
+    def sensitive_hint(self, screen: Screen) -> None:
+        if self.access.active_until is None:
+            screen.lines.append(self.t("ta_sensitive_owner"))
+            self.owner_web_link(screen, "telegram", label="ta_confirm_sensitive")
+        else:
+            screen.lines.append(self.t("ta_refresh_auth"))
 
     def status(self, enabled: bool) -> str:
         return self.t("ta_enabled" if enabled else "ta_disabled")
@@ -381,14 +393,14 @@ class Console:
                         "ta_admin_linked" if row.telegram_id is not None else "ta_admin_unlinked"
                     )
                 )
-                if self.access.current.role_key == "owner" and role.key != "owner":
+                if self.access.role_key == "owner" and role.key != "owner":
                     if self.access.allows("admins.write", elevated=True):
                         screen.add(
                             self.t("ta_disable" if row.status == "active" else "ta_enable"),
                             f"q:a:{ref}:{int(row.status != 'active')}",
                         )
                     elif self.access.allows("admins.write"):
-                        screen.lines.append(self.t("ta_refresh_auth"))
+                        self.sensitive_hint(screen)
         return self.back(screen, f"l:{key}:{compact_id(offset)}")
 
     async def panel_detail(self, screen: Screen, row: Panel, ref: str, can_sync: bool) -> None:
@@ -431,7 +443,7 @@ class Console:
                 self.t("ta_disable" if enabled else "ta_enable"), f"q:s:0:{int(not enabled)}"
             )
         elif self.access.allows("settings.write"):
-            screen.lines.append(self.t("ta_refresh_auth"))
+            self.sensitive_hint(screen)
         return self.back(screen, "s")
 
     async def settings(self, index: int | None = None) -> Screen:
@@ -455,11 +467,19 @@ class Console:
                 if value != current:
                     screen.add(self.setting_label(value), f"s:{index}:{option}")
         elif self.access.allows("settings.write"):
-            screen.lines.append(self.t("ta_refresh_auth"))
+            self.sensitive_hint(screen)
         return self.back(screen, "s")
 
     def setting_label(self, value: JsonValue) -> str:
-        if isinstance(value, str) and value in {"fa", "en", "toman", "rial"}:
+        if isinstance(value, str) and value in {
+            "fa",
+            "en",
+            "toman",
+            "rial",
+            "name",
+            "details",
+            "both",
+        }:
             return self.t(f"ta_setting_{value}")
         return str(value)
 
@@ -478,7 +498,7 @@ class Console:
         )
 
     def require_owner(self, *, elevated: bool = False) -> None:
-        if self.access.current.role_key != "owner" or (elevated and not self.access.elevated):
+        if self.access.role_key != "owner" or (elevated and not self.access.elevated):
             raise AuthorizationError("An owner with recent authentication is required.")
 
     def web_panel(self) -> Screen:
@@ -511,7 +531,7 @@ class Console:
                     )
                 screen.add(self.t("ta_updates_install"), "z:p")
             elif status.telegram:
-                screen.lines.append(self.t("ta_refresh_auth"))
+                self.sensitive_hint(screen)
         else:
             screen.lines.append(self.t("ta_updates_current_latest"))
         if not status.telegram:
@@ -719,7 +739,7 @@ class Console:
                 self.db,
                 item_id,
                 AdminUpdate(status="active" if enabled else "disabled"),
-                self.access.current,
+                self.access.web_identity(),
             )
             return await self.detail(key, item_id, 0)
         elif key == "r":

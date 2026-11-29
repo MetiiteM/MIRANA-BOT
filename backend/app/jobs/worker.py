@@ -46,6 +46,8 @@ logger = logging.getLogger(__name__)
 Handler = Callable[[AsyncSession, Job], Awaitable[None]]
 PAYMENT_EXPIRY = "payments.expire"
 WALLET_RECONCILE = "payments.wallet_reconcile"
+_JOB_TIMEOUTS = {backups.BACKUP: 600, topic_reports.DELIVER_BACKUP: 180}
+_BACKUP_JOBS = frozenset({backups.BACKUP, topic_reports.DELIVER_BACKUP})
 
 
 async def _expire_payments(session: AsyncSession, job: Job) -> None:
@@ -70,9 +72,7 @@ async def execute_claim(
                 job = await queue.lock_claim(session, claimed)
                 if job is None:
                     return False
-                limit = (
-                    timeout if timeout is not None else (600 if job.type == backups.BACKUP else 25)
-                )
+                limit = timeout if timeout is not None else _JOB_TIMEOUTS.get(job.type, 25)
                 async with asyncio.timeout(limit):
                     await handlers[job.type](session, job)
                 queue.complete(job)
@@ -88,6 +88,27 @@ async def execute_claim(
         correlation_id.reset(context)
 
 
+async def _run_backup_jobs(
+    sessions: async_sessionmaker[AsyncSession],
+    stop: asyncio.Event,
+    handlers: Mapping[str, Handler],
+) -> None:
+    worker = str(uuid4())
+    while not stop.is_set():
+        try:
+            async with sessions.begin() as session:
+                claimed = await queue.claim(session, worker, handlers.keys())
+            if claimed is not None:
+                await execute_claim(sessions, claimed, handlers)
+                continue
+        except DATABASE_ERRORS as error:
+            logger.warning("Backup worker database operation failed (%s)", type(error).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=1)
+        except TimeoutError:
+            pass
+
+
 async def run(
     settings: Settings,
     stop: asyncio.Event,
@@ -98,7 +119,11 @@ async def run(
     engine = create_engine(settings)
     sessions = create_session_factory(engine)
     worker = str(uuid4())
-    broadcast_task = None
+    background_tasks: list[asyncio.Task[None]] = []
+    regular_handlers = {
+        kind: handler for kind, handler in handlers.items() if kind not in _BACKUP_JOBS
+    }
+    backup_handlers = {kind: handler for kind, handler in handlers.items() if kind in _BACKUP_JOBS}
     schedule_interval = min(
         5.0, min((job.interval.total_seconds() for job in schedules), default=5.0)
     )
@@ -114,7 +139,13 @@ async def run(
                 ready = True
             await asyncio.sleep(1)
         if bot is not None:
-            broadcast_task = asyncio.create_task(broadcast_delivery.run(bot, sessions, stop))
+            background_tasks.append(
+                asyncio.create_task(broadcast_delivery.run(bot, sessions, stop))
+            )
+        if backup_handlers:
+            background_tasks.append(
+                asyncio.create_task(_run_backup_jobs(sessions, stop, backup_handlers))
+            )
         while not stop.is_set():
             try:
                 now = monotonic()
@@ -122,14 +153,14 @@ async def run(
                 async with sessions.begin() as session:
                     if check_schedule:
                         await schedule_due(session, schedules)
-                    claimed = await queue.claim(session, worker, handlers.keys())
+                    claimed = await queue.claim(session, worker, regular_handlers.keys())
                 if check_schedule:
                     next_schedule_check = now + schedule_interval
                 if not ready:
                     await mark_ready()
                     ready = True
                 if claimed is not None:
-                    await execute_claim(sessions, claimed, handlers)
+                    await execute_claim(sessions, claimed, regular_handlers)
                     continue
             except DATABASE_ERRORS as error:
                 logger.warning("Worker database operation failed (%s)", type(error).__name__)
@@ -139,9 +170,9 @@ async def run(
                 pass
     finally:
         try:
-            if broadcast_task is not None:
+            if background_tasks:
                 stop.set()
-                await broadcast_task
+                await asyncio.gather(*background_tasks)
         finally:
             await engine.dispose()
         logger.info("Worker stopped.")
@@ -214,6 +245,9 @@ async def _serve(settings: Settings) -> None:
             handlers[operations.ALERT] = partial(bot_support.send_alert, bot)
             handlers[support.NOTICE] = partial(bot_support.send_reply, bot)
             handlers[topic_reports.DELIVER] = partial(topic_delivery.send_report, bot)
+            handlers[topic_reports.DELIVER_BACKUP] = partial(
+                topic_delivery.send_backup, bot, settings
+            )
             handlers[topic_reports.DAILY] = partial(topic_delivery.send_daily, bot)
             schedules = (
                 *schedules,

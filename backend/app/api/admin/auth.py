@@ -200,6 +200,8 @@ class TelegramAccessOut(BaseModel):
     available: bool
     active_until: datetime | None
     pending_until: datetime | None
+    persistent_owner: bool
+    elevated_until: datetime | None
 
 
 class TelegramGrantOut(BaseModel):
@@ -215,12 +217,14 @@ def _telegram_bot(request: Request) -> int | None:
 @private.get("/telegram")
 async def telegram_access(request: Request, db: DB, ctx: Active) -> TelegramAccessOut:
     bot_id = _telegram_bot(request)
-    active_until, pending_until = await telegram_admin.status(db, ctx, bot_id)
+    status = await telegram_admin.status(db, ctx, bot_id)
     return TelegramAccessOut(
         linked=ctx.admin.telegram_id is not None,
         available=telegram_admin.eligible(ctx, bot_id),
-        active_until=active_until,
-        pending_until=pending_until,
+        active_until=status.active_until,
+        pending_until=status.pending_until,
+        persistent_owner=status.persistent_owner,
+        elevated_until=status.elevated_until,
     )
 
 
@@ -237,6 +241,14 @@ async def issue_telegram(
         raise auth_error(error) from None
     response.headers["Cache-Control"] = "no-store"
     return TelegramGrantOut(code=grant.code, expires_at=grant.expires_at)
+
+
+@private.post("/telegram/confirm", status_code=204)
+async def confirm_telegram(request: Request, db: DB, ctx: Elevated) -> None:
+    try:
+        await telegram_admin.confirm_sensitive(db, ctx, _telegram_bot(request))
+    except AuthorizationError as error:
+        raise auth_error(error) from None
 
 
 @private.delete("/telegram", status_code=204)

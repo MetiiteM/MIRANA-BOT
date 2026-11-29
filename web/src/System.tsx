@@ -14,6 +14,7 @@ const settingsLabels: Record<string, string> = {
   receipt_review_mode: "روش بررسی رسید", receipt_risk_policy: "سیاست ریسک رسید",
   maintenance_mode: "حالت تعمیرات", force_join_channels: "کانال‌های عضویت اجباری",
   default_language: "زبان پیش‌فرض", currency_display: "واحد نمایش مبلغ",
+  plan_button_style: "نمایش دکمهٔ خرید پلن",
   payment_window_minutes: "مهلت پرداخت به دقیقه", bot_feature_flags: "قابلیت‌های فعال ربات",
   unique_amount_min_rials: "حداقل اختلاف مبلغ اختصاصی", unique_amount_max_rials: "حداکثر اختلاف مبلغ اختصاصی",
   wallet_topup_amounts_rial: "مبالغ پیشنهادی شارژ کیف پول", trial_plan_id: "شناسهٔ پلن آزمایشی",
@@ -28,6 +29,7 @@ const englishSettings: Record<string, string> = {
   receipt_review_mode: "Receipt review mode", receipt_risk_policy: "Receipt risk policy",
   maintenance_mode: "Maintenance mode", force_join_channels: "Required Telegram channels",
   default_language: "Default customer language", currency_display: "Display currency",
+  plan_button_style: "Plan button format",
   payment_window_minutes: "Payment window (minutes)", bot_feature_flags: "Bot feature flags",
   unique_amount_min_rials: "Minimum unique payment offset", unique_amount_max_rials: "Maximum unique payment offset",
   wallet_topup_amounts_rial: "Suggested wallet top-ups", trial_plan_id: "Trial plan ID",
@@ -43,8 +45,9 @@ const topicLabels = {
   sales: "خرید و تمدید",
   errors: "خطاها و سلامت پنل",
   daily: "خلاصهٔ روزانه",
+  backups: "بکاپ‌ها",
 }
-const englishTopics = { receipts: "Receipts", sales: "Sales and renewals", errors: "Errors and panel health", daily: "Daily summary" }
+const englishTopics = { receipts: "Receipts", sales: "Sales and renewals", errors: "Errors and panel health", daily: "Daily summary", backups: "Backups" }
 type Topic = keyof typeof topicLabels
 type Destination = { chat_id: number; thread_id: number }
 type Routes = Partial<Record<Topic, Destination | null>>
@@ -72,14 +75,35 @@ function readRoutes(data: FormData): Routes {
 
 function TopicFields({ routes }: { routes: Routes }) {
   const word = useWording()
+  const [testing, setTesting] = useState<Topic>()
+  const [tested, setTested] = useState<Topic>()
+  const [error, setError] = useState<unknown>(null)
+  async function testTopic(topic: Topic) {
+    setTesting(topic)
+    setTested(undefined)
+    setError(null)
+    try {
+      await read(api.POST(path("/settings/telegram-topics/{topic}/test"), { params: { path: { topic } } }))
+      setTested(topic)
+    } catch (failure) {
+      setError(failure)
+    } finally {
+      setTesting(undefined)
+    }
+  }
   return <>
-    <p>{word("ربات باید اجازهٔ ارسال پیام در گروه را داشته باشد. برای غیرفعال کردن هر گزارش، هر دو شناسه را خالی بگذارید.", "The bot needs permission to post in the group. Leave both IDs blank to disable a report.")}</p>
+    <p>{word("ربات را به گروه اضافه کنید. برای گرفتن شناسه‌ها، مالک می‌تواند دستور", "Add the bot to the group. The owner can run")} <bdi dir="ltr">/topic_id</bdi> {word("را در همان تاپیک بزند. برای تاپیک عمومی شناسهٔ ۱ را وارد کنید. هر دو شناسه را خالی بگذارید تا گزارش غیرفعال شود.", "in the topic to get both IDs. Use topic ID 1 for General. Leave both IDs blank to disable a report.")}</p>
+    <ErrorNote error={error} />
     {topicNames.map(topic => <fieldset key={topic} className="topic-route">
       <legend>{word(topicLabels[topic], englishTopics[topic])}</legend>
       <div className="field-grid">
         <Field label={word("شناسهٔ گروه", "Group ID")}><Input name={`${topic}_chat`} dir="ltr" defaultValue={routes[topic]?.chat_id} placeholder="-100…" /></Field>
         <Field label={word("شناسهٔ تاپیک", "Topic ID")}><Input name={`${topic}_thread`} dir="ltr" inputMode="numeric" defaultValue={routes[topic]?.thread_id} /></Field>
       </div>
+      {routes[topic] && <Button variant="secondary" disabled={testing !== undefined} onClick={() => void testTopic(topic)}>
+        {word("ارسال آزمایشی به مقصد ذخیره‌شده", "Send a test to the saved destination")}
+      </Button>}
+      {tested === topic && <p role="status">{word(`پیام آزمایشی «${topicLabels[topic]}» در صف ارسال است.`, `A test message for ${englishTopics[topic]} is queued.`)}</p>}
     </fieldset>)}
   </>
 }
@@ -87,14 +111,16 @@ const settingChoices: Record<string, Record<string, string>> = {
   receipt_review_mode: { manual: "دستی", assisted: "با کمک OCR", auto_approve: "تأیید خودکار طبق سیاست ریسک" },
   default_language: { fa: "فارسی", en: "انگلیسی" },
   currency_display: { rial: "ریال", toman: "تومان" },
+  plan_button_style: { name: "نام و قیمت", details: "حجم، مدت و قیمت", both: "نام، حجم، مدت و قیمت" },
 }
 const englishChoices: Record<string, string> = {
   manual: "Manual", assisted: "OCR-assisted", auto_approve: "Auto-approve under risk policy",
   fa: "Persian", en: "English", rial: "Rial", toman: "Toman",
+  name: "Name and price", details: "Data, duration and price", both: "Name, data, duration and price",
   true: "Enabled", false: "Disabled", null: "Not configured",
 }
 const groups = [
-  { title: "رفتار ربات", en: "Bot behavior", keys: ["maintenance_mode", "default_language", "currency_display", "force_join_channels", "bot_feature_flags", "trial_plan_id", "trial_cooldown_hours"] },
+  { title: "رفتار ربات", en: "Bot behavior", keys: ["maintenance_mode", "default_language", "currency_display", "plan_button_style", "force_join_channels", "bot_feature_flags", "trial_plan_id", "trial_cooldown_hours"] },
   { title: "پرداخت و رسید", en: "Payments and receipts", keys: ["payment_window_minutes", "wallet_topup_amounts_rial", "receipt_review_mode", "receipt_risk_policy", "unique_amount_min_rials", "unique_amount_max_rials", "receipt_retention_days"] },
   { title: "هشدار و گزارش", en: "Alerts and reports", keys: ["expiry_warning_days", "traffic_warning_percent", "bot_alert_chat_ids", topicSetting, "backup_retention_days"] },
 ]
@@ -131,7 +157,7 @@ export function Settings() {
     {saved && <p role="status" className="notice">{saved}</p>}
     {query.data && !write && <p>{word("نقش فعلی اجازهٔ مشاهدهٔ تنظیمات را دارد.", "Your role has read-only access to these settings.")}</p>}
     {query.data && [...groups, { title: "سایر تنظیمات", en: "Other settings", keys: query.data.filter(row => !grouped.has(row.key)).map(row => row.key) }].map(group => <Section key={group.title} title={word(group.title, group.en)}>
-      <Table rows={group.keys.flatMap(key => {
+      <div className="settings-table"><Table rows={group.keys.flatMap(key => {
         const row = query.data?.find(item => item.key === key)
         return row ? [{ ...row, id: row.key }] : []
       })} columns={[
@@ -142,7 +168,7 @@ export function Settings() {
           ? <bdi>{row.value.map(value => word(toman(Number(value)), `${tomanInput(Number(value))} tomans`)).join(word("، ", ", "))}</bdi>
           : <bdi>{word(settingChoices[row.key]?.[String(row.value)] ?? display(row.value), englishChoices[String(row.value)])}</bdi> },
         ...(write ? [{ title: word("عملیات", "Actions"), render: (row: Model<"SettingOut">) => <EditButton onClick={() => select(row)}>{word("ویرایش", "Edit")}</EditButton> }] : []),
-      ]} />
+      ]} /></div>
     </Section>)}
     {setting && <Dialog title={settingName(setting.key)} onClose={() => select(undefined)}>
       <Form action={word("ذخیره", "Save")} cancel={() => select(undefined)} onSave={async data => {

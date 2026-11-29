@@ -30,18 +30,19 @@ function TelegramAccess({ showTitle = true }: { showTitle?: boolean }) {
   const secure = useSecure()
   const word = useWording()
   const session = useSession()
-  const [dialog, setDialog] = useState<"issue" | "revoke">()
+  const [dialog, setDialog] = useState<"issue" | "revoke" | "confirm">()
   const [grant, setGrant] = useState<Model<"TelegramGrantOut">>()
   const [copied, setCopied] = useState(false)
   const queryKey = ["security", "telegram"]
   const query = useQuery({
     queryKey,
     queryFn: () => read(api.GET(path("/auth/telegram"))),
-    refetchInterval: state => state.state.data?.pending_until ? 4000 : false,
+    refetchInterval: state => state.state.data?.pending_until || state.state.data?.elevated_until ? 4000 : false,
   })
   const access = query.data
   const description = !access ? "" : !access.linked
     ? word("شناسهٔ عددی تلگرام را در پروفایل خود در بخش «مدیران» ثبت کنید.", "Set your numeric Telegram ID on your administrator profile.")
+    : access.persistent_owner ? word("فعال تا زمان لغو", "Active until revoked")
     : access.active_until ? word("نشست فعال تا", "Active until") + " " + date(access.active_until)
       : access.pending_until ? word("در انتظار ورود · مهلت کد تا", "Awaiting sign-in · code expires at") + " " + date(access.pending_until)
         : access.available ? word("برای مدیریت در پیوی ربات، یک کد ورود بسازید.", "Create a sign-in code to manage the bot in private chat.")
@@ -51,11 +52,14 @@ function TelegramAccess({ showTitle = true }: { showTitle?: boolean }) {
     <ErrorNote error={query.error} />{query.isPending && <Loading />}
     {access && <div className="security-line">
       <Send size={22} aria-hidden="true" />
-      <div><strong>{word("گفت‌وگوی خصوصی ربات میرانا", "Private chat with the Mirana bot")}</strong><p>{description}</p></div>
+      <div><strong>{word("گفت‌وگوی خصوصی ربات میرانا", "Private chat with the Mirana bot")}</strong><p>{description}</p>
+        {access.elevated_until && <p>{word("عملیات حساس مجاز تا", "Sensitive actions confirmed until")} {date(access.elevated_until)}</p>}
+      </div>
       <div className="toolbar telegram-access-actions">
         {!access.linked && can(session, "admins.read") && <Link to="/admins" className="button button-secondary">{word("مدیران", "Administrators")}</Link>}
-        {access.available && <Button variant="secondary" onClick={() => setDialog("issue")}>{word("ساخت کد ورود", "Create sign-in code")}</Button>}
-        {(access.active_until || access.pending_until) &&
+        {access.available && !access.persistent_owner && <Button variant="secondary" onClick={() => setDialog("issue")}>{word("ساخت کد ورود", "Create sign-in code")}</Button>}
+        {access.persistent_owner && <Button variant="secondary" onClick={() => setDialog("confirm")}>{word("تأیید عملیات حساس", "Confirm sensitive actions")}</Button>}
+        {(access.persistent_owner || access.active_until || access.pending_until) &&
           <Button variant="ghost" onClick={() => setDialog("revoke")}>{word("قطع دسترسی", "Revoke access")}</Button>}
       </div>
     </div>}
@@ -79,8 +83,17 @@ function TelegramAccess({ showTitle = true }: { showTitle?: boolean }) {
         setGrant(await secure(() => read(api.POST(path("/auth/telegram")))))
         await cache.invalidateQueries({ queryKey })
       }}>
-        <p>کد تازه حداکثر سه دقیقه اعتبار دارد و جایگزین دسترسی قبلی تلگرام می‌شود.</p>
+        <p>{session.role === "owner" ? "کد تا سه دقیقه معتبر است. پس از فعال‌سازی، دسترسی مالک در پیوی تا زمان لغو فعال می‌ماند." : "کد تازه حداکثر سه دقیقه اعتبار دارد و جایگزین دسترسی قبلی تلگرام می‌شود."}</p>
       </Form>}
+    </Dialog>}
+    {dialog === "confirm" && <Dialog title={word("تأیید عملیات حساس", "Confirm sensitive actions")} onClose={close}>
+      <Form action={word("تأیید", "Confirm")} cancel={close} onSave={async () => {
+        await secure(() => read(api.POST(path("/auth/telegram/confirm"))))
+        await cache.invalidateQueries({ queryKey })
+        close()
+      }}>
+        <p>{word("تأیید هویت اجازهٔ انجام عملیات حساس را در پیوی ربات تا پنج دقیقه فعال می‌کند.", "Identity confirmation enables sensitive actions in the private bot chat for up to five minutes.")}</p>
+      </Form>
     </Dialog>}
     {dialog === "revoke" && <Dialog title="قطع دسترسی تلگرام" onClose={close}>
       <Form action="قطع دسترسی" danger cancel={close} onSave={async () => {

@@ -74,6 +74,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/auth/telegram/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Telegram */
+        post: operations["confirm_telegram_api_admin_auth_telegram_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/auth/sessions": {
         parameters: {
             query?: never;
@@ -537,6 +554,23 @@ export interface paths {
         /** Set Setting */
         put: operations["set_setting_api_admin_settings__key__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/telegram-topics/{topic}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Telegram Topic */
+        post: operations["test_telegram_topic_api_admin_settings_telegram_topics__topic__test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2747,6 +2781,10 @@ export interface components {
             active_until: string | null;
             /** Pending Until */
             pending_until: string | null;
+            /** Persistent Owner */
+            persistent_owner: boolean;
+            /** Elevated Until */
+            elevated_until: string | null;
         };
         /** TelegramGrantOut */
         TelegramGrantOut: {
@@ -3074,6 +3112,24 @@ export interface operations {
         };
     };
     revoke_telegram_api_admin_auth_telegram_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm_telegram_api_admin_auth_telegram_confirm_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -4185,6 +4241,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SettingOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_telegram_topic_api_admin_settings_telegram_topics__topic__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic: "receipts" | "sales" | "errors" | "daily" | "backups";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

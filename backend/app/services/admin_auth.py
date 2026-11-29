@@ -26,6 +26,7 @@ from app.models import (
     Permission,
     Role,
     RolePermission,
+    TelegramAdminAccess,
 )
 from app.services import admin_passkeys, audit, payment_admins
 
@@ -530,5 +531,10 @@ PRUNE = "admin.prune_auth"
 async def prune_expired(db: AsyncSession, job: Job) -> None:
     now = await queue.database_now(db)
     await db.execute(delete(AdminSession).where(AdminSession.expires_at <= now))
+    await db.execute(
+        delete(TelegramAdminAccess).where(
+            TelegramAdminAccess.web_session_hash.is_(None), ~TelegramAdminAccess.persistent_owner
+        )
+    )
     await db.execute(delete(AdminChallenge).where(AdminChallenge.expires_at <= now))
     await db.execute(delete(AdminRateLimit).where(AdminRateLimit.resets_at <= now))

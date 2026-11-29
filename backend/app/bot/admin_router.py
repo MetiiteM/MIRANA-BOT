@@ -155,6 +155,30 @@ class AdminRouter:
             message, Page(Screen(copy("ta_title"), [copy("ta_private")])), bot, url=url
         )
 
+    async def topic_id(self, message: Message, bot: Bot) -> None:
+        user = message.from_user
+        if (
+            user is None
+            or user.is_bot
+            or message.chat.type != ChatType.SUPERGROUP
+            or not message.chat.is_forum
+            or not self.throttle.take(user.id)[0]
+        ):
+            return
+        async with self.sessions() as db:
+            if not await telegram_admin.has_linked_owner(db, user.id):
+                return
+            copy = await Copy.load(db, _language(user))
+        topic = message.message_thread_id if message.is_topic_message else 1
+        if topic is None:
+            return
+        await bot.send_message(
+            message.chat.id,
+            copy("ta_topic_coordinates", chat_id=message.chat.id, topic_id=topic),
+            message_thread_id=None if topic == 1 else topic,
+            parse_mode=None,
+        )
+
     async def open(self, message: Message, command: CommandObject, bot: Bot) -> None:
         user = message.from_user
         if user is None or user.is_bot:
@@ -257,6 +281,7 @@ def create_admin_router(
     handler = AdminRouter(sessions, signer, throttle, SecretBox(settings), origin)
     router = Router(name="telegram-admin")
     router.message.register(handler.open, Command("admin"))
+    router.message.register(handler.topic_id, Command("topic_id"))
     router.message.register(handler.open, CommandStart(deep_link=True, magic=F.args == "manage"))
     router.message.register(handler.draft, Command("admin_text"))
     router.callback_query.register(handler.callback, F.data.startswith("a."))

@@ -1,6 +1,15 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, LargeBinary, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    LargeBinary,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -65,12 +74,18 @@ class AdminRateLimit(Base):
 
 class TelegramAdminAccess(Base):
     __tablename__ = "telegram_admin_access"
+    __table_args__ = (
+        CheckConstraint(
+            "NOT persistent_owner OR (code_hash IS NULL AND active_until IS NULL)",
+            name="persistent_owner",
+        ),
+    )
 
     admin_id: Mapped[int] = mapped_column(
         ForeignKey("admins.id", ondelete="CASCADE"), primary_key=True
     )
-    web_session_hash: Mapped[str] = mapped_column(
-        ForeignKey("admin_sessions.token_hash", ondelete="CASCADE"), index=True
+    web_session_hash: Mapped[str | None] = mapped_column(
+        ForeignKey("admin_sessions.token_hash", ondelete="SET NULL"), index=True
     )
     security_version: Mapped[int] = mapped_column(BigInteger)
     telegram_id: Mapped[int] = mapped_column(BigInteger)
@@ -81,3 +96,4 @@ class TelegramAdminAccess(Base):
     active_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     confirmed_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     intent: Mapped[dict[str, str] | None] = mapped_column(JSONB(none_as_null=True))
+    persistent_owner: Mapped[bool] = mapped_column(server_default=text("false"))

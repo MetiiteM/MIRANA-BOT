@@ -1156,6 +1156,16 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     issued = await case.client.post(path, headers=headers)
     assert issued.status_code == 200 and issued.headers["Cache-Control"] == "no-store"
     code = issued.json()["code"]
+    coordinates = command_payload(74, "/topic_id")
+    coordinates["message"].update(
+        chat={"type": "supergroup", "id": -1001234567890, "is_forum": True},
+        message_thread_id=42,
+        is_topic_message=True,
+    )
+    await feed(runtime, coordinates)
+    assert stub.sends[-1].chat_id == -1001234567890
+    assert stub.sends[-1].message_thread_id == 42
+    assert "-1001234567890" in stub.sends[-1].text and "42" in stub.sends[-1].text
     async with sessions() as db:
         row = await db.get_one(TelegramAdminAccess, owner_id)
         assert row.code_hash == admin_auth.digest(code)
@@ -1183,6 +1193,10 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     await feed(runtime, command_payload(4, f"/admin {code}"))
     home = stub.sends[-1]
     assert home.protect_content is True and code not in home.text
+    assert "تا زمان لغو" in home.text
+    access_state = (await case.client.get(path)).json()
+    assert access_state["persistent_owner"] and access_state["active_until"] is None
+    assert access_state["elevated_until"] is None
     home_markup = home.reply_markup
     assert home_markup and home_markup.inline_keyboard[0][0].url == f"{ORIGIN}/#/"
     assert [len(row) for row in home_markup.inline_keyboard[1:]] == [2, 2, 1]
@@ -1217,12 +1231,18 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     await choose("", data=callback_for(home, "کاربران و فروش"))
     await choose("سرویس‌ها")
     await choose(f"سرویس #{service_id}")
-    assert "حجم 1 گیبی‌بایت" in stub.screens[-1].text
+    assert "حجم 1 گیگابایت" in stub.screens[-1].text
     await choose("", data=callback_for(home, "تنظیمات و سیستم"))
     group_settings = callback_for(home, "تنظیمات و سیستم")
     await choose("👤 حساب‌های ادمین")
     await choose("manager · فعال")
     assert "نقش" in stub.screens[-1].text
+    assert "این کار تأیید تازه می‌خواهد" in stub.screens[-1].text
+    assert (await case.client.post(path + "/confirm", headers=headers)).status_code == 204
+    assert (await case.client.get(path)).json()["elevated_until"]
+    await choose("", data=group_settings)
+    await choose("👤 حساب‌های ادمین")
+    await choose("manager · فعال")
     await choose("غیرفعال‌کردن")
     await choose("تأیید و اعمال")
     async with sessions() as db:
@@ -1335,15 +1355,76 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     assert stub.screens[-1].reply_markup is not None
     async with sessions() as db:
         assert await SettingsStore().get(db, defaults.MAINTENANCE_MODE)
-    assert (await case.client.get(path)).json()["active_until"]
+    assert (await case.client.get(path)).json()["persistent_owner"]
+    case.clock.now += timedelta(minutes=6)
+    await choose("", data=callback_for(home, "ربات و محتوا"))
+    await choose("⚙️ تنظیمات ربات")
+    await choose("حالت نگهداری")
+    assert "این کار تأیید تازه می‌خواهد" in stub.screens[-1].text
+    assert (await case.client.post(path + "/confirm", headers=headers)).status_code == 403
+    assert (await case.client.post(BASE + "/auth/logout", headers=headers)).status_code == 204
+    case.clock.now += timedelta(days=2)
+    await feed(runtime, command_payload(next(turns), "/admin"))
+    assert "تا زمان لغو" in stub.screens[-1].text
+    await choose("پلن‌ها و اتصال‌ها")
+    await choose("پلن‌ها")
+    await choose("Synthetic plan · غیرفعال")
+    assert "50,000.1 تومان" in stub.screens[-1].text
+    session = await case.login()
+    csrf = session["csrf_token"]
+    headers = {"X-CSRF-Token": csrf}
+    assert (await case.client.get(path)).json()["persistent_owner"]
     assert (await case.client.delete(path, headers=headers)).status_code == 204
     await choose("", data=go_plans)
     revoked = stub.screens[-1].reply_markup
     assert revoked and revoked.inline_keyboard[0][0].url == f"{ORIGIN}/#/telegram"
-    assert not (await case.client.get(path)).json()["active_until"]
+    assert not (await case.client.get(path)).json()["persistent_owner"]
 
+    await case.elevate(csrf)
     fresh = await case.client.post(path, headers=headers)
     case.clock.now += timedelta(minutes=4)
     await feed(runtime, command_payload(next(turns), f"/admin {fresh.json()['code']}"))
     expired = stub.sends[-1].reply_markup
     assert expired and expired.inline_keyboard[0][0].callback_data is None
+    fresh = await case.client.post(path, headers=headers)
+    await feed(runtime, command_payload(next(turns), f"/admin {fresh.json()['code']}"))
+    assert "تا زمان لغو" in stub.screens[-1].text
+    changed = await case.client.put(
+        BASE + "/auth/password", headers=headers, json={"password": "synthetic-new-password-only"}
+    )
+    assert changed.status_code == 204
+    await feed(runtime, command_payload(next(turns), "/admin"))
+    locked = stub.sends[-1].reply_markup
+    assert locked and all(
+        button.callback_data is None for row in locked.inline_keyboard for button in row
+    )
+
+
+async def test_non_owner_telegram_access_still_expires(
+    admin_case: Case, sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = admin_case
+    monkeypatch.setattr(
+        telegram_admin, "queue", SimpleNamespace(database_now=case.clock.database_now)
+    )
+    async with sessions.begin() as db:
+        manager = (await db.scalars(select(Admin).where(Admin.username == "manager"))).one()
+        manager.telegram_id = CHAT
+    session = await case.login("manager")
+    csrf = session["csrf_token"]
+    headers = {"X-CSRF-Token": csrf}
+    await case.elevate(csrf, "manager")
+    path = BASE + "/auth/telegram"
+    issue = await case.client.post(path, headers=headers)
+    assert issue.status_code == 200
+    bot_id = telegram_admin.configured_bot(case.app.state.settings)
+    assert bot_id is not None
+    async with sessions.begin() as db:
+        assert await telegram_admin.connect(db, CHAT, bot_id, issue.json()["code"])
+        access = await telegram_admin.active(db, CHAT, bot_id)
+        assert access is not None and access.active_until is not None
+    assert not (await case.client.get(path)).json()["persistent_owner"]
+    assert (await case.client.post(path + "/confirm", headers=headers)).status_code in {401, 403}
+    case.clock.now += timedelta(minutes=31)
+    async with sessions.begin() as db:
+        assert await telegram_admin.active(db, CHAT, bot_id) is None

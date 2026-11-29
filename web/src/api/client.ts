@@ -17,6 +17,8 @@ api.use({
 })
 
 const requestErrors: ReadonlyMap<string, string> = new Map([
+  ["topic_not_configured", "برای این گزارش شناسهٔ گروه و تاپیک را ذخیره کنید."],
+  ["topic_bot_not_configured", "ربات تلگرام روی سرور تنظیم نشده است."],
   ["catalog_destination_required", "برای فعال‌کردن پلن، دست‌کم یک مقصد آمادهٔ فروش لازم است."],
   ["catalog_location_unavailable", "یکی از موقعیت‌های انتخاب‌شده دیگر در دسترس نیست. فهرست موقعیت‌ها را تازه کنید و دوباره انتخاب کنید."],
   ["catalog_trial_price", "قیمت پلن آزمایشی باید صفر تومان باشد."],

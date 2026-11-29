@@ -15,6 +15,7 @@ from aiogram.methods import (
     EditMessageText,
     GetChatMember,
     GetMe,
+    SendDocument,
     SendMessage,
     SendPhoto,
 )
@@ -81,7 +82,7 @@ class StubTelegram(BaseSession):
             else:
                 self._retired.add(key)
             return True
-        if isinstance(method, SendMessage | SendPhoto):
+        if isinstance(method, SendMessage | SendPhoto | SendDocument):
             if self.fail_send:
                 self.fail_send = False
                 raise TelegramBadRequest(method=method, message="synthetic-private-error")

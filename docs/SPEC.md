@@ -189,16 +189,22 @@ link to see it and its QR. Linking is read-only on the panel and does not
 create an order. The external service does not have bot renewal or deletion
 controls.
 
-Plan buttons include the duration, data allowance and price. Back from the
+Plan buttons show the name and price by default. The owner can show data
+and duration instead of the name or include all fields. The detailed offer
+always shows the duration, allowance and price. Display GB with the existing
+1,024-based allowance. Back from the
 purchase quote returns to location selection. Back from the payment method
 screen returns to the quote. In the service screen, remaining data and the
 expiry appear above the subscription link, QR, renewal and available add-ons.
 The QR can be closed without opening a new copy of the service screen.
 
 The admin settings include separate destinations for receipt intake, completed
-purchases and renewals, operational alerts and the daily report. Each destination
+purchases and renewals, operational alerts, daily reports and encrypted backups.
+Each destination
 uses the numeric supergroup ID and topic ID. The Telegram bot needs permission
-to post in the chosen topic. Blank destinations are disabled. When no errors
+to post in the chosen topic. The linked owner can retrieve these IDs with
+`/topic_id`. A test button queues a non-sensitive message to the saved route.
+Blank destinations are disabled. When no errors
 topic is configured, operational alerts continue to use the existing alert
 chat list. Receipt topic messages contain the payment reference and invoice
 amount. Review images and actions use the private reviewer flow. The previous
@@ -366,7 +372,10 @@ maintenance follows repeated failures across the enabled sales panels.
 The operations page reports remote client drift in expiry, traffic and
 enabled state, alongside wallet reconciliation. Encrypted backup archives
 include the receipts stored in PostgreSQL. An optional secondary directory
-receives a second encrypted copy. The restore command verifies the archive
+receives a second encrypted copy. An optional forum topic receives the
+encrypted database archive through a separate job after the local backup
+completes. If the archive exceeds the Telegram upload limit, the topic receives
+a status message. The restore command verifies the archive
 before restoring into an empty database in one transaction.
 
 ## 16. Deployment & distribution
@@ -455,8 +464,15 @@ administration** in the web navigation, confirm identity and issue an
 `/admin CODE` command. The code
 expires within three minutes and is consumed once, in the linked account's
 private chat with the configured bot. `/admin` reopens the menu while access
-is active. Access expires within 30 minutes and follows the issuing web
-session. It can also be ended from either interface.
+is active. An owner activates routine access once and keeps it until it is
+revoked. It survives web logout and expiry. The active account, owner role,
+second factor, Telegram ID, bot ID and security version are checked on every
+request. A password or identity change invalidates the grant. The owner
+explicitly chooses **Confirm sensitive actions** for up to five minutes of
+web-backed elevation. Other administrators' access expires within 30 minutes
+and follows the issuing web session. Access can be revoked from either interface.
+Database backups exclude Telegram grants so a restore cannot re-enable a
+revoked connection.
 
 Linked active owners see a management shortcut in their private customer
 menu. It opens the same authenticated console. The console groups authorized

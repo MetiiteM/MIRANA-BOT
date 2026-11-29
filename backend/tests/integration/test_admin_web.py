@@ -12,12 +12,13 @@ from secrets import token_hex
 import pyotp
 import pytest
 import uvicorn
-from aiogram.methods import SendPhoto
+from aiogram.methods import SendMessage, SendPhoto
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 from pydantic import SecretStr
 from sqlalchemy import func, select
 
 from app import main
+from app.bot import topic_delivery
 from app.bot.dispatcher import build_bot
 from app.bot.middleware import Throttle
 from app.bot.notifications import TelegramDelivery
@@ -28,6 +29,7 @@ from app.models import (
     Admin,
     AdminRecoveryCode,
     BankCard,
+    Job,
     Location,
     Order,
     PanelInbound,
@@ -54,6 +56,7 @@ from app.services import (
     provisioning,
     subscriptions,
     support,
+    topic_reports,
 )
 from app.services.bot_content import Audience, load_menu
 from app.services.seed import seed
@@ -259,6 +262,8 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
     catalog = stub.screens[-1].reply_markup
     assert isinstance(catalog, InlineKeyboardMarkup)
     assert "50,000 تومان" in catalog.inline_keyboard[0][0].text
+    assert "0.5 گیگابایت · 30 روز" in catalog.inline_keyboard[0][0].text
+    assert "پلن تست مرورگر" not in catalog.inline_keyboard[0][0].text
     for update_id in (3, 4):
         await feed(runtime, callback_payload(update_id, first_callback(stub.screens[-1])))
     assert "40,000 تومان" in stub.screens[-1].text
@@ -322,3 +327,14 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
     assert links.inline_keyboard[1][0].url == "https://downloads.example.invalid/instructions"
     await feed(runtime, callback_payload(13, callback_for(guide, "بازگشت")))
     callback_for(stub.screens[-1], "اندروید · Fixture Android")
+    async with sessions.begin() as db:
+        report = await db.scalar(
+            select(Job).where(
+                Job.type == topic_reports.DELIVER, Job.payload["template"].astext == "topic_test"
+            )
+        )
+        assert report is not None
+        await topic_delivery.send_report(runtime.bot, db, report)
+    message = stub.requests[-1]
+    assert isinstance(message, SendMessage)
+    assert (message.chat_id, message.message_thread_id) == (-1001234567890, 43)

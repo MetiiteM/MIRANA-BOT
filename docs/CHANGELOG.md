@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.11
+
+- Keep the linked owner's private Telegram management active after a one-time
+  activation. Confirm sensitive actions separately from the web dashboard.
+- Display familiar GB labels and let the owner choose plan button details.
+  Upgrade stock text without replacing customized labels.
+- Send encrypted database backups to an optional forum topic. Separate
+  delivery retries from local backup and restore.
+- Look up forum topic IDs in Telegram and test saved routes from Bot Settings.
+  Route General messages without a thread parameter.
+
 ## 0.5.10
 
 - Set a panel's subscription base URL from the plan editor, preserving the

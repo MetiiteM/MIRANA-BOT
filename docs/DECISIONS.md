@@ -1,5 +1,31 @@
 # Decisions
 
+## Persistent private Telegram owner access
+
+- After a confirmed one-time code exchange, keep the owner's routine grant
+  separate from web session lifetime. Check the role, account security
+  version, second factor, Telegram ID and bot ID on every access.
+- Link sensitive actions to a fresh web authorization. Web expiry or sign-out
+  ends that authorization. Explicit revocation ends the owner grant and
+  invalidates its signed keyboards. Other administrators keep timed grants.
+- Omit Telegram grants from database archives so restoring an older backup
+  cannot restore a revoked grant.
+
+## Storefront labels and Telegram report delivery
+
+- Default plan buttons to name and price. Offer data and duration in place
+  of the name or alongside it. Display GB using the existing 1,024-based
+  data allowance so current plans and remote quotas keep their byte values.
+- Store encrypted Telegram backup delivery as a separate retryable job.
+  Recheck the saved destination at delivery time and keep the local archive
+  available when upload is unavailable. Run dumps and uploads separately
+  from regular worker jobs. Apply the cloud Bot API file limit.
+  [Telegram Bot API](https://core.telegram.org/bots/api#senddocument)
+- Use per-purpose destinations and a test message to verify each saved
+  route, following operational patterns in
+  [3x-ui](https://github.com/MHSanaei/3x-ui/releases) and
+  [Remnawave backup tooling](https://github.com/PEDZEO/remnawave-panel-backup-telegram).
+
 ## Wallet preset units and connection guides
 
 - Keep stored wallet presets in integer rials. The web editor converts

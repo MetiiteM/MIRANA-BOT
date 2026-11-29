@@ -2,15 +2,16 @@ from collections import defaultdict
 from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.admin.deps import DB, require, signed_in
 from app.api.admin.query import PathId, Slice, page
+from app.jobs import queue
 from app.models import BotText, MenuLabel, MenuNode
 from app.schemas import admin as schema
-from app.services import admin_auth, admin_content, connection_guide, defaults
+from app.services import admin_auth, admin_content, audit, connection_guide, defaults, topic_reports
 from app.services.settings import SettingsStore
 
 router = APIRouter(dependencies=[Depends(signed_in)])
@@ -33,6 +34,21 @@ async def set_setting(
     if admin_content.requires_setting_step_up(key) and not ctx.elevated:
         raise HTTPException(403, "Recent administrator authentication required.")
     return await admin_content.set_setting(db, key, data.value, ctx.actor)
+
+
+@router.post("/settings/telegram-topics/{topic}/test", status_code=204, tags=["admin settings"])
+async def test_telegram_topic(
+    request: Request, topic: defaults.TopicKind, db: DB, ctx: SettingsWrite
+) -> None:
+    if request.app.state.settings.telegram_bot_token is None:
+        raise HTTPException(503, "topic_bot_not_configured")
+    now = await queue.database_now(db)
+    slot = int(now.timestamp()) // 60
+    if not await topic_reports.enqueue(db, topic, "topic_test", f"test:{slot}"):
+        raise HTTPException(422, "topic_not_configured")
+    await audit.log(
+        db, actor=ctx.actor, action="topic.test", entity="telegram_topic", entity_id=topic
+    )
 
 
 @router.get("/connection-guide", tags=["admin bot content"])

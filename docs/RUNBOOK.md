@@ -173,7 +173,7 @@ To get the new menu on an older installation, update the existing checkout
 once. Run this from the directory containing `MIRANA-BOT`.
 
 ```bash
-git -C MIRANA-BOT fetch origin tag v0.5.10 && git -C MIRANA-BOT checkout --detach v0.5.10 && bash MIRANA-BOT/deploy/install.sh --setup
+git -C MIRANA-BOT fetch origin tag v0.5.11 && git -C MIRANA-BOT checkout --detach v0.5.11 && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer preserves host settings and uses the same encrypted backup
@@ -277,14 +277,26 @@ Persian or English bot message. The confirmation shows the proposed change.
    within three minutes. Use **Manage the bot** in the owner's private menu
    or `/admin` to reopen the active panel.
 4. Choose **End access** in Telegram or **Revoke access** in the web panel
-   to close the session. Signing out of its issuing web session also revokes it.
+   to revoke the connection. After a one-time activation, the owner's routine
+   access remains active in the bot's private chat until revoked. Other roles
+   keep timed access linked to their web session.
+5. For sensitive actions, open **Telegram administration → Confirm sensitive
+   actions**. This grants a short web-backed authorization without issuing a new code.
+   Database archives omit Telegram grants. Reactivate access after a restore.
 
-Under **Settings and system → Bot settings** choose the language, display currency, payment window
-or reminder thresholds and confirm the proposed value. Payment window and
+Under **Bot and content → Bot settings** choose the language, display currency,
+plan button format, payment window or reminder thresholds. Payment window and
 maintenance changes require recent identity verification.
 
 In a forum group, `/admin` offers a link to the bot's private chat. Continue
 to use **Telegram report topics** in Bot Settings for operational reports.
+The linked owner can run `/topic_id` in each forum topic, then enter the group
+and topic IDs in Bot Settings. Use **Send a test to the saved destination**
+and check the topic. Use topic ID 1 for General.
+The optional Backups topic receives encrypted database archives from the
+nightly or web-requested backup job. Keep the encryption key in a separate
+location. Archives over the Telegram upload limit remain available on the
+server and the topic receives a status message.
 
 ## Rotate credentials and respond to incidents
 

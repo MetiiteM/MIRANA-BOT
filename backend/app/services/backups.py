@@ -20,7 +20,7 @@ from app.core.config import Settings
 from app.core.db import lock_key
 from app.core.errors import ConfigurationError, InvalidOperation
 from app.models import Job
-from app.services import audit, defaults
+from app.services import audit, defaults, topic_reports
 from app.services.settings import SettingsStore
 
 BACKUP = "operations.backup"
@@ -112,6 +112,7 @@ async def dump(settings: Settings, target: Path, *, schema: str | None = None) -
         postgres_executable(settings, "pg_dump"),
         "--format=custom",
         "--no-password",
+        "--exclude-table-data=*.telegram_admin_access",
         "--lock-wait-timeout=10s",
     ]
     if schema is not None:
@@ -266,14 +267,28 @@ def _replicate(source: Path, target: Path) -> None:
             partial.unlink(missing_ok=True)
 
 
-async def run(db: AsyncSession, job: Job, settings: Settings) -> None:
-    await lock_key(db, "operations", "backup")
+def archive_for_job(settings: Settings, job: Job) -> Path:
     target = directory(settings)
     if target is None:
         raise ConfigurationError("Configure BACKUP_DIR before creating backups.")
-    await asyncio.to_thread(target.mkdir, parents=True, exist_ok=True)
     stamp = job.created_at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-    path = target / f"mirana-{stamp}-{job.id}.mbak"
+    return target / f"mirana-{stamp}-{job.id}.mbak"
+
+
+def encrypted_archive_size(path: Path) -> int:
+    if path.is_symlink():
+        raise InvalidOperation("The backup path must identify a generated archive.")
+    with path.open("rb") as archive:
+        if archive.read(len(_MAGIC)) != _MAGIC:
+            raise InvalidOperation("The backup is not a Mirana encrypted archive.")
+        return os.fstat(archive.fileno()).st_size
+
+
+async def run(db: AsyncSession, job: Job, settings: Settings) -> None:
+    await lock_key(db, "operations", "backup")
+    path = archive_for_job(settings, job)
+    target = path.parent
+    await asyncio.to_thread(target.mkdir, parents=True, exist_ok=True)
     if not await asyncio.to_thread(path.is_file):
         await dump(settings, path)
     secondary = settings.backup_secondary_dir
@@ -292,3 +307,12 @@ async def run(db: AsyncSession, job: Job, settings: Settings) -> None:
         entity_id=job.id,
         after={"archive": path.name, "secondary_copy": secondary is not None},
     )
+    if settings.telegram_bot_token is not None:
+        await topic_reports.enqueue(
+            db,
+            "backups",
+            "topic_backup_ready",
+            str(job.id),
+            job_type=topic_reports.DELIVER_BACKUP,
+            backup=job.id,
+        )

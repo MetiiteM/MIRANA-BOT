@@ -53,6 +53,30 @@ async def test_seed_idempotent_preserves_operator_edits(sessions: Sessions) -> N
         assert await session.scalar(select(func.count()).select_from(AuditLog)) == 1
 
 
+async def test_retail_copy_upgrade_preserves_edited_labels(sessions: Sessions) -> None:
+    def migrate(connection: Connection, revision: str, *, upgrade: bool) -> None:
+        config = Config(str(ROOT / "alembic.ini"), attributes={"connection": connection})
+        (command.upgrade if upgrade else command.downgrade)(config, revision)
+
+    async with sessions.begin() as session:
+        assert await seed(session)
+        await session.execute(
+            update(BotText)
+            .where(BotText.key == "quantity_gib", BotText.lang == "en")
+            .values(value="{{ amount }} custom unit")
+        )
+        connection = await session.connection()
+        await connection.run_sync(migrate, "0015_inbound_ports", upgrade=False)
+        fa = await session.get_one(BotText, ("quantity_gib", "fa"), populate_existing=True)
+        assert fa.value == "{{ amount }} گیبی‌بایت"
+        await connection.run_sync(migrate, "head", upgrade=True)
+        await session.refresh(fa)
+        assert fa.value == "{{ amount }} گیگابایت"
+        assert (
+            await session.get_one(BotText, ("quantity_gib", "en"), populate_existing=True)
+        ).value == "{{ amount }} custom unit"
+
+
 async def test_menu_upgrade_refreshes_stock_layout_and_preserves_edited_copy(
     sessions: Sessions,
 ) -> None:

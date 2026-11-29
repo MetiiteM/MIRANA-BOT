@@ -602,6 +602,7 @@ def snapshot(stack: Stack, destination: Path, passphrase: str) -> None:
                 "-Fc",
                 "--no-owner",
                 "--no-acl",
+                "--exclude-table-data=*.telegram_admin_access",
                 "--lock-wait-timeout=10s",
                 stdout=target,
             )

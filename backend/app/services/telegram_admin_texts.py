@@ -68,6 +68,10 @@ TEXTS = {
     "ta_setting_en": {"fa": "انگلیسی", "en": "English"},
     "ta_setting_toman": {"fa": "تومان", "en": "Toman"},
     "ta_setting_rial": {"fa": "ریال", "en": "Rial"},
+    "ta_plan_button_style": {"fa": "نمایش دکمهٔ خرید پلن", "en": "Plan button format"},
+    "ta_setting_name": {"fa": "نام و قیمت", "en": "Name and price"},
+    "ta_setting_details": {"fa": "حجم، مدت و قیمت", "en": "Data, duration and price"},
+    "ta_setting_both": {"fa": "نام، حجم، مدت و قیمت", "en": "Name, data, duration and price"},
     "ta_setting_current": {"fa": "مقدار فعلی: {{ value }}", "en": "Current value: {{ value }}"},
     "ta_setting_change": {
         "fa": "«{{ title }}» به «{{ value }}» تغییر کند؟",
@@ -78,6 +82,10 @@ TEXTS = {
     "ta_private": {
         "fa": "پنل مدیریت در گفت‌وگوی خصوصی ربات باز می‌شود.",
         "en": "Open the admin panel in the bot’s private chat.",
+    },
+    "ta_topic_coordinates": {
+        "fa": "شناسهٔ گروه: {{ chat_id }}\nشناسهٔ تاپیک: {{ topic_id }}",
+        "en": "Group ID: {{ chat_id }}\nTopic ID: {{ topic_id }}",
     },
     "ta_open": {"fa": "باز کردن در پیوی", "en": "Open private chat"},
     "ta_locked": {
@@ -102,6 +110,15 @@ TEXTS = {
         "en": "The operation did not go through. Check its status and try again.",
     },
     "ta_expiry": {"fa": "مهلت دسترسی تا {{ time }}", "en": "Access expires {{ time }}"},
+    "ta_owner_access_active": {
+        "fa": "دسترسی مالک در این گفت‌وگو تا زمان لغو فعال است.",
+        "en": "Owner access in this chat stays active until revoked.",
+    },
+    "ta_sensitive_owner": {
+        "fa": "این کار تأیید تازه می‌خواهد. در پنل وب «تأیید عملیات حساس» را بزنید.",
+        "en": "This action needs fresh confirmation. Choose Confirm sensitive actions on the web.",
+    },
+    "ta_confirm_sensitive": {"fa": "تأیید عملیات حساس", "en": "Confirm sensitive actions"},
     "ta_metrics": {
         "fa": "کاربران {{ users }}  ·  سرویس فعال {{ services }}\n"
         "رسید در انتظار {{ receipts }}  ·  کار ناموفق {{ jobs }}",
@@ -141,7 +158,7 @@ TEXTS = {
     "ta_services": {"fa": "سرویس‌ها", "en": "Services"},
     "ta_service_name": {"fa": "سرویس #{{ id }}", "en": "Service #{{ id }}"},
     "ta_service_expires": {"fa": "انقضا {{ date }}", "en": "Expires {{ date }}"},
-    "ta_service_quota": {"fa": "حجم {{ quota }} گیبی‌بایت", "en": "Quota {{ quota }} GiB"},
+    "ta_service_quota": {"fa": "حجم {{ quota }} گیگابایت", "en": "Quota {{ quota }} GB"},
     "ta_unknown": {"fa": "وضعیت نامشخص", "en": "Unknown status"},
     "ta_menu": {"fa": "دکمه‌های منو", "en": "Menu buttons"},
     "ta_texts": {"fa": "متن‌های ربات", "en": "Bot messages"},

@@ -10,6 +10,7 @@ from app.services import defaults
 from app.services.settings import SettingsStore
 
 DELIVER = "operations.topic_report"
+DELIVER_BACKUP = "operations.topic_backup"
 DAILY = "operations.daily_report"
 TEHRAN = ZoneInfo("Asia/Tehran")
 
@@ -19,6 +20,8 @@ async def enqueue(
     topic: defaults.TopicKind,
     template: str,
     event_key: str,
+    *,
+    job_type: str = DELIVER,
     **values: int,
 ) -> bool:
     routes = await SettingsStore().get(db, defaults.ADMIN_TOPICS)
@@ -27,7 +30,7 @@ async def enqueue(
         return False
     await queue.enqueue(
         db,
-        DELIVER,
+        job_type,
         {
             "topic": topic,
             "template": template,

@@ -22,7 +22,8 @@ PositiveInteger = Annotated[int, Field(gt=0, le=2**31 - 1)]
 ReceiptReviewMode = Literal["manual", "assisted", "auto_approve"]
 Language = Literal["fa", "en"]
 Currency = Literal["rial", "toman"]
-TopicKind = Literal["receipts", "sales", "errors", "daily"]
+PlanButtonStyle = Literal["name", "details", "both"]
+TopicKind = Literal["receipts", "sales", "errors", "daily", "backups"]
 
 
 class TopicDestination(BaseModel):
@@ -39,6 +40,7 @@ class TopicRoutes(BaseModel):
     sales: TopicDestination | None = None
     errors: TopicDestination | None = None
     daily: TopicDestination | None = None
+    backups: TopicDestination | None = None
 
 
 PAYMENT_WINDOW = Definition[int](
@@ -76,6 +78,9 @@ BACKUP_RETENTION_DAYS = Definition[int](
 DEFAULT_LANGUAGE = Definition[Language]("default_language", "string", "fa", TypeAdapter(Language))
 CURRENCY_DISPLAY = Definition[Currency](
     "currency_display", "string", "toman", TypeAdapter(Currency)
+)
+PLAN_BUTTON_STYLE = Definition[PlanButtonStyle](
+    "plan_button_style", "string", "name", TypeAdapter(PlanButtonStyle)
 )
 FORCE_JOIN = Definition[list[str]]("force_join_channels", "string_list", [], TypeAdapter(list[str]))
 BOT_FEATURE_FLAGS = Definition[list[str]](
@@ -165,6 +170,7 @@ SETTINGS = (
     BACKUP_RETENTION_DAYS,
     DEFAULT_LANGUAGE,
     CURRENCY_DISPLAY,
+    PLAN_BUTTON_STYLE,
     FORCE_JOIN,
     BOT_FEATURE_FLAGS,
     TOPUP_PRESETS,
@@ -302,8 +308,8 @@ TEXTS = {
     "guide_platform_linux": {"fa": "لینوکس", "en": "Linux"},
     "guide_platform_other": {"fa": "سایر", "en": "Other"},
     "choose_plan": {
-        "fa": "🛒 خرید اشتراک\n\nمدت، حجم و قیمت پلن‌ها را روی دکمه‌ها ببینید و یکی را انتخاب کنید.",
-        "en": "🛒 Buy a subscription\n\nCompare duration, data, and price on the buttons below.",
+        "fa": "🛒 خرید اشتراک\n\nبرای دیدن جزئیات و انتخاب موقعیت، یک پلن را بزنید.",
+        "en": "🛒 Buy a subscription\n\nChoose a plan to see its details and available locations.",
     },
     "no_plans": {
         "fa": "🛒 پلن‌های خرید\n\nفعلاً پلنی برای خرید در دسترس نیست. کمی بعد دوباره بررسی کنید.",
@@ -312,6 +318,14 @@ TEXTS = {
     "plan_choice": {
         "fa": "{{ name }} · {{ days }} روز · {{ quota }} · {{ price }}",
         "en": "{{ name }} · {{ days }} days · {{ quota }} · {{ price }}",
+    },
+    "plan_choice_name": {
+        "fa": "{{ name }} · {{ price }}",
+        "en": "{{ name }} · {{ price }}",
+    },
+    "plan_choice_details": {
+        "fa": "{{ quota }} · {{ days }} روز · {{ price }}",
+        "en": "{{ quota }} · {{ days }} days · {{ price }}",
     },
     "choose_location": {
         "fa": "📍 انتخاب موقعیت سرور\n\nپلن: {{ name }}\n"
@@ -353,7 +367,7 @@ TEXTS = {
         "en": "📊 {{ operation }} · Order #{{ id }}\n\nPlan: {{ plan }} · {{ location }}\n"
         "Additional data: {{ quota }}\n\nTotal: {{ price }}\nStatus: {{ status }}",
     },
-    "quantity_gib": {"fa": "{{ amount }} گیبی‌بایت", "en": "{{ amount }} GiB"},
+    "quantity_gib": {"fa": "{{ amount }} گیگابایت", "en": "{{ amount }} GB"},
     "unlimited": {"fa": "نامحدود", "en": "Unlimited"},
     "currency_rial": {"fa": "ریال", "en": "IRR"},
     "currency_toman": {"fa": "تومان", "en": "toman"},

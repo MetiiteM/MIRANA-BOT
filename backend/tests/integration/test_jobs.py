@@ -10,6 +10,7 @@ from app.jobs import queue, worker
 from app.jobs.schedules import PeriodicJob, schedule_due
 from app.jobs.worker import execute_claim
 from app.models import Job, User
+from app.services import topic_reports
 
 Sessions = async_sessionmaker[AsyncSession]
 pytestmark = pytest.mark.asyncio
@@ -200,3 +201,40 @@ async def test_worker_finishes_active_job_on_stop(
         job = await session.get_one(Job, job_id)
         assert job.status == "completed"
         assert await session.scalar(select(func.count()).select_from(User)) == 1
+
+
+async def test_backup_delivery_does_not_block_regular_jobs(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with sessions.begin() as session:
+        backup = await queue.enqueue(session, topic_reports.DELIVER_BACKUP, {})
+        regular = await queue.enqueue(session, "synthetic", {})
+    monkeypatch.setattr(worker, "create_engine", lambda settings: sessions.kw["bind"])
+    stop = asyncio.Event()
+    uploading = asyncio.Event()
+    finish_upload = asyncio.Event()
+    handled = asyncio.Event()
+
+    async def upload(session: AsyncSession, job: Job) -> None:
+        uploading.set()
+        await finish_upload.wait()
+
+    async def regular_job(session: AsyncSession, job: Job) -> None:
+        await uploading.wait()
+        handled.set()
+
+    task = asyncio.create_task(
+        worker.run(
+            Settings(), stop, {topic_reports.DELIVER_BACKUP: upload, "synthetic": regular_job}
+        )
+    )
+    try:
+        await asyncio.wait_for(handled.wait(), timeout=8)
+        assert not finish_upload.is_set()
+    finally:
+        stop.set()
+        finish_upload.set()
+        await asyncio.wait_for(task, timeout=8)
+    async with sessions() as session:
+        assert (await session.get_one(Job, backup.id)).status == "completed"
+        assert (await session.get_one(Job, regular.id)).status == "completed"
