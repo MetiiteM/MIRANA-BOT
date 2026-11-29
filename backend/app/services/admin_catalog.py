@@ -24,13 +24,19 @@ class PanelRegistrationError(InvalidOperation):
         super().__init__(self.code)
 
 
-class SaleDestinationRequired(InvalidOperation):
-    """An enabled plan needs an eligible location."""
+class CatalogInputError(InvalidOperation):
+    """A safe reason code for a rejected catalog edit."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        self.code = f"catalog_{reason}"
+        super().__init__(message)
 
 
 async def require_sale_destination(db: AsyncSession, location_ids: list[int]) -> None:
     if not await catalog.has_sale_destination(db, location_ids):
-        raise SaleDestinationRequired("Select at least one destination ready for sales.")
+        raise CatalogInputError(
+            "destination_required", "Select at least one destination ready for sales."
+        )
 
 
 async def save_plan(
@@ -43,9 +49,9 @@ async def save_plan(
     ids = sorted(set(data.location_ids))
     found = list(await db.scalars(select(Location.id).where(Location.id.in_(ids))))
     if len(found) != len(ids):
-        raise InvalidOperation("A selected location is unavailable.")
+        raise CatalogInputError("location_unavailable", "A selected location is unavailable.")
     if data.is_test and data.price != 0:
-        raise InvalidOperation("A trial plan must have zero price.")
+        raise CatalogInputError("trial_price", "A trial plan must have zero price.")
     if data.enabled:
         await require_sale_destination(db, ids)
     fields = data.model_dump(exclude={"visibility", "location_ids"})
@@ -81,7 +87,9 @@ async def save_location(
 ) -> Location:
     inbound = await db.get(PanelInbound, data.panel_inbound_id)
     if inbound is None or inbound.panel_id != data.panel_id:
-        raise InvalidOperation("The inbound does not belong to the chosen panel.")
+        raise CatalogInputError(
+            "inbound_mismatch", "The inbound does not belong to the chosen panel."
+        )
     fields = data.model_dump()
     location = (
         await db.get(Location, location_id, with_for_update=True)

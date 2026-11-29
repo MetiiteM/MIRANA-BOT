@@ -2,18 +2,25 @@ import asyncio
 import os
 import shutil
 import socket
-from contextlib import suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
+from itertools import count
 from pathlib import Path
 from secrets import token_hex
 
 import pyotp
 import pytest
 import uvicorn
+from aiogram.methods import SendPhoto
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 from pydantic import SecretStr
 from sqlalchemy import func, select
 
 from app import main
+from app.bot.dispatcher import build_bot
+from app.bot.middleware import Throttle
+from app.bot.notifications import TelegramDelivery
 from app.core.admin_credentials import hash_password
 from app.core.security import SecretBox
 from app.jobs import queue
@@ -22,22 +29,44 @@ from app.models import (
     AdminRecoveryCode,
     BankCard,
     Location,
-    Panel,
+    Order,
     PanelInbound,
     Payment,
     Plan,
     PlanLocation,
     Role,
+    Service,
     User,
     WalletEntry,
 )
+from app.panels.base import PanelDriver
+from app.panels.xui.config import XuiCredentials, parse_credentials
+from app.panels.xui.driver import open_xui
 from app.payments.receipts import sanitize
-from app.services import admin_auth, audit, checkout, payment_admins, support
+from app.services import (
+    admin_auth,
+    audit,
+    checkout,
+    orders,
+    panels,
+    payment_admins,
+    provisioning,
+    subscriptions,
+    support,
+)
 from app.services.bot_content import Audience, load_menu
 from app.services.seed import seed
-from tests.integration.test_bot_runtime import settings
-from tests.integration.test_commerce import Sessions
+from tests.integration.test_bot_runtime import (
+    StubTelegram,
+    callback_for,
+    callback_payload,
+    command_payload,
+    feed,
+    settings,
+)
+from tests.integration.test_commerce import ProvisioningHarness, Sessions, first_callback
 from tests.integration.test_payments import CHAT, card_number, sample_image
+from tests.panel_fake import BASE_URL, FakeXui
 
 WEB = Path(__file__).resolve().parents[3] / "web"
 
@@ -67,6 +96,23 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(main, "create_engine", lambda _: sessions.kw["bind"])
     monkeypatch.setattr(main, "create_session_factory", lambda _: sessions)
     cipher = SecretBox(config)
+    fake = FakeXui()
+    fake.inbounds[0].update(remark="مسیر اصلی", port=2053)
+    fake.inbounds[1].update(remark="مسیر استفاده‌نشده", port=8443)
+    untouched_inbound = fake.rows(2)[1]
+    subscription = "https://subscription.example.invalid/sub"
+
+    @asynccontextmanager
+    async def panel_transport(
+        kind: str, url: str, credentials: SecretStr
+    ) -> AsyncIterator[PanelDriver]:
+        assert kind == "xui" and url == BASE_URL
+        async with open_xui(
+            url, parse_credentials(credentials), transport=fake.transport()
+        ) as driver:
+            yield driver
+
+    monkeypatch.setattr(panels, "open_panel", panel_transport)
     password = "isolated-browser-fixture-2026"
     secret = pyotp.random_base32()
     recovery = token_hex(10)
@@ -96,26 +142,20 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
         )
         db.add_all([owner, user, card])
         await db.flush()
-        panel = Panel(
+        panel_id = await panels.register_xui(
+            db,
             name="پنل آزمایشی تهران",
-            type="xui",
-            base_url="https://panel.example.invalid",
-            auth_mode="cookie_login",
-            credentials_enc=cipher.encrypt(SecretStr("fixture-only")),
+            url=BASE_URL,
+            credentials=XuiCredentials(
+                username=SecretStr("fake-user"),
+                password=SecretStr("fake-password"),
+                identity_key=SecretStr("synthetic-key-" * 4),
+                subscription_base_url=subscription,
+            ),
+            cipher=cipher,
+            actor=audit.SYSTEM,
             is_staging=True,
-            capabilities_json=["sub_url"],
         )
-        db.add(panel)
-        await db.flush()
-        inbound = PanelInbound(
-            panel_id=panel.id, inbound_ref="1", label="مسیر اصلی", port=2053, protocol_notes="vless"
-        )
-        db.add(inbound)
-        await db.flush()
-        location = Location(name="ایران آزمایشی", panel_id=panel.id, panel_inbound_id=inbound.id)
-        db.add(location)
-        await db.flush()
-        catalog_location_id = location.id
         await support.post(
             db,
             body="Synthetic support thread",
@@ -190,9 +230,59 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
         assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 1
         plan = await db.scalar(select(Plan).where(Plan.name == "پلن تست مرورگر"))
         assert plan is not None and plan.price == 500_000 and plan.traffic_bytes == 536_870_912
-        assert await db.get(PlanLocation, (plan.id, catalog_location_id)) is not None
+        location = await db.scalar(select(Location).where(Location.name == "ایران آزمایشی"))
+        assert location is not None and location.panel_id == panel_id
+        inbound = await db.get(PanelInbound, location.panel_inbound_id)
+        assert inbound is not None and (inbound.inbound_ref, inbound.port) == ("1", 2053)
+        assert await db.get(PlanLocation, (plan.id, location.id)) is not None
         menu = await load_menu(db)
         assert menu.root_id is not None
         first, second, *_ = menu.children(menu.root_id, Audience(0, frozenset()))
         assert first.key == "my_services"
         assert second.key == "buy" and second.label("fa") == "خرید از مرورگر آزمایشی"
+
+    stub = StubTelegram()
+    ticks = count()
+    runtime = build_bot(
+        config, sessions, session=stub, throttle=Throttle(lambda: float(next(ticks)))
+    )
+    await feed(runtime, command_payload(1))
+    await feed(
+        runtime, callback_payload(2, callback_for(stub.screens[-1], "🛒 خرید از مرورگر آزمایشی"))
+    )
+    catalog = stub.screens[-1].reply_markup
+    assert isinstance(catalog, InlineKeyboardMarkup)
+    assert "50,000 تومان" in catalog.inline_keyboard[0][0].text
+    for update_id in (3, 4):
+        await feed(runtime, callback_payload(update_id, first_callback(stub.screens[-1])))
+    assert "40,000 تومان" in stub.screens[-1].text
+    assert "10,000 تومان" in stub.screens[-1].text
+    await feed(runtime, callback_payload(5, callback_for(stub.screens[-1], "پرداخت از کیف پول")))
+    confirmation = callback_for(stub.screens[-1], "تأیید")
+    for update_id in (6, 7):
+        await feed(runtime, callback_payload(update_id, confirmation))
+
+    harness = ProvisioningHarness(sessions, fake, provisioning.Provisioning(cipher))
+    await harness.job(orders.PROVISION, harness.service.apply_order)
+    await harness.job(subscriptions.NOTIFY, TelegramDelivery(runtime.bot, config, cipher).send)
+    assert fake.mutations["add"] == 1
+    assert fake.rows(2)[1] == untouched_inbound
+    photo = stub.requests[-1]
+    assert isinstance(photo, SendPhoto) and isinstance(photo.photo, BufferedInputFile)
+    assert photo.photo.data.startswith(b"\x89PNG\r\n\x1a\n")
+    assert photo.caption and f"{subscription}/" in photo.caption
+
+    async with sessions() as db:
+        order = (await db.scalars(select(Order))).one()
+        wallet = (await db.scalars(select(Payment).where(Payment.provider == "wallet"))).one()
+        service = (await db.scalars(select(Service))).one()
+        assert order.amount == 500_000 and order.discount == 100_000
+        assert order.final_amount == wallet.amount == 400_000
+        assert order.service_id == service.id and order.status == "completed"
+        assert service.status == "active" and service.panel_id == panel_id
+        assert service.location_id == location.id
+        ref = subscriptions.client_ref(service, cipher)
+        assert ref.inbound_id == "1"
+        assert any(row["email"] == ref.email for row in fake.rows(1)[1])
+        assert (await db.get_one(User, user_id)).balance_cached == 100_001
+        assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 2

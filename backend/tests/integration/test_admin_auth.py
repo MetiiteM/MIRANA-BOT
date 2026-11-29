@@ -770,6 +770,13 @@ async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
     entry = next(item for item in mapped.json()["items"] if item["inbound_ref"] == inbound_ref)
     inbound = entry["id"]
     assert entry["label"] == "Test first inbound" and entry["port"] == 9443
+    invalid_region = await case.client.post(
+        BASE + "/locations",
+        headers=headers,
+        json={"name": "Test location", "panel_id": panel_id + 1, "panel_inbound_id": inbound},
+    )
+    assert invalid_region.status_code == 400
+    assert invalid_region.json() == {"detail": "catalog_inbound_mismatch"}
     region = await case.client.post(
         BASE + "/locations",
         headers=headers,
@@ -787,6 +794,13 @@ async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
         "price": 500_000,
         "location_ids": [region.json()["id"]],
     }
+    invalid_location = await case.client.post(
+        BASE + "/plans",
+        headers=headers,
+        json={**plan_data, "location_ids": [region.json()["id"] + 1]},
+    )
+    assert invalid_location.status_code == 400
+    assert invalid_location.json() == {"detail": "catalog_location_unavailable"}
     sold = await case.client.post(BASE + "/plans", headers=headers, json=plan_data)
     assert sold.status_code == 400 and sold.json()["detail"] == "catalog_destination_required"
     subscription = await case.client.patch(
@@ -1151,6 +1165,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         assert await SettingsStore().get(db, defaults.CURRENCY_DISPLAY) == "rial"
     await choose("", data=go_plans)
     await choose("Synthetic plan · فعال")
+    assert "12,300 تومان" in stub.screens[-1].text
     await choose("غیرفعال‌کردن")
     obsolete = callback_for(stub.screens[-1], "تأیید و اعمال")
     await choose("انصراف")

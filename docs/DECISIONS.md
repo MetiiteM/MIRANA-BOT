@@ -10,6 +10,9 @@
   derive the route from the same records.
 - Convert tomans to integer rials at the web form boundary. One fractional
   toman digit preserves existing prices that contain an extra rial.
+- Exercise the browser and Telegram checkout against the same isolated
+  PostgreSQL schema. Use the recorded 3x-ui contract for sync and provisioning
+  so the test can verify the sale's actual inbound without writing to a live panel.
 
 ## Custom HTTPS ports and faster deployment
 

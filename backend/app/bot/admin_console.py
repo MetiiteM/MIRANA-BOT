@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.service_media import compact_id, jalali_time
 from app.core.errors import AuthorizationError, InvalidOperation, NotFound
+from app.core.money import format_money
 from app.models import Admin, BotText, Job, MenuNode, Order, Payment, Plan, Role, User
 from app.payments.card_to_card import KEY as CARD_PROVIDER
 from app.payments.card_to_card import REVIEW_STATES
@@ -108,7 +109,13 @@ class Copy:
                         key
                         for key in defaults.TEXTS
                         if key.startswith(
-                            ("ta_", "order_status_", "payment_reason_", "payment_state_")
+                            (
+                                "ta_",
+                                "currency_",
+                                "order_status_",
+                                "payment_reason_",
+                                "payment_state_",
+                            )
                         )
                     ]
                 ),
@@ -257,7 +264,8 @@ class Console:
         can_change = bool(section.write and self.access.allows(section.write, elevated=key == "j"))
         match row:
             case Plan():
-                screen.lines.extend((self.amount(row.price), jalali_time(row.created_at)))
+                price = format_money(row.price, "toman", label=self.t("currency_toman"))
+                screen.lines.extend((price, jalali_time(row.created_at)))
                 if can_change:
                     screen.add(
                         self.t("ta_disable" if row.enabled else "ta_enable"),

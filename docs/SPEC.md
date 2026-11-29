@@ -293,8 +293,11 @@ megabytes per gigabyte and converted to whole bytes for the API and panel.
 Plan prices are entered and displayed in tomans. The web UI converts the
 amount to integer rials before saving. Each plan shows its linked locations,
 panel names, inbound names, ports, and original inbound IDs.
+The Telegram administration screen also displays plan prices in tomans.
 An enabled plan requires an available sale destination. The storefront
 filters unavailable routes before a new order can be quoted.
+The admin form explains when a paid plan is marked as a trial, a location
+is no longer available, or the selected inbound does not match the panel.
 Only the owner role receives complete saved card numbers from the card
 listing. Other roles authorized to read cards receive the final four digits.
 Account settings use a browser preference for language and theme. Password

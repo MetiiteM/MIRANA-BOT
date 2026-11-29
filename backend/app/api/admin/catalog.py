@@ -106,8 +106,8 @@ async def _save_plan(
 ) -> schema.PlanOut:
     try:
         row = await admin_catalog.save_plan(db, data, ctx.actor, plan_id=plan_id)
-    except admin_catalog.SaleDestinationRequired:
-        raise HTTPException(400, "catalog_destination_required") from None
+    except admin_catalog.CatalogInputError as error:
+        raise HTTPException(400, error.code) from None
     return await _plan(db, row)
 
 
@@ -171,7 +171,7 @@ async def location(location_id: PathId, db: DB, _: CatalogRead) -> schema.Locati
 async def location_create(
     data: schema.LocationValue, db: DB, ctx: CatalogWrite
 ) -> schema.LocationOut:
-    return await _location(db, await admin_catalog.save_location(db, data, ctx.actor))
+    return await _save_location(db, data, ctx)
 
 
 @router.put("/locations/{location_id}", tags=["admin catalog"])
@@ -181,9 +181,21 @@ async def location_update(
     db: DB,
     ctx: CatalogWrite,
 ) -> schema.LocationOut:
-    return await _location(
-        db, await admin_catalog.save_location(db, data, ctx.actor, location_id=location_id)
-    )
+    return await _save_location(db, data, ctx, location_id=location_id)
+
+
+async def _save_location(
+    db: AsyncSession,
+    data: schema.LocationValue,
+    ctx: admin_auth.Current,
+    *,
+    location_id: int | None = None,
+) -> schema.LocationOut:
+    try:
+        row = await admin_catalog.save_location(db, data, ctx.actor, location_id=location_id)
+    except admin_catalog.CatalogInputError as error:
+        raise HTTPException(400, error.code) from None
+    return await _location(db, row)
 
 
 @router.delete("/locations/{location_id}", status_code=204, tags=["admin catalog"])

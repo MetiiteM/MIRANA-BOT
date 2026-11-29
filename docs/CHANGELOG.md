@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.9
+
+- Display plan prices in tomans in the Telegram admin console.
+- Explain rejected plan and location changes in the admin panel.
+- Verify a plan entered in tomans through browser setup, wallet purchase,
+  provisioning on the selected 3x-ui inbound, and subscription delivery.
+
 ## 0.5.8
 
 - Show the original 3x-ui inbound ID with the inbound name and port. Show
