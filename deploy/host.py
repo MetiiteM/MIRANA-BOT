@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import errno
 import getpass
 import hashlib
 import hmac
@@ -46,6 +47,8 @@ TOKEN = re.compile(r"[0-9]{5,16}:[A-Za-z0-9_-]{25,}")
 DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 SERVICES = ("caddy", "web", "worker", "bot", "postgres")
 EMBEDDED_POLLING_RELEASE = (0, 5, 4)
+OPTIMIZED_RELEASE = (0, 5, 7)
+DOMAIN_OPTIONS = ("MIRANA_DOMAIN_PORT", "MIRANA_DOMAIN_TLS")
 CONFIG_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_PROXY_URL", "TELEGRAM_API_BASE_URL", "LOG_LEVEL")
 LOCAL_KEYS = (
     "POSTGRES_PASSWORD",
@@ -60,7 +63,7 @@ REQUIRED_KEYS = {
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_WEBHOOK_SECRET",
 }
-OPTIONAL_KEYS = {*CONFIG_KEYS, "ADMIN_IP_ALLOWLIST"} - REQUIRED_KEYS
+OPTIONAL_KEYS = {*CONFIG_KEYS, "ADMIN_IP_ALLOWLIST", *DOMAIN_OPTIONS} - REQUIRED_KEYS
 PG_MAINTENANCE = "mirana_maintenance"
 PG_VOLUME = "mirana_postgres"
 LOCAL_ORIGIN = "https://localhost:8443"
@@ -193,14 +196,47 @@ def check_dns(domain: str) -> None:
         raise OperationError("The domain must resolve to public addresses.")
 
 
-def check_public_ports() -> None:
-    for port in (80, 443):
-        with socket.socket() as listener:
+def domain_port(value: str) -> int:
+    if re.fullmatch(r"[0-9]{1,5}", value):
+        port = int(value)
+        if port == 443 or 1024 <= port <= 65535:
+            return port
+    raise OperationError("Choose port 443 or a custom HTTPS port from 1024 to 65535.")
+
+
+def domain_settings(name: str, port: str | None, local_ca: bool) -> dict[str, str]:
+    if not name:
+        if port is not None or local_ca:
+            raise OperationError("Set a domain when choosing a public HTTPS port or certificate.")
+        return {"MIRANA_DOMAIN": ""}
+    https = domain_port(port if port is not None else "443")
+    if https == 443 and local_ca:
+        raise OperationError("Choose a custom HTTPS port to use the local certificate authority.")
+    return {
+        "MIRANA_DOMAIN": domain_name(name),
+        "MIRANA_DOMAIN_PORT": str(https),
+        "MIRANA_DOMAIN_TLS": "local" if local_ca else "public",
+    }
+
+
+def check_public_ports(ports: set[int]) -> None:
+    families = [(socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")]
+    for port in sorted(ports):
+        for family, address in families:
             try:
-                listener.bind(("0.0.0.0", port))
-            except OSError:
+                with socket.socket(family) as listener:
+                    if family == socket.AF_INET6:
+                        listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    listener.bind((address, port))
+            except OSError as error:
+                if family == socket.AF_INET6 and error.errno in (
+                    errno.EAFNOSUPPORT,
+                    errno.EPROTONOSUPPORT,
+                    errno.EADDRNOTAVAIL,
+                ):
+                    continue
                 raise OperationError(
-                    f"TCP port {port} is in use. Keep the SSH tunnel or free the port first."
+                    f"Cannot bind TCP port {port}. Choose a free port or keep the SSH tunnel."
                 ) from None
 
 
@@ -223,6 +259,24 @@ def confirm(message: str, *, yes: bool = False) -> bool:
     return yes or input(f"{message}\n1) Yes  2) No [2]: ").strip() == "1"
 
 
+def image_exists(image: str) -> bool:
+    result = checked(
+        [
+            "docker",
+            "--context",
+            "default",
+            "image",
+            "ls",
+            "--filter",
+            f"reference={image}",
+            "--format",
+            "{{.Repository}}:{{.Tag}}",
+        ],
+        capture=True,
+    )
+    return image.encode("ascii") in result.splitlines()
+
+
 @dataclass(frozen=True)
 class Stack:
     root: Path
@@ -241,11 +295,42 @@ class Stack:
 
     @property
     def origin(self) -> str:
-        return f"https://{self.domain}" if self.domain else LOCAL_ORIGIN
+        if not self.domain:
+            return LOCAL_ORIGIN
+        suffix = f":{self.https_port}" if self.https_port != 443 else ""
+        return f"https://{self.domain}{suffix}"
+
+    @property
+    def https_port(self) -> int:
+        return domain_port(self.values.get("MIRANA_DOMAIN_PORT", "443")) if self.domain else 8443
+
+    @property
+    def local_ca(self) -> bool:
+        mode = self.values.get("MIRANA_DOMAIN_TLS", "public")
+        if mode not in {"local", "public"}:
+            raise OperationError("The web panel certificate mode is invalid.")
+        return not self.domain or mode == "local"
+
+    @property
+    def public_ports(self) -> set[int]:
+        if not self.domain:
+            return set()
+        return {self.https_port} if self.local_ca else {80, self.https_port}
 
     @property
     def webhook(self) -> str:
-        return f"{self.origin}/tg/webhook" if self.domain else ""
+        if self.domain and self.https_port == 443 and not self.local_ca:
+            return f"{self.origin}/tg/webhook"
+        return ""
+
+    @property
+    def optimized(self) -> bool:
+        return version_of(self.release) >= OPTIMIZED_RELEASE
+
+    @property
+    def proxy_recipe(self) -> str:
+        dockerfile = (self.path / "deploy/Dockerfile").read_text(encoding="utf-8")
+        return dockerfile.rsplit("\nFROM ", 1)[-1]
 
     @property
     def has_polling_service(self) -> bool:
@@ -268,7 +353,7 @@ class Stack:
             str(self.path / "deploy/docker-compose.yml"),
             *(
                 ["--profile", "polling"]
-                if self.has_polling_service and (polling or not self.domain)
+                if self.has_polling_service and (polling or not self.webhook)
                 else []
             ),
             *args,
@@ -287,9 +372,17 @@ class Stack:
                 "web-prebuilt" if (self.path / "web/dist/index.html").is_file() else "web-build"
             ),
             MIRANA_ROOT=str(self.root),
-            MIRANA_HTTP_MAPPING="80:80" if self.domain else "127.0.0.1:8000:80",
-            MIRANA_HTTPS_MAPPING="443:443" if self.domain else "127.0.0.1:8443:443",
-            TELEGRAM_MODE="webhook" if self.domain else "polling",
+            MIRANA_HTTP_MAPPING=(
+                "80:80"
+                if 80 in self.public_ports
+                else "127.0.0.1::80"
+                if self.domain
+                else "127.0.0.1:8000:80"
+            ),
+            MIRANA_HTTPS_MAPPING=(
+                f"{self.https_port}:{self.https_port}" if self.domain else "127.0.0.1:8443:443"
+            ),
+            TELEGRAM_MODE="webhook" if self.webhook else "polling",
             ADMIN_ORIGIN=self.origin,
             TELEGRAM_PROXY_URL=self.values.get("TELEGRAM_PROXY_URL", ""),
             TELEGRAM_API_BASE_URL=self.values.get(
@@ -327,11 +420,19 @@ class Stack:
             capture=capture,
         )
 
-    def internal(self, *args: str, capture: bool = False) -> bytes:
+    def internal(self, *args: str, capture: bool = False, running: bool = False) -> bytes:
+        if running and self.optimized:
+            return self.run(
+                "exec", "-T", "web", "python", "-m", "app.cli.deployment", *args, capture=capture
+            )
         return self.app("python", "-m", "app.cli.deployment", *args, capture=capture)
 
     def audit(self, action: str) -> None:
-        self.internal("audit", action)
+        self.internal(
+            "audit",
+            action,
+            running=action in {"install", "update", "start", "domain", "configuration", "rollback"},
+        )
 
     def ca(self) -> bytes:
         return self.run(
@@ -343,23 +444,29 @@ class Stack:
         instance = self.values["MIRANA_INSTANCE"]
         if not re.fullmatch(r"[0-9a-f]{32}", instance):
             raise OperationError("The installation ID is invalid.")
+        tls = "tls internal" if self.local_ca else ""
+        if self.domain and not self.local_ca and self.https_port != 443:
+            tls = "tls {\n\t\tissuer acme {\n\t\t\tdisable_tlsalpn_challenge\n\t\t}\n\t}"
         text = (
-            template.replace("@SITE@", self.domain or "localhost")
-            .replace("@TLS@", "" if self.domain else "tls internal")
+            template.replace("@SITE@", self.origin if self.domain else "localhost")
+            .replace("\t@TLS@\n", f"\t{tls}\n" if tls else "")
             .replace("@INSTANCE@", instance)
         )
         write(self.root / "state/Caddyfile", text.encode("utf-8"), 0o644)
 
     def health(self) -> None:
         deadline = time.monotonic() + 150
+        context = None
         while time.monotonic() < deadline:
             try:
-                context = ssl.create_default_context()
-                if not self.domain:
-                    context.load_verify_locations(cadata=self.ca().decode("ascii"))
+                if context is None:
+                    candidate = ssl.create_default_context()
+                    if self.local_ca:
+                        candidate.load_verify_locations(cadata=self.ca().decode("ascii"))
+                    context = candidate
                 connection = http.client.HTTPSConnection(
                     self.domain or "localhost",
-                    443 if self.domain else 8443,
+                    self.https_port,
                     timeout=5,
                     context=context,
                 )
@@ -381,14 +488,15 @@ class Stack:
 
     def start(self, previous: str = "") -> None:
         self.render()
-        self.run("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "postgres")
+        if not self.optimized:
+            self.run("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "postgres")
         telegram = ("telegram", f"--previous={previous}")
-        if not self.domain:
+        if not self.webhook:
             self.internal(*telegram)
         self.run("up", "-d", "--no-build", "--wait", "--wait-timeout", "120", "--remove-orphans")
         self.health()
-        if self.domain:
-            self.internal(*telegram)
+        if self.webhook:
+            self.internal(*telegram, running=True)
 
     def stop_app(self) -> None:
         services = ("caddy", "web", "worker")
@@ -420,11 +528,29 @@ class Stack:
                 ) from None
 
     def migrate(self) -> None:
-        self.app("botctl", "migrate")
-        self.app("botctl", "seed")
+        if self.optimized:
+            self.internal("bootstrap")
+        else:
+            self.app("botctl", "migrate")
+            self.app("botctl", "seed")
 
-    def owner_exists(self) -> bool:
-        return self.internal("owners-exist", capture=True).strip() == b"yes"
+    def owner_exists(self, *, running: bool = False) -> bool:
+        return self.internal("owners-exist", capture=True, running=running).strip() == b"yes"
+
+    def build_images(self, previous: "Stack | None") -> None:
+        if not self.optimized or not image_exists(f"mirana-app:{self.release}"):
+            print("Preparing the Mirana application image...", flush=True)
+            self.run("build", "web")
+        destination = f"mirana-proxy:{self.release}"
+        if self.optimized and image_exists(destination):
+            return
+        if self.optimized and previous and self.proxy_recipe == previous.proxy_recipe:
+            source = f"mirana-proxy:{previous.release}"
+            if image_exists(source):
+                checked(["docker", "--context", "default", "image", "tag", source, destination])
+                return
+        print("Preparing the Mirana HTTPS proxy image...", flush=True)
+        self.run("build", "caddy")
 
     def archive(self, operation: str, passphrase: str, source: Path, destination: Path) -> None:
         password_line = base64.b64encode(passphrase.encode()) + b"\n"
@@ -679,9 +805,9 @@ def install_entry(stack: Stack) -> None:
     checked(["systemctl", "enable", "mirana-recovery.service"])
 
 
-def issue_enrollment(stack: Stack) -> None:
+def issue_enrollment(stack: Stack, *, running: bool = False) -> None:
     marker = stack.root / "enrollment.json"
-    if stack.owner_exists():
+    if stack.owner_exists(running=running):
         marker.unlink(missing_ok=True)
         return
     code = secrets.token_urlsafe(16)
@@ -711,19 +837,40 @@ def enroll(stack: Stack) -> None:
         marker.unlink()
 
 
-def choose_domain(args: argparse.Namespace) -> str:
+def prompt_domain() -> dict[str, str] | None:
+    name = input("Public domain name: ").strip()
+    selected = choose("HTTPS port", ["443 (standard)", "8443", "Enter a custom port"])
+    if selected is None:
+        return None
+    port = domain_port(
+        input("Custom HTTPS port: ").strip() if selected == 2 else ("443", "8443")[selected]
+    )
+    local_ca = False
+    if port != 443:
+        certificate = choose(
+            "HTTPS certificate",
+            ["Public certificate (requires TCP 80)", "Local CA (only the selected port)"],
+        )
+        if certificate is None:
+            return None
+        local_ca = certificate == 1
+    return domain_settings(name, str(port), local_ca)
+
+
+def choose_domain(args: argparse.Namespace) -> dict[str, str]:
     if args.domain is not None:
-        return domain_name(args.domain)
+        return domain_settings(args.domain, args.https_port, args.local_ca)
     if not args.non_interactive and sys.stdin.isatty():
         if input("1) Configure a domain  2) Use the SSH tunnel [2]: ").strip() == "1":
-            return domain_name(input("Public domain: "))
-    return ""
+            return prompt_domain() or {"MIRANA_DOMAIN": ""}
+    return {"MIRANA_DOMAIN": ""}
 
 
 def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
     release = (source / "VERSION").read_text(encoding="ascii").strip()
     version_of(release)
     old = active(root) if (root / "active").is_file() else None
+    fresh = old is None and not (root / ".env").is_file()
     if old is None:
         install_launcher(source / "deploy/host.py")
     if old is not None:
@@ -736,14 +883,14 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
         if release == old.release:
             old.start()
             install_entry(old)
-            issue_enrollment(old)
+            issue_enrollment(old, running=True)
             print(f"Mirana {release} is running at {old.origin}.")
             return
         values = old.values
     elif (root / ".env").is_file():
         values = parse_env((root / ".env").read_text(encoding="utf-8"))
         if args.domain is not None:
-            values["MIRANA_DOMAIN"] = domain_name(args.domain)
+            values.update(domain_settings(args.domain, args.https_port, args.local_ca))
         supplied = args.bot_token or os.environ.get("MIRANA_BOT_TOKEN")
         if supplied:
             values["TELEGRAM_BOT_TOKEN"] = option_token(supplied, args.non_interactive)
@@ -767,11 +914,14 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
                 "Found the existing Mirana PostgreSQL volume. Restore the original "
                 "/opt/mirana/.env before retrying setup."
             )
-        values = new_env(option_token(args.bot_token, args.non_interactive), choose_domain(args))
+        token = option_token(args.bot_token, args.non_interactive)
+        values = {**new_env(token, ""), **choose_domain(args)}
     stack = Stack(root, release, values)
-    update_inbox(root)
     if stack.domain:
         check_dns(stack.domain)
+        if fresh:
+            check_public_ports(stack.public_ports)
+    update_inbox(root)
     if not stack.path.is_dir():
         with TemporaryDirectory(dir=stack.path.parent) as temporary:
             staged = Path(temporary) / "release"
@@ -781,8 +931,7 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
             staged.replace(stack.path)
     save_env(stack)
     (old or stack).prepare_database()
-    stack.run("build", "web")
-    stack.run("build", "caddy")
+    stack.build_images(old)
     archive = None
     try:
         if old is not None:
@@ -805,7 +954,7 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
         else:
             stack.stop_app()
         raise
-    issue_enrollment(stack)
+    issue_enrollment(stack, running=True)
     print(f"Mirana {release} is running at {stack.origin}.")
     if not stack.domain:
         print("Reach the localhost panel over SSH. See miranabot domain status for the address.")
@@ -813,11 +962,11 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
 
 def change_configuration(before: Stack, values: dict[str, str], action: str) -> Stack:
     after = Stack(before.root, before.release, values)
-    after.internal("validate")
-    if after.domain and after.domain != before.domain:
+    if after.domain and (after.origin != before.origin or after.local_ca != before.local_ca):
         check_dns(after.domain)
-        if not before.domain:
-            check_public_ports()
+        before_ports = before.public_ports or {8000, before.https_port}
+        check_public_ports(after.public_ports - before_ports)
+    after.internal("validate")
     try:
         journal_snapshot(before, after)
         save_env(after)
@@ -842,12 +991,16 @@ def restore_file(stack: Stack, source: Path, *, transferring: bool) -> None:
         if transferring:
             incoming_webhook = Stack(stack.root, version, values).webhook
             values.update({key: stack.values[key] for key in LOCAL_KEYS})
+            for key in DOMAIN_OPTIONS:
+                values.pop(key, None)
+                if key in stack.values:
+                    values[key] = stack.values[key]
         else:
             incoming_webhook = stack.webhook
         target = Stack(stack.root, stack.release, values)
         if (
             target.values["TELEGRAM_BOT_TOKEN"] != stack.values["TELEGRAM_BOT_TOKEN"]
-            and stack.domain
+            and stack.webhook
         ):
             raise OperationError("Switch to the SSH tunnel before restoring a different bot.")
         target.internal("validate")
@@ -893,7 +1046,7 @@ def rollback(stack: Stack) -> None:
 
 
 @contextmanager
-def host_lock(root: Path) -> Iterator[None]:
+def host_lock(root: Path, *, blocking: bool = True) -> Iterator[None]:
     import fcntl
 
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -903,7 +1056,12 @@ def host_lock(root: Path) -> Iterator[None]:
         (root / name).mkdir(exist_ok=True, mode=0o755 if name == "state" else 0o700)
     (root / "state").chmod(0o755)
     with (root / "lock").open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise OperationError(
+                "Mirana is applying a change. Open management after it finishes."
+            ) from None
         yield
 
 
@@ -912,6 +1070,8 @@ def installer_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source", type=Path)
     parser.add_argument("--git-origin", default="")
     parser.add_argument("--domain")
+    parser.add_argument("--https-port")
+    parser.add_argument("--local-ca", action="store_true")
     parser.add_argument("--bot-token")
     parser.add_argument("--non-interactive", action="store_true")
     return parser
@@ -1174,8 +1334,11 @@ def updates_menu(stack: Stack) -> None:
 
 
 def preflight(args: argparse.Namespace) -> None:
-    if args.domain:
-        check_dns(domain_name(args.domain))
+    site = domain_settings(
+        args.domain or "", getattr(args, "https_port", None), getattr(args, "local_ca", False)
+    )
+    if site["MIRANA_DOMAIN"]:
+        check_dns(site["MIRANA_DOMAIN"])
     if args.bot_token and not TOKEN.fullmatch(args.bot_token):
         raise OperationError("The Telegram bot token format is invalid.")
     if shutil.disk_usage(ROOT.parent).free < 3 * 1024**3:
@@ -1211,6 +1374,8 @@ def operator_parser() -> argparse.ArgumentParser:
     domain = sub.add_parser("domain")
     domain.add_argument("action", choices=("status", "set", "clear", "certificate"))
     domain.add_argument("domain", nargs="?")
+    domain.add_argument("--port")
+    domain.add_argument("--local-ca", action="store_true")
     config = sub.add_parser("config")
     config.add_argument("action", choices=("get", "set"))
     config.add_argument("key", choices=CONFIG_KEYS)
@@ -1229,7 +1394,7 @@ def local_admin(stack: Stack, args: argparse.Namespace) -> None:
 def manage_domain(stack: Stack, args: argparse.Namespace) -> None:
     if args.action == "status":
         print(stack.origin)
-        if not stack.domain:
+        if stack.local_ca:
             connection = os.environ.get("SSH_CONNECTION", "").split()
             address, port = "SERVER_IP", ""
             user = os.environ.get("SUDO_USER", "root")
@@ -1249,22 +1414,31 @@ def manage_domain(stack: Stack, args: argparse.Namespace) -> None:
                 certificate = f"sudo {certificate}"
             print("On your computer, download and trust the local CA:")
             print(f"ssh {port}{user}@{address} '{certificate}' > mirana-local-ca.crt")
-            print("Keep this SSH tunnel open, then open the URL above:")
-            print(f"ssh {port}-N -L 8443:127.0.0.1:8443 {user}@{address}")
+            if not stack.domain:
+                print("Keep this SSH tunnel open, then open the URL above:")
+                print(f"ssh {port}-N -L 8443:127.0.0.1:8443 {user}@{address}")
         return
     if args.action == "certificate":
-        if stack.domain:
+        if not stack.local_ca:
             raise OperationError("Public mode uses a publicly trusted ACME certificate.")
         sys.stdout.buffer.write(stack.ca())
         return
     if args.action == "set" and not args.domain:
-        raise OperationError("Enter the domain as miranabot domain set example.com.")
-    name = domain_name(args.domain) if args.action == "set" else ""
-    if name == stack.domain:
+        raise OperationError("Enter miranabot domain set example.com --port 8443.")
+    settings = domain_settings(
+        args.domain if args.action == "set" else "", args.port, args.local_ca
+    )
+    set_domain(stack, settings)
+
+
+def set_domain(stack: Stack, settings: dict[str, str]) -> None:
+    values = {key: value for key, value in stack.values.items() if key not in DOMAIN_OPTIONS}
+    candidate = Stack(stack.root, stack.release, {**values, **settings})
+    if (candidate.origin, candidate.local_ca) == (stack.origin, stack.local_ca):
         print(stack.origin)
-    elif confirm(f"Switch Mirana to {name or 'the local SSH tunnel'}?"):
-        result = change_configuration(stack, {**stack.values, "MIRANA_DOMAIN": name}, "domain")
-        print(result.origin)
+    elif confirm(f"Switch the Mirana web panel to {candidate.origin}?"):
+        result = change_configuration(stack, candidate.values, "domain")
+        manage_domain(result, argparse.Namespace(action="status"))
 
 
 def command(stack: Stack, args: argparse.Namespace) -> None:
@@ -1298,7 +1472,7 @@ def command(stack: Stack, args: argparse.Namespace) -> None:
                 value = levels[selection]
             else:
                 value = getpass.getpass(f"{args.key} (empty to clear an optional value): ")
-            if args.key == "TELEGRAM_BOT_TOKEN" and (not TOKEN.fullmatch(value) or stack.domain):
+            if args.key == "TELEGRAM_BOT_TOKEN" and (not TOKEN.fullmatch(value) or stack.webhook):
                 raise OperationError(
                     "Use a valid token. Switch to the local tunnel for token rotation."
                 )
@@ -1403,10 +1577,9 @@ def web_setup_menu(stack: Stack) -> None:
                 issue_enrollment(stack)
                 enroll(stack)
             return
-        domain = input("Public domain name: ").strip() if selected == 1 else None
-        manage_domain(
-            stack, argparse.Namespace(action="set" if selected == 1 else "clear", domain=domain)
-        )
+        settings = prompt_domain() if selected == 1 else {"MIRANA_DOMAIN": ""}
+        if settings is not None:
+            set_domain(stack, settings)
 
 
 def host_menu(stack: Stack, code: int) -> bool:
@@ -1442,14 +1615,8 @@ def host_menu(stack: Stack, code: int) -> bool:
             return False
         args = ["restore" if code == 26 else "import", str(file)]
     elif code == 31:
-        selected = choose(
-            "Domain and TLS", ["Current address", "Set a domain", "Use the SSH tunnel"]
-        )
-        if selected is None:
-            return False
-        args = ["domain", ("status", "set", "clear")[selected]]
-        if selected == 1:
-            args.append(input("Public domain name: ").strip())
+        web_setup_menu(stack)
+        return True
     elif code == 32:
         selected = choose("Telegram and logging", list(CONFIG_KEYS))
         if selected is None:
@@ -1459,7 +1626,7 @@ def host_menu(stack: Stack, code: int) -> bool:
         available = [
             service
             for service in SERVICES
-            if service != "bot" or (stack.has_polling_service and not stack.domain)
+            if service != "bot" or (stack.has_polling_service and not stack.webhook)
         ]
         selected = choose("Restart", ["All services", *available])
         if selected is None:
@@ -1502,7 +1669,10 @@ def delegate(stack: Stack, argv: list[str]) -> None:
                 web_setup_menu(stack)
                 display = True
             elif selected == 1:
-                invocation = stack.arguments("exec", "-e", "MIRANA_HOST_PANEL=1", "web", "botctl")
+                terminal = (
+                    ("python", "-m", "app.cli.terminal_ui") if stack.optimized else ("botctl",)
+                )
+                invocation = stack.arguments("exec", "-e", "MIRANA_HOST_PANEL=1", "web", *terminal)
                 code = subprocess.run(invocation, env=stack.environment(), check=False).returncode
                 display = code != 0 and host_menu(stack, code)
             elif selected == 3:
@@ -1550,7 +1720,7 @@ def main(argv: list[str] | None = None) -> int:
             if confirm("Run this Mirana update bundle?"):
                 checked(["bash", str(args.file.resolve(strict=True)), "--non-interactive"])
             return 0
-        with host_lock(ROOT):
+        with host_lock(ROOT, blocking=bool(argv)):
             recover(ROOT)
             if argv[:1] == ["_recover"]:
                 return 0

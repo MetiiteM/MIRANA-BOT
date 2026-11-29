@@ -1,5 +1,4 @@
 import asyncio
-import re
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
@@ -8,13 +7,9 @@ from typing import NoReturn
 
 import pyotp
 import typer
-from alembic import command
-from alembic.config import Config as AlembicConfig
-from alembic.util.exc import CommandError
 from dotenv import set_key
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli import control
@@ -31,7 +26,6 @@ from app.panels.xui.config import XuiCredentials, base_url
 from app.panels.xui.staging import XuiStagingSettings, exercise_staging
 from app.payments.verification.rules import RiskPolicy
 from app.services import audit, bank_cards, catalog, defaults, orders, panels, payment_admins
-from app.services.seed import seed as seed_defaults
 from app.services.settings import SettingsStore
 
 app = typer.Typer(add_completion=False, pretty_exceptions_enable=False)
@@ -96,42 +90,27 @@ def doctor() -> None:
 @app.command()
 def migrate() -> None:
     """Upgrade the configured development database to the latest revision."""
+    from app.cli.bootstrap import migrate_database
+
     settings = load_settings()
-    if not Path("alembic.ini").is_file():
-        fail("Run miranabot migrate from the project root.")
     configure_logging(settings)
-    migration_errors = (ConfigurationError, ValidationError, CommandError) + DATABASE_ERRORS
     try:
-        command.upgrade(AlembicConfig("alembic.ini"), "head")
-    except migration_errors as error:
-        original = error.orig if isinstance(error, DBAPIError) else error
-        state = getattr(original, "sqlstate", None)
-        identifier = type(error).__name__
-        if isinstance(state, str) and re.fullmatch(r"[0-9A-Z]{5}", state):
-            identifier += f", PostgreSQL {state}"
-        if state == "28P01":
-            fail(f"Migration failed ({identifier}). PostgreSQL rejected the database password.")
-        fail(f"Migration failed ({identifier}). Check PostgreSQL and DATABASE_URL.")
+        migrate_database()
+    except InvalidOperation as error:
+        fail(str(error))
     typer.echo("Database is at the latest migration revision.")
-
-
-async def _seed(settings: Settings) -> bool:
-    engine = create_engine(settings, pooled=False)
-    try:
-        async with create_session_factory(engine).begin() as session:
-            return await seed_defaults(session)
-    finally:
-        await engine.dispose()
 
 
 @app.command()
 def seed() -> None:
     """Install missing defaults in the migrated database."""
+    from app.cli.bootstrap import seed_database
+
     settings = load_settings()
     configure_logging(settings)
     seed_errors = (ConfigurationError,) + DATABASE_ERRORS
     try:
-        changed = asyncio.run(_seed(settings))
+        changed = asyncio.run(seed_database(settings))
     except seed_errors as error:
         fail(f"Seed failed ({type(error).__name__}). Check PostgreSQL and run miranabot migrate.")
     typer.echo("Installed missing defaults." if changed else "Defaults already present.")

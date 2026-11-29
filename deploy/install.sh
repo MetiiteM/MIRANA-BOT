@@ -4,10 +4,12 @@ umask 077
 
 usage() {
     cat <<'EOF'
-Usage: sudo bash mirana-VERSION.run [--domain NAME] [--bot-token TOKEN] [--non-interactive]
+Usage: sudo bash mirana-VERSION.run [--domain NAME] [--https-port PORT] [--local-ca]
+                                   [--bot-token TOKEN] [--non-interactive]
        bash mirana-VERSION.run --verify
        bash deploy/install.sh --setup
-       sudo bash deploy/install.sh --from-source [--domain NAME] [--non-interactive]
+       sudo bash deploy/install.sh --from-source [--domain NAME] [--https-port PORT] [--local-ca]
+                                                [--non-interactive]
        bash deploy/install.sh --from-source --verify
 
 Install or update Mirana on Ubuntu 22.04, 24.04, 26.04, or 26.10.

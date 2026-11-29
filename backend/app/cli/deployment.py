@@ -4,19 +4,18 @@ import argparse
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from aiogram.exceptions import TelegramAPIError
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.dispatcher import build_bot
 from app.core.config import Settings
 from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory
 from app.core.errors import AppError, ConfigurationError, InvalidOperation
+from app.core.logging import configure_logging
 from app.models import Admin
 from app.services import audit
 
-DEPLOYMENT_ERRORS = (TelegramAPIError, ValidationError) + DATABASE_ERRORS
+DEPLOYMENT_ERRORS = (ValidationError,) + DATABASE_ERRORS
 HOST_ACTIONS = (
     "install",
     "update",
@@ -56,6 +55,10 @@ async def host_audit(action: str) -> None:
 
 
 async def telegram(previous: str | None, *, check_only: bool) -> None:
+    from aiogram.exceptions import TelegramAPIError
+
+    from app.bot.dispatcher import build_bot
+
     settings = Settings()
     engine = create_engine(settings, pooled=False)
     try:
@@ -75,6 +78,8 @@ async def telegram(previous: str | None, *, check_only: bool) -> None:
                 return
             if info.url not in ("", desired, previous):
                 raise InvalidOperation("This bot already has a different Telegram webhook.")
+            if not desired and not info.url:
+                return
             if desired and settings.telegram_webhook_secret is not None:
                 await runtime.bot.set_webhook(
                     desired,
@@ -87,6 +92,8 @@ async def telegram(previous: str | None, *, check_only: bool) -> None:
             verified = await runtime.bot.get_webhook_info(request_timeout=15)
             if verified.url != desired:
                 raise InvalidOperation("Telegram did not confirm the requested webhook change.")
+    except TelegramAPIError as error:
+        raise InvalidOperation(f"Telegram check failed ({type(error).__name__}).") from None
     finally:
         await engine.dispose()
 
@@ -94,7 +101,7 @@ async def telegram(previous: str | None, *, check_only: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("owners-exist", "validate"):
+    for name in ("owners-exist", "validate", "bootstrap"):
         commands.add_parser(name)
     webhook = commands.add_parser("telegram")
     webhook.add_argument("--previous")
@@ -107,6 +114,14 @@ def main() -> int:
             print("yes" if asyncio.run(transaction(owners_exist)) else "no")
         elif args.command == "validate":
             Settings()
+        elif args.command == "bootstrap":
+            from app.cli.bootstrap import migrate_database, seed_database
+
+            settings = Settings()
+            configure_logging(settings)
+            migrate_database()
+            changed = asyncio.run(seed_database(settings))
+            print("Database ready. Defaults installed." if changed else "Database ready.")
         elif args.command == "telegram":
             asyncio.run(telegram(args.previous, check_only=args.check))
         elif args.command == "audit":

@@ -1,5 +1,15 @@
 # Decisions
 
+## Custom HTTPS ports and faster deployment
+
+- Use polling for custom public ports and keep the standard-port webhook.
+  Public certificates on custom ports use ACME HTTP-01. The local CA
+  option only requires the selected HTTPS port to be public.
+- Reuse the proxy's pinned build across releases with the same recipe.
+  Keep versioned image names so existing release rollback works.
+- Use the checked-out application code directly in the runtime image.
+  Start the Textual console independently of the scriptable commands.
+
 ## GitHub and Telegram deployment updates
 
 - The host pins one GitHub SSH repository and resolves numeric release tags.

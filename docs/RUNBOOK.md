@@ -76,9 +76,9 @@ or 26.10. Allow at least 1 GiB of RAM plus swap and 3 GiB of free disk.
 Run these commands beside the transferred bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.5.6.run.sha256
-bash mirana-0.5.6.run --verify
-sudo bash mirana-0.5.6.run
+sha256sum --check mirana-0.5.7.run.sha256
+bash mirana-0.5.7.run --verify
+sudo bash mirana-0.5.7.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public
@@ -124,7 +124,7 @@ Open `https://localhost:8443`. This origin is used for cookies, origin
 checks, and passkeys. Production password and second-factor requirements
 apply over the tunnel.
 
-### Public domain and Telegram webhook
+### HTTPS domain and port
 
 Point the DNS records to the server and allow inbound TCP 80 and 443 at
 the provider firewall. Run `sudo miranabot domain set YOUR_DOMAIN`. Mirana
@@ -132,6 +132,24 @@ checks public DNS, waits for a trusted certificate and its own health
 response, and registers the Telegram webhook. Use `miranabot domain status`
 to check the active address or `sudo miranabot domain clear` to return to
 loopback TLS and polling.
+
+If another service uses TCP 443, select **Public HTTPS domain** in
+`miranabot web-setup` and choose **8443** or enter a free port between 1024
+and 65535. For example:
+
+```bash
+sudo miranabot domain set panel.example.com --port 9443
+```
+
+Open `https://panel.example.com:9443`. With **Public certificate**, allow the
+selected port and TCP 80 so Caddy can issue and renew the certificate over
+HTTP-01. If TCP 80 is also in use, select **Local CA** or append `--local-ca`.
+Allow the selected HTTPS port and use `miranabot domain status` to get the
+certificate download command for your browser. Mirana uses Telegram polling
+on custom ports. The installer leaves firewall configuration to the operator.
+
+For unattended first-time setup, pair `--domain` with `--https-port` and
+optionally `--local-ca`.
 
 ## Update and roll back
 
@@ -155,11 +173,14 @@ To get the new menu on an older installation, update the existing checkout
 once. Run this from the directory containing `MIRANA-BOT`.
 
 ```bash
-git -C MIRANA-BOT fetch origin tag v0.5.6 && git -C MIRANA-BOT checkout --detach v0.5.6 && bash MIRANA-BOT/deploy/install.sh --setup
+git -C MIRANA-BOT fetch origin tag v0.5.7 && git -C MIRANA-BOT checkout --detach v0.5.7 && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer preserves host settings and uses the same encrypted backup
 and automatic rollback as a bundle update.
+The first installation downloads the runtime images and dependencies.
+Subsequent installations reuse completed images and the previous proxy image
+when its build recipe matches. Migrations and defaults run in one process.
 
 Transfer and verify the newer bundle. Run
 `sudo bash mirana-NEW_VERSION.run --non-interactive` or

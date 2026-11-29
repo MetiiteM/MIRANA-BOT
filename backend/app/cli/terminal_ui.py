@@ -1,40 +1,33 @@
 """Numeric Textual terminal panel for the Mirana shell operator."""
 
+from __future__ import annotations
+
 import os
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from importlib.metadata import version
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 import pyotp
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 from rich.cells import cell_len
 from rich.text import Text
-from sqlalchemy.ext.asyncio import AsyncSession
 from textual import events, on
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Input, Static
 
-from app.cli import control
-from app.cli.deployment import transaction
-from app.core.config import Settings
+from app.core.db import DATABASE_ERRORS
 from app.core.errors import AppError, InvalidOperation
-from app.core.security import SecretBox
 from app.panels.base import PanelError
-from app.panels.xui.config import XuiCredentials, base_url
-from app.schemas.admin import UserUpdate
-from app.services import (
-    admin_data,
-    audit,
-    bot_management,
-    checkout,
-    defaults,
-    orders,
-    panels,
-    terminal,
-)
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.cli import control
+    from app.services import checkout, defaults, orders
 
 type Action = Callable[[], Awaitable[None]]
 type Submit = Callable[[str], Awaitable[None]]
@@ -43,6 +36,7 @@ type Pick = Callable[[int], Awaitable[None]]
 type Option = tuple[str, Action]
 
 PAGE_SIZE = 7
+CONSOLE_ERRORS = (ValidationError,) + DATABASE_ERRORS
 WALLET_REASONS = ("Support adjustment", "Service compensation", "Manual correction")
 ACCENT = "#6ed6eb"
 MUTED = "#91a3b4"
@@ -118,7 +112,12 @@ class TerminalPanel(App[int]):
     def __init__(self, *, hosted: bool | None = None) -> None:
         super().__init__()
         self.hosted = bool(os.environ.get("MIRANA_HOST_PANEL")) if hosted is None else hosted
-        self.release = version("mirana-bot")
+        release = Path(__file__).resolve().parents[3] / "VERSION"
+        self.release = (
+            release.read_text(encoding="ascii").strip()
+            if release.is_file()
+            else (version("mirana-bot"))
+        )
         self.history: list[View] = []
         self.current = self.home()
 
@@ -208,7 +207,7 @@ class TerminalPanel(App[int]):
             await action()
         except (AppError, PanelError) as error:
             self.redraw(str(error))
-        except control.CONSOLE_ERRORS as error:
+        except CONSOLE_ERRORS as error:
             self.redraw(f"Operation failed ({type(error).__name__}).")
 
     async def on_key(self, event: events.Key) -> None:
@@ -259,6 +258,8 @@ class TerminalPanel(App[int]):
         )
 
     async def dashboard(self) -> None:
+        from app.services import terminal
+
         lines = await transaction(terminal.dashboard)
         self.navigate(
             View(
@@ -295,6 +296,8 @@ class TerminalPanel(App[int]):
         pick: Pick | None = None,
         replace: bool = False,
     ) -> None:
+        from app.cli import control
+
         rows = await transaction(
             partial(control.records, kind=kind, offset=offset, search=search, user_id=user_id)
         )
@@ -330,6 +333,9 @@ class TerminalPanel(App[int]):
         )
 
     async def detail(self, kind: control.Listing, item_id: int) -> None:
+        from app.cli import control
+        from app.services import checkout, orders
+
         lines = await transaction(partial(control.describe, kind=kind, item_id=item_id))
         options: dict[str, Option] = {}
         match kind:
@@ -412,6 +418,8 @@ class TerminalPanel(App[int]):
         )
 
     async def review(self, payment_id: int, reason: checkout.Rejection | None) -> None:
+        from app.services import audit, checkout
+
         action = "Approve" if reason is None else f"Reject ({reason.value})"
         await self.mutate(
             f"{action} payment #{payment_id}?",
@@ -424,6 +432,8 @@ class TerminalPanel(App[int]):
         )
 
     async def reject(self, payment_id: int) -> None:
+        from app.services import checkout
+
         self.navigate(
             View(
                 "Rejection reason",
@@ -438,6 +448,8 @@ class TerminalPanel(App[int]):
         )
 
     async def web_receipt(self, payment_id: int) -> None:
+        from app.core.config import Settings
+
         config = Settings()
         origin = str(config.admin_origin or f"http://localhost:{config.api_port}").rstrip("/")
         self.navigate(
@@ -445,6 +457,9 @@ class TerminalPanel(App[int]):
         )
 
     async def user_status(self, user_id: int, status: Literal["active", "blocked"]) -> None:
+        from app.schemas.admin import UserUpdate
+        from app.services import admin_data, audit
+
         await self.mutate(
             f"Set user #{user_id} to {status}?",
             partial(
@@ -456,6 +471,8 @@ class TerminalPanel(App[int]):
         )
 
     async def wallet(self, user_id: int) -> None:
+        from app.cli import control
+
         async def custom(raw: str) -> None:
             await self.credit_reason(user_id, control.rial_value(raw))
 
@@ -479,6 +496,9 @@ class TerminalPanel(App[int]):
         )
 
     async def credit_reason(self, user_id: int, amount: int) -> None:
+        from app.cli import control
+        from app.services import terminal
+
         async def credit(reason: str) -> None:
             await self.mutate(
                 f"Credit {amount:,} Rial to user #{user_id}?",
@@ -506,6 +526,9 @@ class TerminalPanel(App[int]):
         service_id: int,
         kind: Literal[orders.OrderKind.ADD_DAYS, orders.OrderKind.ADD_TRAFFIC],
     ) -> None:
+        from app.cli import control
+        from app.services import orders, terminal
+
         days = kind == orders.OrderKind.ADD_DAYS
         amounts = (30, 60, 90) if days else (5, 10, 20)
         unit = "days" if days else "GiB"
@@ -533,12 +556,16 @@ class TerminalPanel(App[int]):
         )
 
     async def retry_job(self, job_id: int) -> None:
+        from app.services import admin_data, audit
+
         await self.mutate(
             f"Retry job #{job_id}?",
             partial(admin_data.retry_job, job_id=job_id, actor=audit.SYSTEM),
         )
 
     async def refresh_panel(self, panel_id: int) -> None:
+        from app.services import admin_data, audit
+
         await self.mutate(
             f"Queue refresh for panel #{panel_id}?",
             partial(
@@ -571,6 +598,12 @@ class TerminalPanel(App[int]):
         await self.prompt("Register a panel", Entry("Panel name", name))
 
     async def panel_credentials(self, name: str) -> None:
+        from app.cli import control
+        from app.core.config import Settings
+        from app.core.security import SecretBox
+        from app.panels.xui.config import XuiCredentials, base_url
+        from app.services import audit, panels
+
         async def finish(values: Sequence[str]) -> None:
             url, username, password, totp = values
             credentials = XuiCredentials(
@@ -710,6 +743,8 @@ class TerminalPanel(App[int]):
         *,
         replace: bool = False,
     ) -> None:
+        from app.services import bot_management
+
         if kind == "plans":
             plans = await transaction(partial(bot_management.plans, offset=offset))
             rows = [(plan.id, plan.name, plan.enabled) for plan in plans]
@@ -759,6 +794,8 @@ class TerminalPanel(App[int]):
         enabled: bool,
         offset: int,
     ) -> None:
+        from app.services import audit, bot_management
+
         change = (
             partial(
                 bot_management.set_plan, plan_id=item_id, enabled=not enabled, actor=audit.SYSTEM
@@ -775,6 +812,8 @@ class TerminalPanel(App[int]):
         )
 
     async def content_texts(self) -> None:
+        from app.services import bot_management
+
         self.navigate(
             View(
                 "Bot messages",
@@ -806,6 +845,8 @@ class TerminalPanel(App[int]):
         *,
         replace: bool = False,
     ) -> None:
+        from app.services import audit, bot_management
+
         current = await transaction(partial(bot_management.text_value, key=key, lang=language))
 
         async def edit(value: str) -> None:
@@ -829,6 +870,8 @@ class TerminalPanel(App[int]):
         )
 
     async def maintenance(self) -> None:
+        from app.services import terminal
+
         async def enable(enabled: bool) -> None:
             await self.mutate(
                 f"Turn manual maintenance {'on' if enabled else 'off'}?",
@@ -866,6 +909,10 @@ class TerminalPanel(App[int]):
         )
 
     async def admin_actions(self, admin_id: int) -> None:
+        from app.core.config import Settings
+        from app.core.security import SecretBox
+        from app.services import terminal
+
         async def password(value: SecretStr) -> None:
             await self.mutate(
                 f"Reset password for administrator #{admin_id} and revoke sessions?",
@@ -907,6 +954,10 @@ class TerminalPanel(App[int]):
         )
 
     async def new_admin(self, role_id: int) -> None:
+        from app.core.config import Settings
+        from app.core.security import SecretBox
+        from app.services import terminal
+
         async def username(name: str) -> None:
             async def password(value: SecretStr) -> None:
                 async def factor(seed: SecretStr, code: SecretStr) -> None:
@@ -959,3 +1010,13 @@ class TerminalPanel(App[int]):
                 entry=Entry("Authenticator code", verify, password=True),
             )
         )
+
+
+async def transaction[T](operation: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    from app.cli.deployment import transaction as run
+
+    return await run(operation)
+
+
+if __name__ == "__main__":
+    raise SystemExit(TerminalPanel().run(inline=True, mouse=False) or 0)

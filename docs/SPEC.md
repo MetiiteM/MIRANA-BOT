@@ -54,7 +54,9 @@ Multi-tenant SaaS, other messengers, Mini App, automatic bank-API reconciliation
 - Queue: table `jobs` (id, type, payload, run_at, attempts, max_attempts, status, locked_by, locked_until, last_error). Workers claim with `FOR UPDATE SKIP LOCKED`, exponential backoff, dead-letter state, admin visibility in web panel.
 - Locks: PostgreSQL advisory locks for per-user and per-order critical sections.
 - OCR: `OcrProvider` interface; default Tesseract (fas+eng) with OpenCV preprocessing; optional pluggable provider (e.g. a vision-LLM API) later. Heavy work runs in a thread/process pool.
-- Telegram connectivity: direct by default; optional outbound proxy (SOCKS5/HTTP) and custom API base URL settings, off by default. Bot runs in **polling** mode until a domain/HTTPS is configured, then switches to webhook.
+- Telegram connectivity: direct by default with optional SOCKS5/HTTP proxy
+  and custom API base URL. Standard public HTTPS on TCP 443 uses a webhook.
+  The SSH tunnel and custom HTTPS ports use polling.
 - i18n: texts keyed by id with `fa` default and `en` optional; editable in the web panel; Jinja-style placeholders; safe HTML escaping.
 
 ## 6. Domain model (tables, high level)
@@ -385,12 +387,16 @@ Without a domain the bot polls and Caddy serves `https://localhost:8443`
 over a loopback binding. Access the panel through SSH using the CA certificate
 from `miranabot domain certificate`. For a public domain, `miranabot domain set`
 verifies DNS and TLS before registering the Telegram webhook.
+An HTTPS domain on a custom port uses polling. Caddy can issue a public
+certificate over TCP 80 or serve the selected HTTPS port with the local CA.
 
 **Update:** choose a tagged release in `miranabot updates`, run a newer
 `.run` bundle, or confirm the available update in Telegram after enabling
 Telegram update access on the host. All paths use the same backup, migration,
 health check, and automatic rollback. The previous version is available
 through `miranabot rollback`.
+Installation reuses built images for retries, shares the proxy layers across
+releases with the same recipe, and runs database preparation in one container.
 
 **Move to another server:** `miranabot export` creates **one encrypted file** (DB dump, receipts, settings, secrets) protected by a passphrase; on the new server run the installer, then `miranabot import file`. Nothing else to copy.
 

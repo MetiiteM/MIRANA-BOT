@@ -48,6 +48,21 @@ def test_receipt_modules_defer_loading_vision_libraries() -> None:
     )
 
 
+def test_terminal_startup_defers_bot_and_admin_commands() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from app.cli.terminal_ui import TerminalPanel\n"
+            "assert TerminalPanel().current.title == 'Main menu'\n"
+            "assert 'aiogram' not in sys.modules and 'app.cli.control' not in sys.modules\n"
+            "assert 'app.services.checkout' not in sys.modules",
+        ],
+        check=True,
+    )
+
+
 def test_bundle_contains_web_and_migrations_without_local_data(tmp_path: Path) -> None:
     root = tmp_path / "source"
     for name in build_bundle.SOURCE_FILES:
@@ -141,6 +156,105 @@ def test_loopback_and_public_bindings_use_one_validated_environment(
 def test_status_explains_how_to_resume_unfinished_setup(tmp_path: Path) -> None:
     with pytest.raises(host.OperationError, match="Setup has not finished.*--setup"):
         host.active(tmp_path)
+
+
+@pytest.mark.parametrize("local_ca", [False, True])
+def test_custom_https_port_keeps_telegram_in_polling(tmp_path: Path, local_ca: bool) -> None:
+    site = host.domain_settings("Panel.Example.Test", "9443", local_ca)
+    values = {**host.new_env("test", ""), **site}
+    stack = host.Stack(tmp_path, "0.5.7", values)
+    template = stack.path / "deploy/Caddyfile.tmpl"
+    template.parent.mkdir(parents=True)
+    shutil.copyfile(build_bundle.ROOT / "deploy/Caddyfile.tmpl", template)
+    (tmp_path / "state").mkdir()
+
+    assert stack.origin == "https://panel.example.test:9443"
+    assert stack.webhook == ""
+    assert stack.public_ports == ({9443} if local_ca else {80, 9443})
+    assert stack.environment()["MIRANA_HTTP_MAPPING"] == ("127.0.0.1::80" if local_ca else "80:80")
+    assert stack.environment()["MIRANA_HTTPS_MAPPING"] == "9443:9443"
+    assert stack.environment()["ADMIN_ORIGIN"] == stack.origin
+    assert stack.environment()["TELEGRAM_MODE"] == "polling"
+    assert host.parse_env(host.format_env(values).decode()) == values
+    stack.render()
+    config = (tmp_path / "state/Caddyfile").read_text(encoding="utf-8")
+    assert stack.origin in config
+    assert ("tls internal" in config) == local_ca
+    assert ("disable_tlsalpn_challenge" in config) != local_ca
+
+
+@pytest.mark.parametrize("value", ["0", "80", "65536", "9443:443", "8443\n"])
+def test_domain_rejects_invalid_custom_ports(value: str) -> None:
+    with pytest.raises(host.OperationError, match="port"):
+        host.domain_settings("panel.example.test", value, False)
+
+
+def test_domain_change_probes_only_new_public_ports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = host.Stack(tmp_path, "0.5.7", host.new_env("test", ""))
+    site = host.domain_settings("panel.example.test", "8443", False)
+    checked_ports = []
+
+    def port_check(ports: set[int]) -> None:
+        checked_ports.extend(ports)
+        raise host.OperationError("Port conflict")
+
+    monkeypatch.setattr(host, "check_dns", lambda _: None)
+    monkeypatch.setattr(host, "check_public_ports", port_check)
+    monkeypatch.setattr(host, "journal_snapshot", lambda *_: pytest.fail("Changed live services"))
+    with pytest.raises(host.OperationError, match="Port conflict"):
+        host.change_configuration(before, {**before.values, **site}, "domain")
+    assert checked_ports == [80]
+
+
+def test_polling_change_clears_previous_webhook_before_starting_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = host.domain_settings("panel.example.test", "9443", False)
+    stack = host.Stack(tmp_path, "0.5.7", {**host.new_env("test", ""), **site})
+    previous = "https://panel.example.test/tg/webhook"
+    steps = []
+    monkeypatch.setattr(host.Stack, "render", lambda _: None)
+    monkeypatch.setattr(host.Stack, "internal", lambda _, *args: steps.append(args))
+    monkeypatch.setattr(host.Stack, "run", lambda _, *args: steps.append(args[:1]))
+    monkeypatch.setattr(host.Stack, "health", lambda _: steps.append(("health",)))
+    stack.start(previous)
+    assert steps == [("telegram", f"--previous={previous}"), ("up",), ("health",)]
+
+
+def test_retry_reuses_images_and_update_reuses_unchanged_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = host.Stack(tmp_path, "0.5.7", host.new_env("test", ""))
+    target = host.Stack(tmp_path, "0.5.8", before.values)
+    for stack in (before, target):
+        path = stack.path / "deploy/Dockerfile"
+        path.parent.mkdir(parents=True)
+        shutil.copyfile(build_bundle.ROOT / "deploy/Dockerfile", path)
+    present = {"mirana-proxy:0.5.7"}
+    builds = []
+    tags = []
+
+    def tag(arguments: list[str]) -> bytes:
+        assert arguments[3:5] == ["image", "tag"]
+        source, destination = arguments[-2:]
+        tags.append((source, destination))
+        present.add(destination)
+        return b""
+
+    def build(stack: host.Stack, *arguments: str) -> None:
+        assert arguments == ("build", "web")
+        builds.append(arguments)
+        present.add(f"mirana-app:{stack.release}")
+
+    monkeypatch.setattr(host, "image_exists", present.__contains__)
+    monkeypatch.setattr(host, "checked", tag)
+    monkeypatch.setattr(host.Stack, "run", build)
+    target.build_images(before)
+    target.build_images(before)
+    assert builds == [("build", "web")]
+    assert tags == [("mirana-proxy:0.5.7", "mirana-proxy:0.5.8")]
 
 
 def test_setup_preserves_existing_database_without_env(

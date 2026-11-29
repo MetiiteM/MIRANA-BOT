@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.7
+
+- Added custom dashboard HTTPS ports, public certificates via TCP 80, and a
+  local CA option for hosts where both default ports are occupied.
+- Combined deployment migration and seeding, reused completed images, and
+  removed the second copy of application code from the runtime image.
+- Opened the terminal console directly and deferred imports for payment,
+  Telegram, and administrator operations.
+
 ## 0.5.6
 
 - Added GitHub-tag updates to the terminal and opt-in, owner-confirmed updates

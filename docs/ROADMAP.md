@@ -179,7 +179,9 @@ Follow-up: a private tagged Git checkout can install or update the same
 - `deploy/Dockerfile` (multi-stage: build web UI, slim Python runtime with Tesseract `fas`), `docker-compose.yml` (web, worker, postgres, caddy; healthchecks; named volumes; only Caddy exposes ports), `Caddyfile.tmpl`.
 - `scripts/build_bundle.py`: produces `dist/<name>-<version>.run` (self-extracting, single file) + `.sha256`. Works from Windows.
 - `install.sh` (inside the bundle): idempotent; installs Docker if missing; creates `/opt/<name>` with one `.env` (generated secrets, mode 600); minimal prompts or flags (`--bot-token`, `--domain`, `--non-interactive`); starts stack, migrates, health-checks; creates the first owner and prints a one-time enrollment link/code; installs `miranabot`. The host operator manages firewall rules.
-- No domain = polling mode + panel on 127.0.0.1; `miranabot domain set <domain>` verifies DNS, configures Caddy for automatic certificates, switches to webhook, verifies.
+- No domain uses polling and a loopback dashboard. Standard public HTTPS uses
+  a webhook. A domain on a custom HTTPS port uses polling and supports a public
+  certificate via TCP 80 or the local CA.
 - Update = run a newer `.run`: backup -> migrate -> restart -> health check -> **automatic rollback**; `miranabot rollback`.
 - `miranabot export` / `miranabot import`: single encrypted archive (DB, receipts, settings, secrets) to move servers.
 - `miranabot` full command set and **fully numeric terminal panel (TUI)** per SPEC 16b and the AGENTS.md TUI rules: numbered menus, `0` back, `1/2` yes/no, pagination by 7, typing only when unavoidable (domain, token, names, search, amounts), presets and defaults everywhere else. Screens: dashboard, payments review, users, orders, panels, logs, jobs/health, backups/updates, settings/admins. Compact (80x24), works over SSH; break-glass admin recovery.
