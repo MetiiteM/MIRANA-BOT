@@ -23,7 +23,7 @@ for the Linux user running the command.
 Paste this single command into an interactive Bash session on the server.
 
 ```bash
-git clone -b v0.5.5 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
+git clone -b v0.5.6 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer checks the host, sets up Docker Compose as needed, and installs
@@ -42,9 +42,9 @@ SSH tunnel mode.
 
 ## Updates
 
-Use the [upgrade command](docs/RUNBOOK.md#update-and-roll-back) with the new
-release tag. The installer backs up the database, applies migrations, and
-restores the previous release and database if a health check fails.
+Open **Updates** in `miranabot` to install a tagged release from the private
+repository. The [operations guide](docs/RUNBOOK.md#update-and-roll-back) covers
+the first update from an older installation and enabling updates in Telegram.
 
 ## Documentation
 

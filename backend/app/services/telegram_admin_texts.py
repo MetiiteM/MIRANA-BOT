@@ -4,6 +4,55 @@ TEXTS = {
     "ta_group_bot": {"fa": "ربات و محتوا", "en": "Bot and content"},
     "ta_group_system": {"fa": "تنظیمات و سیستم", "en": "Settings and system"},
     "ta_settings": {"fa": "⚙️ تنظیمات ربات", "en": "⚙️ Bot settings"},
+    "ta_admin_settings": {"fa": "👤 حساب‌های ادمین", "en": "👤 Administrator accounts"},
+    "ta_admin_role": {"fa": "نقش: {{ role }}", "en": "Role: {{ role }}"},
+    "ta_admin_linked": {"fa": "حساب تلگرام متصل است.", "en": "Telegram is linked."},
+    "ta_admin_unlinked": {"fa": "تلگرام متصل نشده است.", "en": "Telegram is unlinked."},
+    "ta_web_panel": {"fa": "🌐 پنل وب", "en": "🌐 Web dashboard"},
+    "ta_open_web_panel": {"fa": "باز کردن پنل وب", "en": "Open web dashboard"},
+    "ta_web_tunnel": {
+        "fa": "پنل خصوصی است. روی سرور miranabot web-setup را اجرا کنید "
+        "و از بخش آدرس و اتصال، راهنمای تونل SSH را ببینید.",
+        "en": "The dashboard is private. Run miranabot web-setup on the server and choose "
+        "Address and connection for SSH tunnel instructions.",
+    },
+    "ta_updates": {"fa": "🔄 به‌روزرسانی میرانا", "en": "🔄 Mirana updates"},
+    "ta_updates_setup": {
+        "fa": "برای فعال‌سازی، روی سرور miranabot updates را اجرا کنید "
+        "و دسترسی به‌روزرسانی تلگرام را روشن کنید.",
+        "en": "Run miranabot updates on the server and enable Telegram update access.",
+    },
+    "ta_updates_current": {
+        "fa": "نسخهٔ نصب‌شده: {{ version }}",
+        "en": "Installed version: {{ version }}",
+    },
+    "ta_updates_available": {
+        "fa": "نسخهٔ جدید: {{ version }}",
+        "en": "Available version: {{ version }}",
+    },
+    "ta_updates_current_latest": {"fa": "میرانا به‌روز است.", "en": "Mirana is up to date."},
+    "ta_updates_unchecked": {
+        "fa": "هنوز وجود نسخهٔ جدید بررسی نشده است.",
+        "en": "New releases have not been checked yet.",
+    },
+    "ta_updates_queued": {
+        "fa": "درخواست ثبت شد. سرور تا حدود یک دقیقه آن را بررسی می‌کند.",
+        "en": "Update requested. The server will check it within about a minute.",
+    },
+    "ta_updates_running": {
+        "fa": "به‌روزرسانی در حال اجراست. ممکن است ربات برای مدت کوتاهی در دسترس نباشد.",
+        "en": "Update in progress. The bot may be briefly unavailable.",
+    },
+    "ta_updates_failed": {
+        "fa": "آخرین بررسی یا نصب ناموفق بود. جزئیات را در ترمینال سرور ببینید.",
+        "en": "The last check or installation failed. See the server terminal for details.",
+    },
+    "ta_updates_confirm": {
+        "fa": "نسخهٔ {{ version }} با پشتیبان‌گیری و بررسی سلامت نصب شود؟",
+        "en": "Install {{ version }} with a backup and health checks?",
+    },
+    "ta_updates_install": {"fa": "نصب نسخهٔ جدید", "en": "Install update"},
+    "ta_refresh": {"fa": "تازه‌سازی وضعیت", "en": "Refresh status"},
     "ta_default_language": {"fa": "زبان پیش‌فرض کاربران", "en": "Default customer language"},
     "ta_currency": {"fa": "واحد نمایش مبلغ", "en": "Display currency"},
     "ta_payment_window": {"fa": "مهلت پرداخت (دقیقه)", "en": "Payment window (minutes)"},

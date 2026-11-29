@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.6
+
+- Added GitHub-tag updates to the terminal and opt-in, owner-confirmed updates
+  in Telegram. Both use the deployment backup, health and rollback checks.
+- Added a terminal web setup menu for panel access, HTTPS, SSH tunneling and
+  first-owner enrollment.
+- Added Telegram administrator account settings with role, status and Telegram
+  link information, plus enable and disable actions for non-owner accounts.
+
 ## 0.5.5
 
 - Made `miranabot` the terminal command and kept `botctl` available for

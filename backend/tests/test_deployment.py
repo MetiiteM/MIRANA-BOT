@@ -19,6 +19,7 @@ from scripts import build_bundle
 from app.cli import health
 from app.cli.archive import seal, unseal
 from app.core.errors import InvalidOperation
+from app.services import release_updates
 
 
 def test_health_probe_uses_the_process_readiness_marker(
@@ -253,6 +254,7 @@ def test_broken_candidate_recovers_pre_update_snapshot(
         host.Stack, "audit", lambda stack, action: order.append((stack.release, action))
     )
     monkeypatch.setattr(host, "install_entry", lambda _: None)
+    monkeypatch.setattr(host, "update_inbox", lambda _: None)
     monkeypatch.setattr(host, "snapshot", snapshot)
     monkeypatch.setattr(host, "unpack", unpack)
     monkeypatch.setattr(host, "replace_database", lambda s, _: order.append((s.release, "restore")))
@@ -293,9 +295,102 @@ def test_host_web_access_opens_without_loading_container_cli(
     monkeypatch.setattr(host.subprocess, "run", lambda *args, **kw: pytest.fail("Opened Docker"))
     monkeypatch.setenv("SSH_CONNECTION", "192.0.2.5 48709 93.184.216.34 2205")
     monkeypatch.setenv("SUDO_USER", "operator")
-    answers = iter(("1", "0", "0"))
+    answers = iter(("1", "1", "0", "0"))
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     host.delegate(stack, [])
     output = capsys.readouterr().out
     assert "https://localhost:8443" in output
     assert "ssh -p 2205 -N -L 8443:127.0.0.1:8443 operator@93.184.216.34" in output
+
+
+def test_updates_select_the_latest_stable_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = "git@github.com:owner/mirana.git"
+    (tmp_path / "update-origin").write_text(origin, encoding="ascii")
+    stack = host.Stack(tmp_path, "0.5.6", host.new_env("test", ""))
+    refs = [("a", "v0.5.7"), ("b", "v0.5.10"), ("c", "v1.0.0-rc1"), ("d", "v99.00.1")]
+
+    def git(*args: str) -> bytes:
+        assert args == ("ls-remote", "--refs", "--tags", "--", origin)
+        return "".join(f"{digit * 40}\trefs/tags/{ref}\n" for digit, ref in refs).encode("ascii")
+
+    monkeypatch.setattr(host, "git_update", git)
+    assert host.latest_release(stack) == ("v0.5.10", "b" * 40)
+
+
+def test_timer_rejects_a_changed_tag_without_installing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = host.Stack(tmp_path, "0.5.6", host.new_env("test", ""))
+    (tmp_path / "state").mkdir()
+    (tmp_path / "telegram-updates").touch()
+    monkeypatch.setattr(host, "active", lambda _: stack)
+    monkeypatch.setattr(host, "queued_release", lambda _: ("v0.5.7", "a" * 40))
+    monkeypatch.setattr(host, "latest_release", lambda _: ("v0.5.7", "b" * 40))
+    monkeypatch.setattr(
+        host, "install_git_release", lambda *args: pytest.fail("Installed moved tag")
+    )
+    with pytest.raises(host.OperationError, match="release changed"):
+        host.refresh_updates(stack, from_timer=True)
+    assert host.read_json(tmp_path / "state/update.json")["phase"] == "failed"
+
+
+def test_git_update_rejects_mismatched_clone_before_executing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = host.Stack(tmp_path, "0.5.6", host.new_env("test", ""))
+    monkeypatch.setattr(host, "update_origin", lambda _: "git@github.com:owner/mirana.git")
+    monkeypatch.setattr(host, "preflight", lambda _: None)
+    commands = []
+
+    def git(*args: str) -> bytes:
+        commands.append(args)
+        return b"" if args[0] == "clone" else b"b" * 40
+
+    monkeypatch.setattr(host, "git_update", git)
+    monkeypatch.setattr(host, "apply_release", lambda *args: pytest.fail("Installed altered tag"))
+    with pytest.raises(host.OperationError, match="release changed"):
+        host.install_git_release(stack, ("v0.5.7", "a" * 40))
+    assert len(commands) == 2
+
+
+def test_timer_ignores_a_duplicate_request_after_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = host.Stack(tmp_path, "0.5.7", host.new_env("test", ""))
+    (tmp_path / "state").mkdir()
+    (tmp_path / "telegram-updates").touch()
+    host.update_status(stack)
+    monkeypatch.setattr(host, "queued_release", lambda _: ("v0.5.7", "a" * 40))
+    monkeypatch.setattr(host, "latest_release", lambda _: pytest.fail("Refreshed an installed tag"))
+
+    host.refresh_updates(stack, from_timer=True)
+
+    assert host.read_json(tmp_path / "state/update.json")["phase"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_update_bridge_is_opt_in_and_does_not_replace_a_pending_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = host.Stack(tmp_path, "0.5.6", host.new_env("test", ""))
+    (tmp_path / "state").mkdir()
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    monkeypatch.setattr(release_updates, "STATUS", tmp_path / "state/update.json")
+    monkeypatch.setattr(release_updates, "INBOX", inbox)
+    candidate = ("v0.5.7", "a" * 40)
+    host.update_status(stack, candidate)
+    with pytest.raises(InvalidOperation):
+        await release_updates.request(*candidate)
+    (tmp_path / "telegram-updates").touch()
+    host.update_status(stack, candidate)
+    with pytest.raises(InvalidOperation):
+        await release_updates.request(candidate[0], "b" * 40)
+    await release_updates.request(*candidate)
+    status = await release_updates.status()
+    assert status is not None and status.phase == "queued"
+    with pytest.raises(InvalidOperation):
+        await release_updates.request(*candidate)
+    assert (inbox / "request").read_text(encoding="ascii") == " ".join(candidate) + "\n"

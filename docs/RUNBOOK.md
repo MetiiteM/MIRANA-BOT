@@ -76,9 +76,9 @@ or 26.10. Allow at least 1 GiB of RAM plus swap and 3 GiB of free disk.
 Run these commands beside the transferred bundle and checksum.
 
 ```bash
-sha256sum --check mirana-0.5.5.run.sha256
-bash mirana-0.5.5.run --verify
-sudo bash mirana-0.5.5.run
+sha256sum --check mirana-0.5.6.run.sha256
+bash mirana-0.5.6.run --verify
+sudo bash mirana-0.5.6.run
 ```
 
 The installer prompts privately for a Telegram token and offers a public
@@ -109,8 +109,9 @@ Security after signing in.
 
 Tunnel mode runs Telegram polling inside `mirana-web` and binds the panel to
 loopback.
-Run `sudo miranabot` and choose **1 Web panel access** to see the address,
-certificate command, and SSH tunnel command.
+Run `sudo miranabot web-setup` and choose **Address and connection** to see
+the address, certificate command, and SSH tunnel command. The same menu can
+switch access modes, enroll the first owner, and show how to link Telegram.
 Obtain the local CA certificate through SSH and trust it in the browser
 profile or workstation certificate store used for administration.
 
@@ -134,11 +135,27 @@ loopback TLS and polling.
 
 ## Update and roll back
 
-From the directory containing the existing `MIRANA-BOT` checkout, replace
-`vX.Y.Z` with the new release tag and run:
+On **0.5.6 or later**, run `sudo miranabot updates` and choose **Check and
+install from GitHub**. A Git installation remembers its GitHub SSH origin.
+For a bundle or another checkout, select **Private Git repository** to set
+the origin. The Linux root account needs the read-only SSH key and a verified
+GitHub entry in its SSH known hosts. Run `sudo git ls-remote ORIGIN HEAD`
+to verify access before enabling unattended checks.
+
+To install from Telegram, first enable **Telegram update access** in that
+terminal menu. In the web panel, confirm your identity and open fresh Telegram
+administration access. From the bot’s private chat choose **Settings and
+system → Mirana updates**, then confirm the advertised version. Reopen that
+screen to see progress. The server checks for new tags every 30 minutes and
+processes confirmed requests about once a minute. During installation the bot
+and web panel may briefly disconnect. Use
+`journalctl -u mirana-update.service -n 40` on the server to inspect failures.
+
+To get the new menu on an older installation, update the existing checkout
+once. Run this from the directory containing `MIRANA-BOT`.
 
 ```bash
-git -C MIRANA-BOT fetch origin tag vX.Y.Z && git -C MIRANA-BOT checkout --detach vX.Y.Z && bash MIRANA-BOT/deploy/install.sh --setup
+git -C MIRANA-BOT fetch origin tag v0.5.6 && git -C MIRANA-BOT checkout --detach v0.5.6 && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer preserves host settings and uses the same encrypted backup
@@ -153,6 +170,11 @@ the worker, Caddy, and Telegram configuration. A failure after the
 snapshot triggers restoration of the previous release and database.
 An interrupted update with a pending recovery record is also recovered
 at reboot or when the operator next runs `miranabot`.
+
+In Telegram, **Settings and system → Administrator accounts** lists usernames,
+roles, status, and whether Telegram is linked. A freshly verified owner can
+enable or disable a non-owner account. Account creation, credentials, and
+role changes are in the web panel.
 
 `sudo miranabot rollback` restores the last pre-update snapshot. Export newer
 data you need to retain before confirming the restore.

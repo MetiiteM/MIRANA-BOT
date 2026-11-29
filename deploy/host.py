@@ -15,6 +15,7 @@ import secrets
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import tarfile
@@ -31,6 +32,15 @@ ROOT = Path("/opt/mirana")
 ENTRY = Path("/usr/local/bin/botctl")
 COMMAND_ENTRY = Path("/usr/local/bin/miranabot")
 RECOVERY_UNIT = Path("/etc/systemd/system/mirana-recovery.service")
+UPDATE_UNITS = RECOVERY_UNIT.parent
+GIT_ORIGIN = re.compile(r"git@github\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}")
+UPDATE_TAG = re.compile(r"v(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})")
+UPDATE_HASH = re.compile(r"[0-9a-f]{40}")
+GIT_COMMAND = [
+    "git",
+    "-c",
+    "core.sshCommand=ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=8",
+]
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 TOKEN = re.compile(r"[0-9]{5,16}:[A-Za-z0-9_-]{25,}")
 DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -181,6 +191,17 @@ def check_dns(domain: str) -> None:
         raise OperationError("The domain does not resolve yet.") from None
     if not records or any(not ipaddress.ip_address(row[4][0]).is_global for row in records):
         raise OperationError("The domain must resolve to public addresses.")
+
+
+def check_public_ports() -> None:
+    for port in (80, 443):
+        with socket.socket() as listener:
+            try:
+                listener.bind(("0.0.0.0", port))
+            except OSError:
+                raise OperationError(
+                    f"TCP port {port} is in use. Keep the SSH tunnel or free the port first."
+                ) from None
 
 
 def version_of(value: str) -> tuple[int, ...]:
@@ -644,6 +665,8 @@ def install_launcher(source: Path) -> None:
 
 
 def install_entry(stack: Stack) -> None:
+    if version_of(stack.release) < (0, 5, 6) and (stack.root / "telegram-updates").is_file():
+        set_telegram_updates(stack, False)
     install_launcher(stack.path / "deploy/host.py")
     unit = (
         "[Unit]\nDescription=Recover an interrupted Mirana deployment\n"
@@ -746,12 +769,16 @@ def apply_release(root: Path, source: Path, args: argparse.Namespace) -> None:
             )
         values = new_env(option_token(args.bot_token, args.non_interactive), choose_domain(args))
     stack = Stack(root, release, values)
+    update_inbox(root)
     if stack.domain:
         check_dns(stack.domain)
     if not stack.path.is_dir():
-        shutil.copytree(
-            source, stack.path, ignore=shutil.ignore_patterns("source.tar.gz", "docker.asc")
-        )
+        with TemporaryDirectory(dir=stack.path.parent) as temporary:
+            staged = Path(temporary) / "release"
+            shutil.copytree(
+                source, staged, ignore=shutil.ignore_patterns("source.tar.gz", "docker.asc")
+            )
+            staged.replace(stack.path)
     save_env(stack)
     (old or stack).prepare_database()
     stack.run("build", "web")
@@ -789,6 +816,8 @@ def change_configuration(before: Stack, values: dict[str, str], action: str) -> 
     after.internal("validate")
     if after.domain and after.domain != before.domain:
         check_dns(after.domain)
+        if not before.domain:
+            check_public_ports()
     try:
         journal_snapshot(before, after)
         save_env(after)
@@ -881,10 +910,267 @@ def host_lock(root: Path) -> Iterator[None]:
 def installer_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mirana installer")
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--git-origin", default="")
     parser.add_argument("--domain")
     parser.add_argument("--bot-token")
     parser.add_argument("--non-interactive", action="store_true")
     return parser
+
+
+def update_inbox(root: Path) -> Path:
+    inbox = root / "update-requests"
+    inbox.mkdir(mode=0o700, exist_ok=True)
+    if inbox.is_symlink():
+        raise OperationError("Invalid update request directory.")
+    inbox.chmod(0o700)
+    os.chown(inbox, 10001, 10001)
+    return inbox
+
+
+def update_origin(root: Path) -> str:
+    path = root / "update-origin"
+    origin = path.read_text(encoding="ascii").strip() if path.is_file() else ""
+    if not GIT_ORIGIN.fullmatch(origin):
+        raise OperationError("Set the private GitHub SSH repository in the Updates menu.")
+    return origin
+
+
+def git_update(*args: str, stdout: BinaryIO | None = None) -> bytes:
+    try:
+        result = subprocess.run(
+            [*GIT_COMMAND, *args],
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            stdin=subprocess.DEVNULL,
+            stdout=stdout if stdout else subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=90,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise OperationError("Could not reach GitHub with the server's SSH access.") from None
+    if result.returncode:
+        raise OperationError("GitHub update failed. Check the server's read-only SSH access.")
+    return result.stdout or b""
+
+
+def latest_release(stack: Stack) -> tuple[str, str] | None:
+    refs = git_update("ls-remote", "--refs", "--tags", "--", update_origin(stack.root))
+    versions: list[tuple[tuple[int, ...], str, str]] = []
+    current = version_of(stack.release)
+    for line in refs.decode("ascii", errors="ignore").splitlines():
+        revision, _, ref = line.partition("\t")
+        tag = ref.removeprefix("refs/tags/")
+        if UPDATE_TAG.fullmatch(tag) and UPDATE_HASH.fullmatch(revision):
+            version = version_of(tag[1:])
+            if version > current:
+                versions.append((version, tag, revision))
+    if not versions:
+        return None
+    _, tag, revision = max(versions)
+    return tag, revision
+
+
+def update_status(
+    stack: Stack, candidate: tuple[str, str] | None = None, phase: str = "ready"
+) -> None:
+    tag, revision = candidate or ("", "")
+    data = {
+        "current": stack.release,
+        "tag": tag,
+        "revision": revision,
+        "phase": phase,
+        "telegram": (stack.root / "telegram-updates").is_file(),
+    }
+    write(
+        stack.root / "state/update.json",
+        json.dumps(data).encode("utf-8"),
+        0o644,
+    )
+
+
+def install_git_release(stack: Stack, candidate: tuple[str, str]) -> None:
+    tag, revision = candidate
+    if not UPDATE_TAG.fullmatch(tag) or not UPDATE_HASH.fullmatch(revision):
+        raise OperationError("The GitHub release reference is invalid.")
+    preflight(argparse.Namespace(domain=None, bot_token=None))
+    staged = stack.root / "releases" / tag[1:]
+    marker = staged / ".git-release"
+    if staged.exists() and (
+        not marker.is_file() or marker.read_text(encoding="ascii").strip() != revision
+    ):
+        raise OperationError("This version is already staged from a different source.")
+    with TemporaryDirectory(dir=stack.root) as temporary:
+        work = Path(temporary)
+        checkout, archive, source = work / "checkout", work / "runtime.tar", work / "runtime"
+        git_update(
+            "clone",
+            "--no-checkout",
+            "--depth",
+            "1",
+            "--branch",
+            tag,
+            "--",
+            update_origin(stack.root),
+            str(checkout),
+        )
+        ref = f"refs/tags/{tag}"
+        actual = git_update("-C", str(checkout), "rev-parse", ref).decode("ascii").strip()
+        if actual != revision:
+            raise OperationError("The release changed on GitHub. Check for updates again.")
+        with archive.open("wb") as output:
+            git_update(
+                "-C",
+                str(checkout),
+                "archive",
+                ref,
+                "--",
+                ".dockerignore",
+                ".env.example",
+                "VERSION",
+                "alembic.ini",
+                "pyproject.toml",
+                "deploy",
+                "backend/app",
+                "backend/migrations",
+                "web/dist",
+                stdout=output,
+            )
+        source.mkdir()
+        checked(["tar", "-xf", str(archive), "-C", str(source)])
+        if (source / "VERSION").read_text(encoding="ascii").strip() != tag[1:]:
+            raise OperationError("The release version does not match its tag.")
+        (source / ".git-release").write_text(revision + "\n", encoding="ascii")
+        apply_release(
+            stack.root,
+            source,
+            argparse.Namespace(domain=None, bot_token=None, non_interactive=True),
+        )
+
+
+def queued_release(root: Path) -> tuple[str, str] | None:
+    request = root / "update-requests" / "request"
+    try:
+        fd = os.open(request, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            message = handle.read(100) if stat.S_ISREG(info.st_mode) else b""
+    except OSError:
+        message = b""
+    try:
+        request.unlink(missing_ok=True)
+    except IsADirectoryError:
+        return None
+    tag, _, revision = message.decode("ascii", errors="replace").strip().partition(" ")
+    return (
+        (tag, revision) if UPDATE_TAG.fullmatch(tag) and UPDATE_HASH.fullmatch(revision) else None
+    )
+
+
+def refresh_updates(stack: Stack, *, from_timer: bool = False) -> None:
+    status = stack.root / "state/update.json"
+    requested = None
+    if from_timer:
+        if not (stack.root / "telegram-updates").is_file():
+            return
+        requested = queued_release(stack.root)
+        if requested is not None and version_of(requested[0][1:]) <= version_of(stack.release):
+            requested = None
+        if (
+            requested is None
+            and status.is_file()
+            and time.time() - status.stat().st_mtime < 1800
+            and read_json(status).get("phase") != "running"
+        ):
+            return
+    try:
+        if requested is not None:
+            update_status(stack, requested, "running")
+        available = latest_release(stack)
+        if requested is not None:
+            if requested != available:
+                raise OperationError("The requested release changed. Check for updates again.")
+            install_git_release(stack, requested)
+            stack = active(stack.root)
+            available = None
+        update_status(stack, available)
+    except (OperationError, OSError, ValueError, tarfile.TarError, KeyboardInterrupt):
+        update_status(active(stack.root), phase="failed")
+        raise
+
+
+def set_telegram_updates(stack: Stack, enabled: bool) -> None:
+    marker = stack.root / "telegram-updates"
+    if enabled:
+        available = latest_release(stack)
+        service = (
+            "[Unit]\nDescription=Check Mirana releases and process approved updates\n"
+            "[Service]\nType=oneshot\nTimeoutStartSec=infinity\n"
+            "ExecStart=/usr/local/bin/miranabot _check_updates\n"
+        )
+        timer = (
+            "[Unit]\nDescription=Mirana release updates\n[Timer]\n"
+            "OnBootSec=1min\nOnUnitInactiveSec=1min\n[Install]\nWantedBy=timers.target\n"
+        )
+        write(UPDATE_UNITS / "mirana-update.service", service.encode(), 0o644)
+        write(UPDATE_UNITS / "mirana-update.timer", timer.encode(), 0o644)
+        checked(["systemctl", "daemon-reload"])
+        queued_release(stack.root)
+        checked(["systemctl", "enable", "--now", "mirana-update.timer"])
+        write(marker, b"enabled\n")
+        update_status(stack, available)
+    else:
+        marker.unlink(missing_ok=True)
+        queued_release(stack.root)
+        checked(["systemctl", "disable", "--now", "mirana-update.timer"])
+        update_status(stack, phase="unchecked")
+
+
+def updates_menu(stack: Stack) -> None:
+    selected = choose(
+        "Updates",
+        [
+            "Check and install from GitHub",
+            "Update from a bundle",
+            "Private Git repository",
+            "Telegram update access",
+        ],
+    )
+    if selected is None:
+        return
+    if selected == 1:
+        host_menu(stack, 29)
+        return
+    with host_lock(stack.root):
+        recover(stack.root)
+        stack = active(stack.root)
+        if selected == 0:
+            available = latest_release(stack)
+            update_status(stack, available)
+            if available is None:
+                print(f"Mirana {stack.release} is up to date.")
+            elif confirm(f"Install {available[0]} from the private repository?"):
+                try:
+                    update_status(stack, available, "running")
+                    install_git_release(stack, available)
+                except (OperationError, OSError, ValueError, tarfile.TarError, KeyboardInterrupt):
+                    update_status(active(stack.root), phase="failed")
+                    raise
+                update_status(active(stack.root))
+        elif selected == 2:
+            origin = input("Private GitHub SSH URL: ").strip()
+            if not GIT_ORIGIN.fullmatch(origin):
+                raise OperationError(
+                    "Enter a GitHub SSH URL such as git@github.com:owner/repo.git."
+                )
+            if confirm(f"Use {origin} as the Mirana release source?"):
+                git_update("ls-remote", "--refs", "--tags", "--", origin)
+                queued_release(stack.root)
+                write(stack.root / "update-origin", (origin + "\n").encode("ascii"))
+                refresh_updates(stack)
+        else:
+            enabled = (stack.root / "telegram-updates").is_file()
+            if confirm(f"{'Disable' if enabled else 'Enable'} owner updates from Telegram?"):
+                set_telegram_updates(stack, not enabled)
 
 
 def preflight(args: argparse.Namespace) -> None:
@@ -909,6 +1195,8 @@ def operator_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "backup", "rollback", "stop", "start", "_recover"):
         sub.add_parser(name)
+    sub.add_parser("updates", help="Open GitHub, bundle and Telegram update options.")
+    sub.add_parser("web-setup", help="Set up the web panel and first owner.")
     logs = sub.add_parser("logs")
     logs.add_argument("service", nargs="?", choices=SERVICES)
     logs.add_argument("-f", "--follow", action="store_true")
@@ -1083,6 +1371,44 @@ def choose_file(directory: Path, suffix: str) -> Path | None:
     return files[index] if index is not None else None
 
 
+def web_setup_menu(stack: Stack) -> None:
+    selected = choose(
+        "Web panel setup",
+        [
+            "Address and connection",
+            "Public HTTPS domain",
+            "Private SSH tunnel",
+            "First owner enrollment",
+            "Link an owner to Telegram",
+        ],
+    )
+    if selected is None:
+        return
+    if selected == 4:
+        print(
+            "In the web panel, bind the owner's Telegram ID under Administrators.\n"
+            "Then open Telegram administration, confirm your identity and use the one-time command."
+        )
+        return
+    if selected == 0:
+        manage_domain(stack, argparse.Namespace(action="status"))
+        return
+    with host_lock(stack.root):
+        recover(stack.root)
+        stack = active(stack.root)
+        if selected == 3:
+            if stack.owner_exists():
+                print("The owner is enrolled. Use the web panel address to sign in.")
+            elif confirm("Create an enrollment code for the first web administrator?"):
+                issue_enrollment(stack)
+                enroll(stack)
+            return
+        domain = input("Public domain name: ").strip() if selected == 1 else None
+        manage_domain(
+            stack, argparse.Namespace(action="set" if selected == 1 else "clear", domain=domain)
+        )
+
+
 def host_menu(stack: Stack, code: int) -> bool:
     # The container can request only one of these fixed host menus via its exit status.
     if 21 <= code <= 24:
@@ -1099,6 +1425,9 @@ def host_menu(stack: Stack, code: int) -> bool:
         file = choose_file(stack.root / "transfer", ".run")
         if file is not None and confirm(f"Update from {file.name}?"):
             checked(["bash", str(file), "--non-interactive"])
+        return True
+    if code == 34:
+        updates_menu(stack)
         return True
     selections = {
         20: ["status"],
@@ -1158,21 +1487,29 @@ def delegate(stack: Stack, argv: list[str]) -> None:
         print(f"Mirana {stack.release} · {stack.origin}")
         selected = choose(
             "Server",
-            ["Web panel access", "Management console", "Container status", "Domain and TLS"],
+            [
+                "Web panel setup",
+                "Management console",
+                "Container status",
+                "Updates",
+            ],
             exit_label="Exit",
         )
         if selected is None:
             return
         try:
             if selected == 0:
-                manage_domain(stack, argparse.Namespace(action="status"))
+                web_setup_menu(stack)
                 display = True
             elif selected == 1:
                 invocation = stack.arguments("exec", "-e", "MIRANA_HOST_PANEL=1", "web", "botctl")
                 code = subprocess.run(invocation, env=stack.environment(), check=False).returncode
                 display = code != 0 and host_menu(stack, code)
+            elif selected == 3:
+                updates_menu(stack)
+                display = True
             else:
-                display = host_menu(stack, 20 if selected == 2 else 31)
+                display = host_menu(stack, 20)
         except KeyboardInterrupt:
             display = True
         except OperationError as error:
@@ -1198,6 +1535,10 @@ def main(argv: list[str] | None = None) -> int:
             with host_lock(ROOT):
                 recover(ROOT)
                 apply_release(ROOT, args.source, args)
+                origin = ROOT / "update-origin"
+                if GIT_ORIGIN.fullmatch(args.git_origin) and not origin.is_file():
+                    write(origin, (args.git_origin + "\n").encode("ascii"))
+                update_status(active(ROOT), phase="unchecked")
             return 0
         if argv[:1] in (["--help"], ["-h"]):
             operator_parser().print_help()
@@ -1214,7 +1555,14 @@ def main(argv: list[str] | None = None) -> int:
             if argv[:1] == ["_recover"]:
                 return 0
             stack = active(ROOT)
-        if argv[:1] == ["logs"]:
+            if argv == ["_check_updates"]:
+                refresh_updates(stack, from_timer=True)
+                return 0
+        if argv in (["updates"], ["web-setup"]):
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise OperationError("Open this menu in an interactive SSH terminal.")
+            (updates_menu if argv[0] == "updates" else web_setup_menu)(stack)
+        elif argv[:1] == ["logs"]:
             args = operator_parser().parse_args(argv)
             stack.run(
                 "logs",

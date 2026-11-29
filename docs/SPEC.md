@@ -386,7 +386,11 @@ over a loopback binding. Access the panel through SSH using the CA certificate
 from `miranabot domain certificate`. For a public domain, `miranabot domain set`
 verifies DNS and TLS before registering the Telegram webhook.
 
-**Update:** run the newer `.run` file on the server. It does: backup -> load new version -> migrate -> restart -> health check -> **automatic rollback** if unhealthy. Previous version is kept for `miranabot rollback`.
+**Update:** choose a tagged release in `miranabot updates`, run a newer
+`.run` bundle, or confirm the available update in Telegram after enabling
+Telegram update access on the host. All paths use the same backup, migration,
+health check, and automatic rollback. The previous version is available
+through `miranabot rollback`.
 
 **Move to another server:** `miranabot export` creates **one encrypted file** (DB dump, receipts, settings, secrets) protected by a passphrase; on the new server run the installer, then `miranabot import file`. Nothing else to copy.
 
@@ -416,8 +420,8 @@ Two layers, one binary:
   - **Settings & admins:** maintenance on/off, domain, tokens, create admin, reset password/2FA, revoke sessions. **Bot content and plans** toggles plan and menu availability and edits the Persian or English welcome, rules, guide, connection guide, and maintenance messages.
 - `miranabot` is also the **break-glass path**: shell access to the server is the trust boundary, so lost password/2FA is recoverable here without weakening the web login.
 - On a deployed host, the initial `miranabot` screen shows the panel address
-  and offers web access, domain setup, status, and the full management
-  console. Viewing connection instructions uses the host CLI directly.
+  and offers web setup, updates, status, and the full management console.
+  Web setup covers the address, public HTTPS, the SSH tunnel, and enrollment.
 - Every mutating command writes the same audit log as the web panel.
 
 ### Private Telegram management
@@ -439,6 +443,10 @@ overview counts, plans, customer menu visibility, the five bilingual bot
 messages, users and blocking, orders, receipt review, manual maintenance,
 and jobs. Maintenance changes and failed job retries require fresh web
 step-up. Writes show a confirmation and use the same application audit log.
+Owners can open web access instructions, browse administrator accounts, and
+with fresh web step-up enable or disable existing non-owner accounts. Software
+updates require fresh web step-up and explicit confirmation of the Git tag.
+The host must enable Telegram updates before it accepts these requests.
 The forum shortcut opens the private chat. Reports and notifications still
 use their configured topics.
 

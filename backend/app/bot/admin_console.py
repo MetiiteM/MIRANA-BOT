@@ -4,29 +4,33 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from html import escape
 from typing import Self, cast
+from urllib.parse import urlsplit
 
 from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.service_media import compact_id, jalali_time
-from app.core.errors import InvalidOperation, NotFound
-from app.models import BotText, Job, MenuNode, Order, Payment, Plan, User
+from app.core.errors import AuthorizationError, InvalidOperation, NotFound
+from app.models import Admin, BotText, Job, MenuNode, Order, Payment, Plan, Role, User
 from app.payments.card_to_card import KEY as CARD_PROVIDER
 from app.payments.card_to_card import REVIEW_STATES
-from app.schemas.admin import UserUpdate
+from app.schemas.admin import AdminUpdate, UserUpdate
 from app.services import (
     admin_content,
     admin_data,
+    admin_identities,
+    audit,
     bot_management,
     checkout,
     defaults,
+    release_updates,
     telegram_admin,
 )
 from app.services.bot_content import clip_text, default_text, format_text
 from app.services.settings import SettingsStore
 
-type Rows = Plan | MenuNode | User | Order | Payment | Job
+type Rows = Plan | MenuNode | User | Order | Payment | Job | Admin
 type Link = tuple[str, str]
 PAGE = bot_management.PAGE_SIZE
 _TEXT_KEYS = {"maintenance": "ta_text_maintenance"}
@@ -64,11 +68,12 @@ SECTIONS = {
     "o": Section("ta_orders", "orders.read", Order),
     "r": Section("ta_payments", "payments.read", Payment),
     "j": Section("ta_jobs", "jobs.read", Job, "jobs.retry"),
+    "a": Section("ta_admin_settings", "admins.read", Admin, "admins.write"),
 }
 GROUPS = {
     "c": ("ta_group_sales", ("u", "o", "r")),
     "b": ("ta_group_bot", ("p", "m", "t")),
-    "s": ("ta_group_system", ("s", "j")),
+    "s": ("ta_group_system", ("a", "s", "w", "z", "j")),
 }
 
 
@@ -78,6 +83,8 @@ class Screen:
     lines: list[str] = field(default_factory=list)
     rows: list[list[Link]] = field(default_factory=list)
     receipt_id: int | None = None
+    url: Link | None = None
+    update_request: tuple[str, str] | None = None
 
     def render(self) -> str:
         body = clip_text("\n".join(self.lines), 3600)
@@ -119,10 +126,13 @@ class Copy:
 
 
 class Console:
-    def __init__(self, db: AsyncSession, copy: Copy, access: telegram_admin.Access) -> None:
+    def __init__(
+        self, db: AsyncSession, copy: Copy, access: telegram_admin.Access, origin: str = ""
+    ) -> None:
         self.db = db
         self.t = copy
         self.access = access
+        self.origin = origin
 
     def back(self, screen: Screen, route: str = "h") -> Screen:
         screen.add(self.t("ta_back"), route)
@@ -161,6 +171,8 @@ class Console:
                 links.append((self.t("ta_texts"), "t"))
             elif key == "s" and self.access.allows("settings.read"):
                 links.append((self.t("ta_settings"), "s"))
+            elif key in {"w", "z"} and self.access.current.role_key == "owner":
+                links.append((self.t("ta_web_panel" if key == "w" else "ta_updates"), key))
         return links
 
     def group(self, group: str) -> Screen:
@@ -185,6 +197,8 @@ class Console:
                 return (
                     f"#{row.id} · {clip_text(row.name or row.username or str(row.telegram_id), 40)}"
                 )
+            case Admin():
+                return f"{clip_text(row.username, 40)} · {self.status(row.status == 'active')}"
             case Order():
                 return f"#{row.id} · {self.amount(row.final_amount)}"
             case Payment():
@@ -275,6 +289,24 @@ class Console:
                 screen.lines.append(f"{status} · {row.attempts}/{row.max_attempts}")
                 if row.status == "dead_letter" and can_change:
                     screen.add(self.t("ta_retry"), f"q:j:{ref}:1")
+            case Admin():
+                role = await self.db.get(Role, row.role_id)
+                if role is None:
+                    raise NotFound("Administrator role not found.")
+                screen.lines.append(self.t("ta_admin_role", role=role.label))
+                screen.lines.append(
+                    self.t(
+                        "ta_admin_linked" if row.telegram_id is not None else "ta_admin_unlinked"
+                    )
+                )
+                if self.access.current.role_key == "owner" and role.key != "owner":
+                    if self.access.allows("admins.write", elevated=True):
+                        screen.add(
+                            self.t("ta_disable" if row.status == "active" else "ta_enable"),
+                            f"q:a:{ref}:{int(row.status != 'active')}",
+                        )
+                    elif self.access.allows("admins.write"):
+                        screen.lines.append(self.t("ta_refresh_auth"))
         return self.back(screen, f"l:{key}:{compact_id(offset)}")
 
     def order_status(self, status: str) -> str:
@@ -338,6 +370,62 @@ class Console:
             f"s:{index}",
         )
 
+    def require_owner(self, *, elevated: bool = False) -> None:
+        if self.access.current.role_key != "owner" or (elevated and not self.access.elevated):
+            raise AuthorizationError("An owner with recent authentication is required.")
+
+    def web_panel(self) -> Screen:
+        self.require_owner()
+        screen = Screen(self.t("ta_web_panel"))
+        origin = urlsplit(self.origin)
+        if origin.scheme == "https" and origin.hostname not in {
+            None,
+            "localhost",
+            "127.0.0.1",
+            "::1",
+        }:
+            screen.url = (self.t("ta_open_web_panel"), self.origin)
+        else:
+            screen.lines.append(self.t("ta_web_tunnel"))
+        return self.back(screen, "g:s")
+
+    async def updates(self, *, propose: bool = False) -> Screen:
+        self.require_owner(elevated=propose)
+        status = await release_updates.status()
+        screen = Screen(self.t("ta_updates"))
+        if status is None:
+            screen.lines.append(self.t("ta_updates_setup"))
+            return self.back(screen, "g:s")
+        screen.lines.append(self.t("ta_updates_current", version=status.current))
+        if status.phase != "ready":
+            screen.lines.append(self.t(f"ta_updates_{status.phase}"))
+        elif status.available:
+            screen.lines.append(self.t("ta_updates_available", version=status.tag))
+            if status.telegram and self.access.elevated:
+                if propose:
+                    return self.confirm(
+                        "z:0:1",
+                        self.t("ta_updates_confirm", version=status.tag),
+                        "z",
+                        value=f"{status.tag} {status.revision}",
+                    )
+                screen.add(self.t("ta_updates_install"), "z:p")
+            elif status.telegram:
+                screen.lines.append(self.t("ta_refresh_auth"))
+        else:
+            screen.lines.append(self.t("ta_updates_current_latest"))
+        if not status.telegram:
+            screen.lines.append(self.t("ta_updates_setup"))
+        screen.add(self.t("ta_refresh"), "z")
+        return self.back(screen, "g:s")
+
+    async def require_admin_change(self, row: Admin) -> None:
+        self.require_owner(elevated=True)
+        self.access.require("admins.read", "admins.write", elevated=True)
+        role = await self.db.get(Role, row.role_id)
+        if role is None or role.key == "owner" or row.id == self.access.admin_id:
+            raise AuthorizationError("This administrator must be managed from the web panel.")
+
     async def proposal(self, key: str, item_id: int, enabled: bool) -> Screen:
         action = self.t("ta_enable" if enabled else "ta_disable")
         if key == "s":
@@ -346,8 +434,10 @@ class Console:
         else:
             section = SECTIONS[key]
             section.require_read(self.access)
-            self.access.require(section.write, elevated=key == "j")
+            self.access.require(section.write, elevated=key in {"j", "a"})
             row = await self.record(key, item_id)
+            if isinstance(row, Admin):
+                await self.require_admin_change(row)
             name, cancel = self.name(row), f"d:{key}:{compact_id(item_id)}:0"
             if key == "u":
                 action = self.t("ta_unblock" if enabled else "ta_block")
@@ -449,6 +539,43 @@ class Console:
         elif key == "x":
             await telegram_admin.revoke(self.db, self.access.admin_id)
             return Screen(self.t("ta_title"), [self.t("ta_logged_out")])
+        elif key == "z":
+            self.require_owner(elevated=True)
+            tag, _, revision = value.partition(" ")
+            status = await release_updates.status()
+            if (
+                status is None
+                or not status.telegram
+                or not status.available
+                or (tag, revision) != (status.tag, status.revision)
+            ):
+                return await self.updates()
+            await audit.log(
+                self.db,
+                actor=actor,
+                action="deploy.update_confirmed",
+                entity="deployment",
+                after={"tag": tag, "entry_point": "telegram"},
+            )
+            screen = Screen(
+                self.t("ta_updates"),
+                [self.t("ta_updates_queued")],
+                update_request=(tag, revision),
+            )
+            screen.add(self.t("ta_refresh"), "z")
+            return self.back(screen, "g:s")
+        elif key == "a":
+            row = await self.record(key, item_id)
+            if not isinstance(row, Admin):
+                raise NotFound("Administrator not found.")
+            await self.require_admin_change(row)
+            await admin_identities.update_admin(
+                self.db,
+                item_id,
+                AdminUpdate(status="active" if enabled else "disabled"),
+                self.access.current,
+            )
+            return await self.detail(key, item_id, 0)
         elif key == "r":
             self.access.require("payments.read", "payments.review")
             rejection = checkout.Rejection(desired) if desired != "approve" else None
@@ -533,8 +660,14 @@ class Console:
                 return await self.listing(key, int(offset, 36))
             case ["d", key, item, offset] if key in SECTIONS:
                 return await self.detail(key, int(item, 36), int(offset, 36))
-            case ["q", key, item, desired] if key in {"p", "m", "u", "j", "s"}:
+            case ["q", key, item, desired] if key in {"p", "m", "u", "j", "s", "a"}:
                 return await self.proposal(key, int(item, 36), desired == "1")
+            case ["w"]:
+                return self.web_panel()
+            case ["z"]:
+                return await self.updates()
+            case ["z", "p"]:
+                return await self.updates(propose=True)
             case ["s"]:
                 return await self.settings()
             case ["s", "m"]:

@@ -15,9 +15,10 @@ from app.bot.callbacks import CallbackSigner
 from app.bot.middleware import Throttle
 from app.bot.payment_delivery import review_content
 from app.core.config import Settings
+from app.core.db import lock_key
 from app.core.errors import AppError, AuthorizationError
 from app.core.security import SecretBox
-from app.services import defaults, telegram_admin
+from app.services import defaults, release_updates, telegram_admin
 from app.services.bot_content import clip_text
 
 
@@ -42,11 +43,13 @@ class AdminRouter:
         signer: CallbackSigner,
         throttle: Throttle,
         cipher: SecretBox,
+        origin: str,
     ) -> None:
         self.sessions = sessions
         self.signer = signer
         self.throttle = throttle
         self.cipher = cipher
+        self.origin = origin
 
     async def notice(self, user: User, key: str) -> Page:
         async with self.sessions() as db:
@@ -63,6 +66,7 @@ class AdminRouter:
         url: tuple[str, str] | None = None,
     ) -> None:
         rows: list[list[InlineKeyboardButton]] = []
+        url = url or page.screen.url
         if url:
             rows.append([InlineKeyboardButton(text=clip_text(url[0], 64), url=url[1])])
         if page.access:
@@ -168,7 +172,7 @@ class AdminRouter:
                 access = await telegram_admin.active(db, user.id, bot.id)
                 if access:
                     access.discard()
-                    page = Page(await Console(db, copy, access).home(), access)
+                    page = Page(await Console(db, copy, access, self.origin).home(), access)
                 else:
                     page = Page(Screen(copy("ta_title"), [copy("ta_locked")]))
         await self.deliver(message, page, bot)
@@ -214,16 +218,20 @@ class AdminRouter:
         try:
             async with self.sessions.begin() as db:
                 copy = await Copy.load(db, _language(user))
+                if route.startswith("y:"):
+                    await lock_key(db, "admin", "roles")
                 access = await telegram_admin.active(db, user.id, bot.id)
                 if access is None:
                     return Page(Screen(copy("ta_title"), [copy("ta_locked")]))
                 if draft is None and generation != access.generation:
                     return Page(Screen(copy("ta_title"), [copy("ta_stale")]))
-                console = Console(db, copy, access)
+                console = Console(db, copy, access, self.origin)
                 screen = (
                     await console.follow(route) if draft is None else await console.draft(draft)
                 )
-                return Page(screen, access)
+            if screen.update_request is not None:
+                await release_updates.request(*screen.update_request)
+            return Page(screen, access)
         except AuthorizationError:
             return await self.notice(user, "ta_denied")
         except AppError:
@@ -236,7 +244,8 @@ def create_admin_router(
     throttle: Throttle,
     settings: Settings,
 ) -> Router:
-    handler = AdminRouter(sessions, signer, throttle, SecretBox(settings))
+    origin = str(settings.admin_origin).rstrip("/") if settings.admin_origin else ""
+    handler = AdminRouter(sessions, signer, throttle, SecretBox(settings), origin)
     router = Router(name="telegram-admin")
     router.message.register(handler.open, Command("admin"))
     router.message.register(handler.open, CommandStart(deep_link=True, magic=F.args == "manage"))

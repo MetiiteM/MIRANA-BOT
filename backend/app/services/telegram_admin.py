@@ -29,6 +29,7 @@ CONSOLE_PERMISSIONS = frozenset(
         "orders.read",
         "payments.read",
         "settings.read",
+        "admins.read",
         "jobs.read",
     }
 )
@@ -42,6 +43,7 @@ class Access:
     active_until: datetime
     elevated: bool
     _row: TelegramAdminAccess = field(repr=False)
+    current: admin_auth.Current = field(repr=False)
 
     def stage(self, action: str, *, value: str = "") -> str:
         nonce = token_urlsafe(8)
@@ -206,7 +208,7 @@ async def _find(
     db: AsyncSession,
     telegram_id: int,
     bot_id: int,
-) -> tuple[Admin, TelegramAdminAccess, AdminSession, datetime, frozenset[str]] | None:
+) -> tuple[admin_auth.Current, TelegramAdminAccess, datetime] | None:
     result = (
         await db.execute(
             select(Admin, Role.key)
@@ -231,7 +233,11 @@ async def _find(
     permissions = await admin_identities.grants(db, admin.role_id)
     if not permissions & CONSOLE_PERMISSIONS:
         return None
-    return admin, row, web, now, permissions
+    elevated = (
+        row.confirmed_until > now and web.elevated_until is not None and web.elevated_until > now
+    )
+    current = admin_auth.Current(admin, web, role_key, permissions, elevated, True)
+    return current, row, now
 
 
 async def connect(db: AsyncSession, telegram_id: int, bot_id: int, code: str) -> bool:
@@ -240,7 +246,8 @@ async def connect(db: AsyncSession, telegram_id: int, bot_id: int, code: str) ->
     found = await _find(db, telegram_id, bot_id)
     if found is None:
         return False
-    admin, row, _, now, _ = found
+    current, row, now = found
+    admin = current.admin
     if (
         row.code_hash is None
         or row.code_expires_at <= now
@@ -263,16 +270,18 @@ async def active(db: AsyncSession, telegram_id: int, bot_id: int) -> Access | No
     found = await _find(db, telegram_id, bot_id)
     if found is None:
         return None
-    admin, row, web, now, permissions = found
+    current, row, now = found
+    web = current.session
     if row.active_until is None or row.active_until <= now:
         return None
     return Access(
-        admin.id,
+        current.admin.id,
         row.generation,
-        permissions,
+        current.permissions,
         min(row.active_until, web.expires_at, web.last_seen_at + admin_auth.IDLE),
-        row.confirmed_until > now and web.elevated_until is not None and web.elevated_until > now,
+        current.elevated,
         row,
+        current,
     )
 
 

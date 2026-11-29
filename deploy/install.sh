@@ -45,6 +45,7 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 archive="$stage/source.tar.gz"
 source_mode=false
+git_origin=
 if [[ "${1:-}" == '--from-source' ]]; then
     source_mode=true
     shift
@@ -54,6 +55,10 @@ if [[ "${1:-}" == '--from-source' ]]; then
         exit 1
     fi
     source_git=(git -c "safe.directory=$source_root" -C "$source_root")
+    source_origin=$("${source_git[@]}" remote get-url origin 2>/dev/null || true)
+    if [[ "$source_origin" =~ ^git@github\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}$ ]]; then
+        git_origin=$source_origin
+    fi
     archive_paths=(
         .dockerignore .env.example VERSION alembic.ini pyproject.toml README.md
         docs/DEVELOPMENT.md docs/RUNBOOK.md
@@ -139,7 +144,7 @@ if ! command -v docker > /dev/null || ! command -v dockerd > /dev/null ||
 fi
 systemctl enable --now docker.service
 docker compose version > /dev/null
-python3 "$stage/deploy/host.py" apply --source "$stage" "$@"
+python3 "$stage/deploy/host.py" apply --source "$stage" --git-origin="$git_origin" "$@"
 if $setup; then
     if [[ -f /opt/mirana/enrollment.json ]]; then
         /usr/local/bin/miranabot admin enroll

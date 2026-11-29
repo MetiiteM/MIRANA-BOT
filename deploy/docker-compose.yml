@@ -66,6 +66,10 @@ services:
   web:
     <<: *app
     container_name: mirana-web
+    volumes:
+      - backups:/var/lib/mirana/backups
+      - "${MIRANA_ROOT:?Installation directory is required}/state:/etc/mirana:ro"
+      - "${MIRANA_ROOT:?Installation directory is required}/update-requests:/var/lib/mirana/update-requests"
     environment:
       <<: *app-env
       TELEGRAM_POLLING_IN_WEB: "true"

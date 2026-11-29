@@ -1,5 +1,17 @@
 # Decisions
 
+## GitHub and Telegram deployment updates
+
+- The host pins one GitHub SSH repository and resolves numeric release tags.
+  Confirmations bind to both the tag and its object ID. The host verifies them
+  again before using the release's production files.
+- An opt-in systemd timer reads only a release request from the web container.
+  The application reads host status through its existing read-only bind mount.
+  The host retains Git credentials and Docker access.
+- Telegram administrator changes require a freshly verified owner and apply
+  the same service and audit rules as the web panel. Owners can toggle
+  non-owner account status from Telegram.
+
 ## Deployment recovery in 0.5.5
 
 - Keep the existing CLI entry point available so scripts and release rollback

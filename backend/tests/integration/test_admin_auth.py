@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import count
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -55,6 +56,7 @@ from app.services import (
     checkout,
     defaults,
     payment_admins,
+    release_updates,
     telegram_admin,
 )
 from app.services.seed import seed
@@ -965,6 +967,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     admin_case: Case,
     sessions: Sessions,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     case = admin_case
     monkeypatch.setattr(
@@ -975,6 +978,23 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         case.app.state.settings, sessions, session=stub, throttle=Throttle(count(0, 2).__next__)
     )
     synthetic_id = command_payload(1)["message"]["from"]["id"]
+    release_file = tmp_path / "update.json"
+    inbox = tmp_path / "update-requests"
+    inbox.mkdir()
+    monkeypatch.setattr(release_updates, "STATUS", release_file)
+    monkeypatch.setattr(release_updates, "INBOX", inbox)
+    release_file.write_text(
+        json.dumps(
+            {
+                "current": "0.5.6",
+                "tag": "v0.5.7",
+                "revision": "a" * 40,
+                "phase": "ready",
+                "telegram": True,
+            }
+        ),
+        encoding="utf-8",
+    )
     image = await sanitize(sample_image("maroon"))
     async with sessions.begin() as db:
         owner = (await db.scalars(select(Admin).where(Admin.username == "owner"))).one()
@@ -1058,6 +1078,33 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     await choose("", data=callback_for(home, "ربات و محتوا"))
     go_plans = callback_for(stub.screens[-1], "پلن‌ها")
     await choose("", data=callback_for(home, "تنظیمات و سیستم"))
+    group_settings = callback_for(home, "تنظیمات و سیستم")
+    await choose("👤 حساب‌های ادمین")
+    await choose("manager · فعال")
+    assert "نقش" in stub.screens[-1].text
+    await choose("غیرفعال‌کردن")
+    await choose("تأیید و اعمال")
+    async with sessions() as db:
+        manager = await db.scalar(select(Admin).where(Admin.username == "manager"))
+        assert manager is not None and manager.status == "disabled"
+    await choose("", data=group_settings)
+    await choose("🔄 به‌روزرسانی میرانا")
+    assert "v0.5.7" in stub.screens[-1].text
+    await choose("نصب نسخهٔ جدید")
+    approve_update = callback_for(stub.screens[-1], "تأیید و اعمال")
+    await choose("", data=approve_update)
+    assert (inbox / "request").read_text(encoding="ascii") == f"v0.5.7 {'a' * 40}\n"
+    await choose("", data=approve_update)
+    async with sessions() as db:
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(AuditLog.action == "deploy.update_confirmed")
+            )
+            == 1
+        )
+    await choose("", data=group_settings)
     await choose("⚙️ تنظیمات ربات")
     await choose("واحد نمایش مبلغ")
     await choose("ریال")

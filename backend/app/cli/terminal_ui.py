@@ -657,7 +657,7 @@ class TerminalPanel(App[int]):
                         (26, "List and restore backups"),
                         (27, "Export"),
                         (28, "Import"),
-                        (29, "Update from a bundle"),
+                        (34, "Software updates"),
                         (30, "Rollback"),
                     )
                 ),
