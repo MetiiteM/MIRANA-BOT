@@ -33,13 +33,12 @@ from app.panels.base import (
     Usage,
 )
 from app.panels.xui.api import XuiAPI, open_api
-from app.panels.xui.config import XuiCredentials, base_url
+from app.panels.xui.config import MANAGED_PROTOCOLS, XuiCredentials, base_url
 
 _API = "panel/api/inbounds"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _DAY_MS = 86_400_000
 _MAX_BIGINT = 2**63 - 1
-_UUID_PROTOCOLS = {"vless", "vmess"}
 _CAPABILITIES = frozenset(
     {
         Capability.CREATE,
@@ -99,11 +98,22 @@ class XuiDriver:
             protocol = _string(row, "protocol")
             count = (
                 len(_clients(row))
-                if protocol in _UUID_PROTOCOLS and row.get("settings") is not None
+                if protocol in MANAGED_PROTOCOLS and row.get("settings") is not None
                 else None
             )
+            name, port = row.get("remark"), row.get("port")
+            label = " ".join(name.replace("\0", "").split())[:128] if isinstance(name, str) else ""
             inbounds.append(
-                InboundInfo(str(_integer(row, "id")), protocol, _boolean(row, "enable"), count)
+                InboundInfo(
+                    id=str(_integer(row, "id")),
+                    protocol=protocol,
+                    enabled=_boolean(row, "enable"),
+                    client_count=count,
+                    name=label or None,
+                    port=port
+                    if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
+                    else None,
+                )
             )
         return inbounds
 
@@ -211,7 +221,7 @@ class XuiDriver:
         if len(matches) != 1:
             raise PanelConflict("The subscription credential matches multiple clients.")
         inbound, client = matches[0]
-        if _string(inbound, "protocol") not in _UUID_PROTOCOLS:
+        if _string(inbound, "protocol") not in MANAGED_PROTOCOLS:
             return None
         ref = ClientRef(
             str(_integer(inbound, "id")),
@@ -533,7 +543,7 @@ def _inbound_client(inbound: dict[str, JsonValue], ref: ClientRef) -> dict[str, 
 
 def _require_uuid_protocol(inbound: dict[str, JsonValue]) -> str:
     protocol = _string(inbound, "protocol")
-    if protocol not in _UUID_PROTOCOLS:
+    if protocol not in MANAGED_PROTOCOLS:
         raise UnsupportedCapability("Managed clients require a VLESS or VMess inbound.")
     return protocol
 

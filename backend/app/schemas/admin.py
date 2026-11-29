@@ -155,6 +155,16 @@ class PlanValue(Input):
     location_ids: Annotated[list[Id], Field(max_length=100)] = Field(default_factory=list)
 
 
+class CatalogDestination(Record):
+    location_id: int
+    location_name: str
+    panel_name: str
+    inbound_ref: str | None
+    inbound_name: str | None
+    port: int | None
+    status: str
+
+
 class PlanOut(Record):
     id: int
     name: str
@@ -169,6 +179,7 @@ class PlanOut(Record):
     is_test: bool
     visibility_json: dict[str, JsonValue]
     location_ids: list[int] = Field(default_factory=list)
+    destinations: list[CatalogDestination] = Field(default_factory=list)
 
 
 class LocationValue(Input):
@@ -188,6 +199,7 @@ class LocationOut(Record):
     panel_inbound_id: int | None
     priority: int
     enabled: bool
+    destination: CatalogDestination | None = None
 
 
 class PanelValue(Input):
@@ -213,6 +225,10 @@ class PanelOut(Record):
     capabilities_json: list[str]
 
 
+class PanelSubscriptionValue(Input):
+    subscription_base_url: Annotated[SecretStr, Field(min_length=1, max_length=2048)]
+
+
 class PanelHealthOut(Record):
     healthy: bool
     state: str
@@ -225,6 +241,7 @@ class InboundOut(Record):
     inbound_ref: str
     label: str
     protocol_notes: str | None
+    port: int | None
     enabled: bool
 
 

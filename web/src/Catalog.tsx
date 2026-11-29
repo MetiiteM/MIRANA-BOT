@@ -1,10 +1,48 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
+import { Link } from "react-router-dom"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSecure, useSession } from "./auth"
-import { bytes, date, digits, integer, money, num, optionalInteger, quotaBytes, quotaInput, string } from "./format"
+import { bytes, date, digits, integer, money, num, optionalInteger, quotaBytes, quotaInput, rialsFromToman, string, toman, tomanInput } from "./format"
 import { EditButton, Listing } from "./Lists"
-import { Button, Check, Dialog, Details, ErrorNote, Field, Form, Input, PageHeader, Select, Status, Textarea, usePagination } from "./ui"
+import { Button, Check, Dialog, Details, ErrorNote, Field, Form, Input, Loading, PageHeader, Pager, Select, Status, Textarea, usePagination } from "./ui"
+
+type Destination = Model<"CatalogDestination">
+type Inbound = Model<"InboundOut">
+
+function inboundName(name: string | null, id: string | null, port: number | null) {
+  if (id === null) return "اینباند ثبت نشده"
+  const label = !name || name === id ? "اینباند" : name
+  return port === null ? label : `${label} · ${port}`
+}
+
+function inboundOption(inbound: Inbound) {
+  return `${inboundName(inbound.label, inbound.inbound_ref, inbound.port)} · #${inbound.inbound_ref}${inbound.enabled ? "" : " · غیرفعال"}`
+}
+
+const destinationMessages: Record<string, string> = {
+  location_disabled: "موقعیت غیرفعال",
+  inbound_unavailable: "اینباند در دسترس نیست",
+  unsupported_protocol: "پروتکل برای فروش پشتیبانی نمی‌شود",
+  subscription_required: "نشانی پایهٔ اشتراک پنل وارد نشده",
+}
+
+function DestinationLabel({ destination, showLocation = true }: { destination: Destination; showLocation?: boolean }) {
+  const label = inboundName(destination.inbound_name, destination.inbound_ref, destination.port)
+  return <span className="destination-label">
+    {showLocation && <strong><bdi>{destination.location_name}</bdi></strong>}
+    <small><bdi>{destination.panel_name}</bdi> <span aria-hidden="true">/</span> <bdi>{label}</bdi>
+      {destination.inbound_ref !== null && <> <bdi dir="ltr">#{destination.inbound_ref}</bdi></>}
+    </small>
+    {destination.status !== "available" && <small>{destinationMessages[destination.status] ?? "برای فروش آماده نیست"}</small>}
+  </span>
+}
+
+function DestinationList({ values }: { values?: Destination[] }) {
+  return values?.length ? <div className="destination-list">{values.map(destination =>
+    <DestinationLabel key={destination.location_id} destination={destination} />
+  )}</div> : <span className="muted">مقصدی انتخاب نشده</span>
+}
 
 export function wordList(value: string) { return value.split(/[,،]/).map(word => word.trim()).filter(Boolean) }
 export function visibility(data: FormData): Model<"Visibility"> {
@@ -27,7 +65,8 @@ export function Plans() {
   return <>
     <PageHeader title="پلن‌ها" description="قیمت، حجم، مدت و موقعیت پلن‌های قابل خرید" actions={write && <Button onClick={() => edit("new")}>افزودن پلن</Button>} />
     <Listing query={query} onPage={setOffset} columns={[
-      { title: "نام", render: row => row.name }, { title: "قیمت", render: row => money(row.price) },
+      { title: "نام", render: row => row.name }, { title: "قیمت", render: row => toman(row.price) },
+      { title: "پنل و اینباند", render: row => <DestinationList values={row.destinations} /> },
       { title: "مدت", render: row => `${num(row.duration_days)} روز` }, { title: "حجم", render: row => bytes(row.traffic_bytes) },
       { title: "وضعیت", render: row => <Status value={row.enabled ? "active" : "disabled"} /> },
       { title: "عملیات", render: row => <EditButton onClick={() => edit(row)}>{write ? "ویرایش" : "جزئیات"}</EditButton> },
@@ -39,9 +78,19 @@ export function Plans() {
 function PlanEditor({ row, close, write }: { row?: Model<"PlanOut">; close: () => void; write: boolean }) {
   const cache = useQueryClient()
   const [disable, setDisable] = useState(false)
-  const locationList = useQuery({ queryKey: ["locations", "options"], enabled: write, queryFn: () => read(api.GET(path("/locations"), { params: { query: { limit: 100 } } })) })
+  const [selected, setSelected] = useState(() => new Set(row?.location_ids))
+  const { offset, limit, setOffset } = usePagination()
+  const locationList = useQuery({ queryKey: ["locations", "options", offset], enabled: write, queryFn: () => read(api.GET(path("/locations"), { params: { query: { offset, limit } } })) })
+  function toggleDestination(id: number, checked: boolean) {
+    setSelected(current => {
+      const updated = new Set(current)
+      if (checked) updated.add(id)
+      else updated.delete(id)
+      return updated
+    })
+  }
   return <Dialog title={row ? row.name : "افزودن پلن"} onClose={close}>
-    {!write && row && <Details items={[["توضیحات", row.description], ["مدت", num(row.duration_days)], ["قیمت", money(row.price)], ["حجم", bytes(row.traffic_bytes)], ["محدودیت دستگاه", row.device_limit], ["موقعیت‌ها", row.location_ids?.map(num).join("، ")]]} />}
+    {!write && row && <Details items={[["توضیحات", row.description], ["مدت", num(row.duration_days)], ["قیمت", toman(row.price)], ["حجم", bytes(row.traffic_bytes)], ["محدودیت دستگاه", row.device_limit], ["پنل و اینباند", <DestinationList values={row.destinations} />]]} />}
     {write && (disable && row ? <Form action="غیرفعال‌کردن پلن" danger cancel={() => setDisable(false)} onSave={async () => {
       await read(api.DELETE(path("/plans/{plan_id}"), { params: { path: { plan_id: row.id } } }))
       await cache.invalidateQueries({ queryKey: ["plans"] })
@@ -51,35 +100,45 @@ function PlanEditor({ row, close, write }: { row?: Model<"PlanOut">; close: () =
       <Form cancel={close} onSave={async data => {
         const body: Model<"PlanValue"> = {
           name: string(data, "name"), description: string(data, "description") || null, duration_days: integer(data.get("duration")),
-          traffic_bytes: quotaBytes(data.get("traffic")), device_limit: optionalInteger(data.get("devices")), price: integer(data.get("price")),
+          traffic_bytes: quotaBytes(data.get("traffic")), device_limit: optionalInteger(data.get("devices")), price: rialsFromToman(data.get("price")),
           sort: integer(data.get("sort")), tags: wordList(string(data, "tags")), enabled: data.has("enabled"), is_test: data.has("trial"),
-          visibility: visibility(data), location_ids: data.getAll("locations").map(value => integer(value)),
+          visibility: visibility(data), location_ids: [...selected],
         }
-        if (!locationList.data) throw new Error("ابتدا فهرست موقعیت‌ها باید بارگذاری شود.")
-        const shown = new Set(locationList.data.items.map(item => item.id))
-        body.location_ids = [...(body.location_ids ?? []), ...(row?.location_ids?.filter(id => !shown.has(id)) ?? [])]
+        if (body.enabled && !selected.size) throw new Error("برای فعال‌کردن پلن یک مقصد فروش انتخاب کنید.")
         if (row) await read(api.PUT(path("/plans/{plan_id}"), { params: { path: { plan_id: row.id } }, body }))
         else await read(api.POST(path("/plans"), { body }))
         await cache.invalidateQueries({ queryKey: ["plans"] })
         close()
       }}>
         <Field label="نام پلن"><Input name="name" defaultValue={row?.name} required maxLength={120} /></Field>
-        <Field label="توضیحات"><Textarea name="description" defaultValue={row?.description ?? ""} maxLength={4000} /></Field>
         <div className="field-grid">
-          <Field label="قیمت به ریال"><Input name="price" inputMode="numeric" defaultValue={row?.price ?? 0} dir="ltr" required /></Field>
+          <Field label="قیمت به تومان"><Input name="price" inputMode="decimal" defaultValue={tomanInput(row?.price)} dir="ltr" required /></Field>
           <Field label="مدت به روز"><Input name="duration" inputMode="numeric" defaultValue={row?.duration_days ?? 30} dir="ltr" required /></Field>
           <Field label="حجم به گیگابایت" hint="مثلاً ۰٫۵ برای ۵۱۲ مگابایت. خالی یعنی نامحدود."><Input name="traffic" inputMode="decimal" defaultValue={quotaInput(row?.traffic_bytes)} dir="ltr" placeholder="نامحدود" /></Field>
-          <Field label="حد دستگاه"><Input name="devices" inputMode="numeric" defaultValue={row?.device_limit ?? ""} dir="ltr" placeholder="نامحدود" /></Field>
-          <Field label="ترتیب"><Input name="sort" inputMode="numeric" defaultValue={row?.sort ?? 0} dir="ltr" required /></Field>
-          <Field label="برچسب‌ها"><Input name="tags" defaultValue={row?.tags.join("، ")} /></Field>
         </div>
-        <Check name="enabled" defaultChecked={row?.enabled ?? true}>فعال</Check>
-        <Check name="trial" defaultChecked={row?.is_test ?? false}>پلن آزمایشی</Check>
-        <fieldset className="choice-grid"><legend>موقعیت‌های پلن</legend>
-          {locationList.data?.items.map(item => <Check key={item.id} name="locations" value={item.id} defaultChecked={row?.location_ids?.includes(item.id)}>{item.name}</Check>)}
-          {locationList.data?.total === 0 && <small>هنوز موقعیتی ثبت نشده است.</small>}
+        <fieldset className="destination-picker"><legend>مقصدهای فروش</legend>
+          {locationList.isPending && <Loading />}
+          {locationList.data?.items.map(item => <Check key={item.id} checked={selected.has(item.id)}
+            disabled={!selected.has(item.id) && item.destination?.status !== "available"}
+            onChange={event => toggleDestination(item.id, event.target.checked)}
+          >{item.destination ? <DestinationLabel destination={item.destination} /> : item.name}</Check>)}
+          {locationList.data && <Pager {...locationList.data} onChange={setOffset} />}
+          {locationList.data?.total === 0 && <p>ابتدا <Link to="/locations" onClick={close}>یک موقعیت فروش</Link> برای پنل و اینباند بسازید.</p>}
+          {selected.size > 0 && <small>{num(selected.size)} مقصد انتخاب شده</small>}
         </fieldset>
-        <details><summary>شرایط نمایش در ربات</summary><div className="form"><VisibilityFields value={row?.visibility_json} /></div></details>
+        <div className="toolbar">
+          <Check name="enabled" defaultChecked={row?.enabled ?? true}>فعال</Check>
+          <Check name="trial" defaultChecked={row?.is_test ?? false}>پلن آزمایشی</Check>
+        </div>
+        <details><summary>جزئیات و نمایش در ربات</summary><div className="form">
+          <Field label="توضیحات"><Textarea name="description" defaultValue={row?.description ?? ""} maxLength={4000} /></Field>
+          <div className="field-grid">
+            <Field label="حد دستگاه"><Input name="devices" inputMode="numeric" defaultValue={row?.device_limit ?? ""} dir="ltr" placeholder="نامحدود" /></Field>
+            <Field label="ترتیب"><Input name="sort" inputMode="numeric" defaultValue={row?.sort ?? 0} dir="ltr" required /></Field>
+            <Field label="برچسب‌ها"><Input name="tags" defaultValue={row?.tags.join("، ")} /></Field>
+          </div>
+          <VisibilityFields value={row?.visibility_json} />
+        </div></details>
       </Form>
       {row?.enabled && <Button variant="danger" onClick={() => setDisable(true)}>غیرفعال‌کردن</Button>}
     </>)}
@@ -95,8 +154,9 @@ export function Locations() {
   return <>
     <PageHeader title="موقعیت‌ها" description="اتصال موقعیت‌های فروش به اینباندهای ثبت‌شده" actions={write && <Button onClick={() => edit("new")}>افزودن موقعیت</Button>} />
     <Listing query={query} onPage={setOffset} columns={[
-      { title: "موقعیت", render: row => <>{row.flag} {row.name}</> }, { title: "پنل", render: row => num(row.panel_id) },
-      { title: "اینباند", render: row => row.panel_inbound_id === null ? "—" : num(row.panel_inbound_id) }, { title: "اولویت", render: row => num(row.priority) },
+      { title: "موقعیت", render: row => <>{row.flag} {row.name}</> },
+      { title: "پنل و اینباند", render: row => row.destination ? <DestinationLabel destination={row.destination} showLocation={false} /> : "—" },
+      { title: "اولویت", render: row => num(row.priority) },
       { title: "وضعیت", render: row => <Status value={row.enabled ? "active" : "disabled"} /> },
       ...(write ? [{ title: "عملیات", render: (row: Model<"LocationOut">) => <EditButton onClick={() => edit(row)}>ویرایش</EditButton> }] : []),
     ]} />
@@ -115,7 +175,7 @@ function LocationEditor({ row, close }: { row?: Model<"LocationOut">; close: () 
   return <Dialog title={row ? row.name : "افزودن موقعیت"} onClose={close}>
     {disable && row ? <Form danger action="غیرفعال‌کردن موقعیت" cancel={() => setDisable(false)} onSave={async () => {
       await read(api.DELETE(path("/locations/{location_id}"), { params: { path: { location_id: row.id } } }))
-      await cache.invalidateQueries({ queryKey: ["locations"] })
+      await Promise.all([cache.invalidateQueries({ queryKey: ["locations"] }), cache.invalidateQueries({ queryKey: ["plans"] })])
       close()
     }}><p>این موقعیت از گزینه‌های فروش خارج می‌شود.</p></Form> : <>
       <ErrorNote error={panels.error ?? inbounds.error} />
@@ -124,7 +184,7 @@ function LocationEditor({ row, close }: { row?: Model<"LocationOut">; close: () 
           panel_inbound_id: integer(data.get("inbound")), priority: integer(data.get("priority")), enabled: data.has("enabled") }
         if (row) await read(api.PUT(path("/locations/{location_id}"), { params: { path: { location_id: row.id } }, body }))
         else await read(api.POST(path("/locations"), { body }))
-        await cache.invalidateQueries({ queryKey: ["locations"] })
+        await Promise.all([cache.invalidateQueries({ queryKey: ["locations"] }), cache.invalidateQueries({ queryKey: ["plans"] })])
         close()
       }}>
         <Field label="نام موقعیت"><Input name="name" defaultValue={row?.name} required /></Field>
@@ -132,17 +192,19 @@ function LocationEditor({ row, close }: { row?: Model<"LocationOut">; close: () 
         {panelAccess ? <>
           <Field label="پنل اتصال"><Select required value={panel || ""} onChange={event => setPanel(Number(event.target.value))}>
             <option value="">انتخاب کنید</option>
-            {row && !panels.data?.items.some(item => item.id === row.panel_id) && <option value={row.panel_id}>{num(row.panel_id)}</option>}
+            {row && !panels.data?.items.some(item => item.id === row.panel_id) && <option value={row.panel_id}>{row.destination?.panel_name ?? "پنل فعلی"}</option>}
             {panels.data?.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select></Field>
           <Field label="اینباند"><Select key={panel} name="inbound" defaultValue={panel === row?.panel_id ? row.panel_inbound_id ?? "" : ""} required>
             <option value="">انتخاب کنید</option>
-            {row?.panel_id === panel && row.panel_inbound_id && !inbounds.data?.items.some(item => item.id === row.panel_inbound_id) && <option value={row.panel_inbound_id}>{num(row.panel_inbound_id)}</option>}
-            {inbounds.data?.items.map(item => <option key={item.id} value={item.id}>{item.label} ({item.inbound_ref})</option>)}
+            {row?.panel_id === panel && row.panel_inbound_id && !inbounds.data?.items.some(item => item.id === row.panel_inbound_id) && <option value={row.panel_inbound_id}>
+              {row.destination ? `${inboundName(row.destination.inbound_name, row.destination.inbound_ref, row.destination.port)} · #${row.destination.inbound_ref ?? "—"}` : "اینباند فعلی"}
+            </option>}
+            {inbounds.data?.items.map(item => <option key={item.id} value={item.id} disabled={!item.enabled && item.id !== row?.panel_inbound_id}>{inboundOption(item)}</option>)}
           </Select></Field>
         </> : <>
           <Field label="شناسهٔ پنل"><Input name="panel" defaultValue={row?.panel_id} dir="ltr" inputMode="numeric" required /></Field>
-          <Field label="شناسهٔ اینباند"><Input name="inbound" defaultValue={row?.panel_inbound_id ?? ""} dir="ltr" inputMode="numeric" required /></Field>
+          <Field label="شناسهٔ نگاشت اینباند" hint="برای انتخاب بر اساس نام و پورت، دسترسی مشاهدهٔ پنل لازم است."><Input name="inbound" defaultValue={row?.panel_inbound_id ?? ""} dir="ltr" inputMode="numeric" required /></Field>
         </>}
         <Field label="اولویت"><Input name="priority" defaultValue={row?.priority ?? 0} dir="ltr" inputMode="numeric" required /></Field>
         <Check name="enabled" defaultChecked={row?.enabled ?? true}>فعال</Check>
@@ -205,7 +267,7 @@ export function Panels() {
 function PanelDetails({ panel, write, close }: { panel: Model<"PanelOut">; write: boolean; close: () => void }) {
   const panel_id = panel.id
   const params = { path: { panel_id } }
-  const [mode, setMode] = useState<"resync" | "delete">()
+  const [mode, setMode] = useState<"resync" | "delete" | "subscription">()
   const { offset, limit, setOffset } = usePagination()
   const cache = useQueryClient()
   const secure = useSecure()
@@ -213,22 +275,38 @@ function PanelDetails({ panel, write, close }: { panel: Model<"PanelOut">; write
   const health = useQuery({ queryKey: ["panels", panel_id, "health"], enabled: false, queryFn: () => read(api.GET(path("/panels/{panel_id}/health"), { params })) })
   const inbounds = useQuery({ queryKey: ["inbounds", panel_id, offset], queryFn: () => read(api.GET(path("/panels/{panel_id}/inbounds"), { params: { ...params, query: { offset, limit } } })) })
   const row = detail.data ?? panel
+  const subscriptionConfigured = row.capabilities_json.includes("sub_url")
   return <Dialog title={row.name} onClose={close}>
-    <Details items={[["وضعیت", <Status value={row.status} />], ["نسخه", row.version], ["آخرین همگام‌سازی", date(row.scanned_at)]]} />
+    <Details items={[["وضعیت", <Status value={row.status} />], ["نسخه", row.version], ["آخرین همگام‌سازی", date(row.scanned_at)],
+      ["نشانی پایهٔ اشتراک", subscriptionConfigured ? "ثبت شده" : row.scanned_at ? "برای فروش وارد کنید" : "پس از همگام‌سازی مشخص می‌شود"]]} />
     <ErrorNote error={health.error ?? detail.error} />
     {health.data && <p role="status">نتیجهٔ بررسی اتصال <Status value={health.data.healthy ? "healthy" : health.data.state} /></p>}
     <div className="toolbar">
       <Button variant="secondary" disabled={health.isFetching} onClick={() => void health.refetch()}>{health.isFetching ? "در حال بررسی…" : "بررسی اتصال"}</Button>
-      {write && !mode && <><Button onClick={() => setMode("resync")}>همگام‌سازی اینباندها</Button><Button variant="danger" onClick={() => setMode("delete")}>حذف پنل</Button></>}
+      {write && !mode && <><Button onClick={() => setMode("resync")}>همگام‌سازی اینباندها</Button>
+        {row.type === "xui" && <Button variant="secondary" onClick={() => setMode("subscription")}>تنظیم نشانی اشتراک</Button>}
+        <Button variant="danger" onClick={() => setMode("delete")}>حذف پنل</Button></>}
     </div>
     <Listing query={inbounds} onPage={setOffset} columns={[
-      { title: "اینباند پنل", render: value => value.inbound_ref }, { title: "نام", render: value => value.label },
-      { title: "شناسهٔ داخلی", render: value => num(value.id) }, { title: "وضعیت", render: value => <Status value={value.enabled ? "active" : "disabled"} /> },
+      { title: "نام و پورت", render: value => <bdi>{inboundName(value.label, value.inbound_ref, value.port)}</bdi> },
+      { title: "شماره در ثنایی", render: value => <bdi dir="ltr">{value.inbound_ref}</bdi> },
+      { title: "وضعیت", render: value => <Status value={value.enabled ? "active" : "disabled"} /> },
     ]} />
-    {mode && <Form danger={mode === "delete"} action={mode === "delete" ? "تأیید حذف پنل" : "تأیید همگام‌سازی"} cancel={() => setMode(undefined)} onSave={async () => {
+    {write && inbounds.data?.items.some(item => item.enabled && item.port === null) && <p className="muted">برای دریافت نام و پورت اینباندهای قدیمی، دوباره همگام‌سازی کنید.</p>}
+    {mode === "subscription" && <Form action="ذخیرهٔ نشانی اشتراک" cancel={() => setMode(undefined)} onSave={async data => {
+      await secure(() => read(api.PATCH(path("/panels/{panel_id}/subscription"), { params, body: { subscription_base_url: string(data, "subscription") } })))
+      await Promise.all([cache.invalidateQueries({ queryKey: ["panels"] }), cache.invalidateQueries({ queryKey: ["locations"] }), cache.invalidateQueries({ queryKey: ["plans"] })])
+      setMode(undefined)
+    }}>
+      <Field label="نشانی پایهٔ اشتراک" hint="بخش مشترک لینک‌ها را تا قبل از شناسهٔ آخر وارد کنید.">
+        <Input type="url" name="subscription" placeholder="https://subscriptions.example.com/sub/" dir="ltr" required />
+      </Field>
+    </Form>}
+    {mode && mode !== "subscription" && <Form danger={mode === "delete"} action={mode === "delete" ? "تأیید حذف پنل" : "تأیید همگام‌سازی"} cancel={() => setMode(undefined)} onSave={async () => {
       if (mode === "delete") await secure(() => read(api.DELETE(path("/panels/{panel_id}"), { params })))
       else await read(api.POST(path("/panels/{panel_id}/resync"), { params }))
-      await Promise.all([cache.invalidateQueries({ queryKey: ["panels"] }), cache.invalidateQueries({ queryKey: ["inbounds", panel_id] })])
+      await Promise.all([cache.invalidateQueries({ queryKey: ["panels"] }), cache.invalidateQueries({ queryKey: ["inbounds", panel_id] }),
+        cache.invalidateQueries({ queryKey: ["locations"] }), cache.invalidateQueries({ queryKey: ["plans"] })])
       if (mode === "delete") close()
       else setMode(undefined)
     }}><p>{mode === "delete" ? "حذف پنل از فهرست اتصال را تأیید کنید." : "فهرست اینباندهای میر‌انا با پنل تطبیق داده می‌شود."}</p></Form>}

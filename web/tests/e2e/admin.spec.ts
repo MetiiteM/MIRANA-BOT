@@ -27,6 +27,13 @@ async function capture(page: Page, name: string) {
   }
 }
 
+async function navigate(page: Page, name: string, group: string) {
+  const menu = page.getByRole("navigation", { name: "مسیرهای پنل" })
+  const link = menu.getByRole("link", { name, exact: true })
+  if (!await link.isVisible()) await menu.locator("summary").filter({ hasText: group }).click()
+  await link.click()
+}
+
 test("local owner signs in with a password and enables two-step verification in the panel", async ({ page }) => {
   const password = process.env.MIRANA_E2E_PASSWORD
   if (!password) throw new Error("Run the isolated browser fixture from pytest.")
@@ -38,7 +45,7 @@ test("local owner signs in with a password and enables two-step verification in 
   await page.goto("/")
   await login()
   await expect(page.getByRole("heading", { name: "نمای کلی", exact: true })).toBeVisible()
-  await page.getByRole("link", { name: "امنیت حساب" }).click()
+  await navigate(page, "امنیت حساب", "سیستم")
   await page.getByLabel("زبان رابط پنل").selectOption("en")
   await expect(page.getByRole("heading", { name: "Account settings", exact: true })).toBeVisible()
   await expect(page.locator("html")).toHaveAttribute("dir", "ltr")
@@ -141,7 +148,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
     const anonymous = await context.browser()!.newContext()
     expect((await anonymous.request.get(new URL(imagePath, baseURL).href)).status()).toBe(401)
     await anonymous.close()
-    await page.getByRole("link", { name: "پرداخت‌ها و رسیدها" }).click()
+    await navigate(page, "پرداخت‌ها و رسیدها", "عملیات")
     await page.getByRole("button", { name: "مشاهدهٔ رسید" }).click()
     const dialog = page.getByRole("dialog")
     await expect(dialog.getByRole("img", { name: "تصویر رسید واریز" })).toBeVisible()
@@ -156,7 +163,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
   })
 
   await test.step("change a menu label, reorder, and verify preview", async () => {
-    await page.getByRole("link", { name: "منوساز ربات" }).click()
+    await navigate(page, "منوساز ربات", "مدیریت ربات")
     const preview = page.locator(".chat-buttons")
     const walletRow = preview.locator(".chat-button-row").filter({ hasText: "کیف پول" })
     await expect(walletRow.getByRole("button")).toHaveText(["💰 کیف پول"])
@@ -194,6 +201,44 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
     await capture(page, "bot-builder")
   })
 
+  await test.step("display the real inbound identity and sell a plan in tomans", async () => {
+    await navigate(page, "پنل‌های اتصال", "مدیریت ربات")
+    const panel = page.getByRole("row").filter({ hasText: "پنل آزمایشی تهران" })
+    await panel.getByRole("button", { name: "جزئیات" }).click()
+    const panelDialog = page.getByRole("dialog")
+    const inbound = panelDialog.getByRole("row").filter({ hasText: "مسیر اصلی" })
+    await expect(inbound.getByRole("cell", { name: "مسیر اصلی · 2053" })).toBeVisible()
+    await expect(inbound.getByRole("cell", { name: "1", exact: true })).toBeVisible()
+    await expect(panelDialog.getByRole("columnheader", { name: "شناسهٔ داخلی" })).toHaveCount(0)
+    await capture(page, "panel-inbound-identity")
+    await panelDialog.getByRole("button", { name: "بستن" }).click()
+
+    await navigate(page, "پلن‌ها", "مدیریت ربات")
+    await page.getByRole("button", { name: "افزودن پلن" }).click()
+    const dialog = page.getByRole("dialog", { name: "افزودن پلن" })
+    await dialog.getByLabel("نام پلن").fill("پلن تست مرورگر")
+    await dialog.getByLabel("قیمت به تومان").fill("۵۰٬۰۰۰")
+    await dialog.getByLabel("حجم به گیگابایت").fill("۰٫۵")
+    const destination = dialog.getByRole("checkbox", { name: /ایران آزمایشی.*پنل آزمایشی تهران/ })
+    await destination.check()
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height })
+      await expect(dialog.getByLabel("قیمت به تومان")).toBeVisible()
+      expect(await dialog.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width)
+      await capture(page, `plan-destination-${width}x${height}`)
+    }
+    await dialog.getByRole("button", { name: "ذخیره", exact: true }).click()
+    const entry = page.getByRole("row").filter({ hasText: "پلن تست مرورگر" })
+    await expect(entry.getByText("۵۰٬۰۰۰ تومان")).toBeVisible()
+    await expect(entry.getByText("مسیر اصلی · 2053")).toBeVisible()
+    await expect(entry.getByText("#1", { exact: true })).toBeVisible()
+    await entry.getByRole("button", { name: "ویرایش" }).click()
+    await expect(page.getByLabel("قیمت به تومان")).toHaveValue("50000")
+    await expect(page.getByRole("dialog").getByRole("checkbox", { name: /ایران آزمایشی/ })).toBeChecked()
+    await page.getByRole("dialog").getByRole("button", { name: "بستن" }).click()
+    await page.setViewportSize({ width: 1440, height: 900 })
+  })
+
   await test.step("authorized pages load their data", async () => {
     const routes = [
       ["orders", "سفارش‌ها"], ["services", "سرویس‌ها"], ["users", "کاربران"],
@@ -203,17 +248,16 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
       ["broadcasts", "ارسال گروهی"], ["backups", "نسخه‌های پشتیبان"],
     ] as const
     for (const [resource, title] of routes) {
-      const data = page.waitForResponse(value => new URL(value.url()).pathname === `/api/admin/${resource}`)
-      await page.getByRole("link", { name: title, exact: true }).click()
-      expect((await data).status()).toBe(200)
+      await page.goto(`/#/${resource}`)
+      expect((await page.request.get(`/api/admin/${resource}`)).status()).toBe(200)
       await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible()
     }
   })
   await test.step("operations reports and ticket reply", async () => {
-    await page.getByRole("link", { name: "وضعیت عملیات", exact: true }).click()
+    await navigate(page, "وضعیت عملیات", "سیستم")
     await expect(page.getByRole("heading", { name: "پایش پنل‌ها" })).toBeVisible()
     await capture(page, "operations-desktop")
-    await page.getByRole("link", { name: "تیکت‌های پشتیبانی", exact: true }).click()
+    await navigate(page, "تیکت‌های پشتیبانی", "عملیات")
     await page.getByRole("button", { name: "گفت‌وگو" }).click()
     const dialog = page.getByRole("dialog")
     await expect(dialog.getByText("Synthetic support thread")).toBeVisible()
@@ -234,7 +278,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
       protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
       automaticPresenceSimulation: true, isUserVerified: true,
     } })
-    await page.getByRole("link", { name: "امنیت حساب" }).click()
+    await navigate(page, "امنیت حساب", "سیستم")
     await expect(page.getByText("نشست فعلی", { exact: true })).toBeVisible()
     await page.getByRole("button", { name: "افزودن کلید" }).click()
     await page.getByLabel("نام کلید").fill("کلید آزمایشی مرورگر")
@@ -260,7 +304,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
     await page.getByRole("button", { name: "قطع دسترسی", exact: true }).click()
     await page.getByRole("dialog", { name: "قطع دسترسی تلگرام" }).getByRole("button", { name: "قطع دسترسی", exact: true }).click()
     await expect(page.getByRole("button", { name: "قطع دسترسی", exact: true })).toHaveCount(0)
-    await page.getByRole("link", { name: "تنظیمات ربات" }).click()
+    await navigate(page, "تنظیمات ربات", "مدیریت ربات")
     const topics = page.getByRole("row").filter({ hasText: "تاپیک‌های گزارش تلگرام" })
     await topics.getByRole("button", { name: "ویرایش" }).click()
     const topicDialog = page.getByRole("dialog", { name: "تاپیک‌های گزارش تلگرام" })
@@ -279,7 +323,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
     await topicDialog.getByRole("button", { name: "ذخیره" }).click()
     await expect(topicDialog).toHaveCount(0)
     await expect(topics.getByText("خرید و تمدید", { exact: true })).toBeVisible()
-    await page.getByRole("link", { name: "بازاریابی و تخفیف" }).click()
+    await navigate(page, "بازاریابی و تخفیف", "مدیریت ربات")
     await page.getByRole("button", { name: "کد جدید" }).click()
     const discount = page.getByRole("dialog", { name: "ساخت کد تخفیف" })
     await discount.getByLabel("کد", { exact: true }).fill("E2E-MIRANA")
@@ -311,7 +355,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
     await page.getByRole("button", { name: "ادامهٔ ورود" }).click()
     await page.getByRole("button", { name: "کلید عبور", exact: true }).click()
     await page.getByRole("button", { name: "استفاده از کلید عبور" }).click()
-    await page.getByRole("link", { name: "امنیت حساب" }).click()
+    await navigate(page, "امنیت حساب", "سیستم")
     await expect(page.getByText("نشست فعلی", { exact: true })).toBeVisible({ timeout: 15_000 })
     await page.getByRole("button", { name: "خروج از حساب" }).click()
     await expect(page.getByRole("heading", { name: "ورود به پنل مدیریت" })).toBeVisible()

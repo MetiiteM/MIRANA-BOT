@@ -50,6 +50,8 @@ async def test_reads_real_sanitized_fixtures_with_an_existing_session(
     creds: XuiCredentials,
 ) -> None:
     fake = FakeXui()
+    fake.inbounds[0]["remark"] = "  Test inbound A  "
+    fake.inbounds[0]["port"] = 9443
     credentials = XuiCredentials(
         session_cookie=SecretStr(fake.session), identity_key=creds.identity_key
     )
@@ -58,6 +60,7 @@ async def test_reads_real_sanitized_fixtures_with_an_existing_session(
         assert status.healthy and status.state == "running"
         inbounds = await driver.list_inbounds()
         assert len(inbounds) == 2 and all(item.protocol == "vless" for item in inbounds)
+        assert inbounds[0].name == "Test inbound A" and inbounds[0].port == 9443
         _, rows = fake.rows(int(inbounds[0].id))
         existing = rows[0]
         reference = ClientRef(inbounds[0].id, existing["id"], existing["email"], existing["subId"])

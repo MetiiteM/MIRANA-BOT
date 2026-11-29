@@ -173,7 +173,7 @@ To get the new menu on an older installation, update the existing checkout
 once. Run this from the directory containing `MIRANA-BOT`.
 
 ```bash
-git -C MIRANA-BOT fetch origin tag v0.5.7 && git -C MIRANA-BOT checkout --detach v0.5.7 && bash MIRANA-BOT/deploy/install.sh --setup
+git -C MIRANA-BOT fetch origin tag v0.5.8 && git -C MIRANA-BOT checkout --detach v0.5.8 && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer preserves host settings and uses the same encrypted backup
@@ -199,6 +199,15 @@ role changes are in the web panel.
 
 `sudo miranabot rollback` restores the last pre-update snapshot. Export newer
 data you need to retain before confirming the restore.
+
+### Prepare a destination for sales
+
+Open the panel's details and sync its inbounds. Sync again after upgrading an
+existing installation to populate names and ports. Create a location by
+choosing the panel and inbound, then select it under the plan's sale
+destinations. Enter the plan price in tomans.
+If the destination asks for a subscription base URL, set it from the panel
+details and confirm with administrator step-up.
 
 ## Back up or move to another host
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.8
+
+- Show the original 3x-ui inbound ID with the inbound name and port. Show
+  the concrete panel and inbound for each plan destination.
+- Enter and display plan prices in tomans while saving exact integer rials.
+- Validate supported and configured destinations before offering new sales.
+  Allow an owner to configure the subscription base URL with step-up.
+
 ## 0.5.7
 
 - Added custom dashboard HTTPS ports, public certificates via TCP 80, and a

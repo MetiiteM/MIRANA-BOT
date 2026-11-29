@@ -741,10 +741,12 @@ async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
         assert invalid.status_code == 422
         assert invalid.json() == {"detail": f"panel_invalid_{field}"}
     assert not fake.requests
+    fake.inbounds[0]["remark"] = "Test first inbound"
+    fake.inbounds[0]["port"] = 9443
     created = await case.client.post(
         BASE + "/panels",
         headers=headers,
-        json=valid_panel,
+        json={**valid_panel, "subscription_base_url": None},
     )
     assert (
         created.status_code == 201
@@ -764,7 +766,10 @@ async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
         await case.client.post(BASE + f"/panels/{panel_id}/resync", headers=headers)
     ).status_code == 200
     mapped = await case.client.get(BASE + f"/panels/{panel_id}/inbounds")
-    inbound = mapped.json()["items"][0]["id"]
+    inbound_ref = str(fake.inbounds[0]["id"])
+    entry = next(item for item in mapped.json()["items"] if item["inbound_ref"] == inbound_ref)
+    inbound = entry["id"]
+    assert entry["label"] == "Test first inbound" and entry["port"] == 9443
     region = await case.client.post(
         BASE + "/locations",
         headers=headers,
@@ -775,14 +780,47 @@ async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
         },
     )
     assert region.status_code == 201
+    assert region.json()["destination"]["status"] == "subscription_required"
     plan_data = {
         "name": "Test offer",
         "duration_days": 30,
         "price": 500_000,
         "location_ids": [region.json()["id"]],
     }
+    sold = await case.client.post(BASE + "/plans", headers=headers, json=plan_data)
+    assert sold.status_code == 400 and sold.json()["detail"] == "catalog_destination_required"
+    subscription = await case.client.patch(
+        BASE + f"/panels/{panel_id}/subscription",
+        headers=headers,
+        json={"subscription_base_url": valid_panel["subscription_base_url"]},
+    )
+    assert subscription.status_code == 200
+    assert "sub_url" in subscription.json()["capabilities_json"]
+    assert str(valid_panel["subscription_base_url"]) not in subscription.text
     plan = await case.client.post(BASE + "/plans", headers=headers, json=plan_data)
     assert plan.status_code == 201 and plan.json()["location_ids"] == plan_data["location_ids"]
+    assert plan.json()["destinations"][0] == {
+        "location_id": region.json()["id"],
+        "location_name": "Test location",
+        "panel_name": "Test stage",
+        "inbound_ref": entry["inbound_ref"],
+        "inbound_name": "Test first inbound",
+        "port": 9443,
+        "status": "available",
+    }
+    fake.inbounds[0].update(remark="Renamed inbound", port=9555, enable=False)
+    assert (
+        await case.client.post(BASE + f"/panels/{panel_id}/resync", headers=headers)
+    ).status_code == 200
+    refreshed = next(
+        item
+        for item in (await case.client.get(BASE + f"/panels/{panel_id}/inbounds")).json()["items"]
+        if item["inbound_ref"] == inbound_ref
+    )
+    assert refreshed["id"] == inbound and refreshed["port"] == 9555
+    details = (await case.client.get(BASE + f"/plans/{plan.json()['id']}")).json()
+    assert details["destinations"][0]["inbound_name"] == "Renamed inbound"
+    assert details["destinations"][0]["status"] == "inbound_unavailable"
     assert (
         await case.client.delete(BASE + f"/plans/{plan.json()['id']}", headers=headers)
     ).status_code == 204

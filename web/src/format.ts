@@ -5,6 +5,26 @@ const jalali = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
 
 export function num(value: number) { return number.format(value) }
 export function money(value: number) { return `${num(value)} ریال` }
+export function tomanInput(rials = 0) {
+  if (!Number.isSafeInteger(rials) || rials < 0) return ""
+  const fraction = rials % 10
+  const whole = (rials - fraction) / 10
+  return fraction ? `${whole}.${fraction}` : String(whole)
+}
+export function toman(rials: number) {
+  const input = tomanInput(rials)
+  if (!input) return "—"
+  const [whole, fraction] = input.split(".")
+  return `${num(Number(whole))}${fraction ? `٫${num(Number(fraction))}` : ""} تومان`
+}
+export function rialsFromToman(value: FormDataEntryValue | null) {
+  const text = digits(String(value ?? "")).trim().replaceAll("٬", ",").replace("٫", ".")
+  const match = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d))?$/.exec(text)
+  const whole = match?.[1]
+  const rials = whole === undefined ? NaN : Number(whole.replaceAll(",", "") + (match?.[2] ?? "0"))
+  if (!Number.isSafeInteger(rials)) throw new Error("قیمت را به تومان با حداکثر یک رقم اعشار وارد کنید.")
+  return rials
+}
 export function date(value?: string | null) {
   const instant = value ? Date.parse(value) : NaN
   return Number.isNaN(instant) ? "—" : jalali.format(instant)

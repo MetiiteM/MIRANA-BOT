@@ -76,6 +76,8 @@ class InboundInfo:
     protocol: str
     enabled: bool
     client_count: int | None = None
+    name: str | None = None
+    port: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

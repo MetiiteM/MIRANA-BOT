@@ -138,6 +138,8 @@ URL, subscription URL, credentials, authenticator and proxy. The response
 and validation log contain only a field identifier.
 Connection checks and inbound sync distinguish access, login and panel
 response failures without exposing URLs or credentials.
+Inbound sync stores the 3x-ui remark and TCP port alongside the original
+inbound ID. The admin table shows the original ID and the name with its port.
 
 ## 9. Telegram bot
 **Menu engine (DB-driven):** menus, buttons, order, visibility and labels are rows in `menu_nodes`/`menu_labels`, edited in the web panel with live preview and drag-and-drop. Node types: submenu, built-in action (buy, my services, wallet, support, referral, test account...), static content page, URL, (later) Mini App. Built-in actions are registered in code; the panel arranges and renames them but cannot invent new logic.
@@ -288,6 +290,11 @@ role is protected from removal.
 
 Plan volume is entered as a decimal number of gigabytes with 1,024
 megabytes per gigabyte and converted to whole bytes for the API and panel.
+Plan prices are entered and displayed in tomans. The web UI converts the
+amount to integer rials before saving. Each plan shows its linked locations,
+panel names, inbound names, ports, and original inbound IDs.
+An enabled plan requires an available sale destination. The storefront
+filters unavailable routes before a new order can be quoted.
 Only the owner role receives complete saved card numbers from the card
 listing. Other roles authorized to read cards receive the final four digits.
 Account settings use a browser preference for language and theme. Password

@@ -422,6 +422,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/panels/{panel_id}/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Panel Subscription */
+        patch: operations["panel_subscription_api_admin_panels__panel_id__subscription_patch"];
+        trace?: never;
+    };
     "/api/admin/panels/{panel_id}/inbounds": {
         parameters: {
             query?: never;
@@ -1567,6 +1584,23 @@ export interface components {
              */
             priority: number;
         };
+        /** CatalogDestination */
+        CatalogDestination: {
+            /** Location Id */
+            location_id: number;
+            /** Location Name */
+            location_name: string;
+            /** Panel Name */
+            panel_name: string;
+            /** Inbound Ref */
+            inbound_ref: string | null;
+            /** Inbound Name */
+            inbound_name: string | null;
+            /** Port */
+            port: number | null;
+            /** Status */
+            status: string;
+        };
         /** ChallengeOut */
         ChallengeOut: {
             /** Token */
@@ -1712,6 +1746,8 @@ export interface components {
             label: string;
             /** Protocol Notes */
             protocol_notes: string | null;
+            /** Port */
+            port: number | null;
             /** Enabled */
             enabled: boolean;
         };
@@ -1772,6 +1808,7 @@ export interface components {
             priority: number;
             /** Enabled */
             enabled: boolean;
+            destination?: components["schemas"]["CatalogDestination"] | null;
         };
         /** LocationValue */
         LocationValue: {
@@ -2249,6 +2286,14 @@ export interface components {
             /** Capabilities Json */
             capabilities_json: string[];
         };
+        /** PanelSubscriptionValue */
+        PanelSubscriptionValue: {
+            /**
+             * Subscription Base Url
+             * Format: password
+             */
+            subscription_base_url: string;
+        };
         /** PanelValue */
         PanelValue: {
             /** Name */
@@ -2366,6 +2411,8 @@ export interface components {
             };
             /** Location Ids */
             location_ids?: number[];
+            /** Destinations */
+            destinations?: components["schemas"]["CatalogDestination"][];
         };
         /** PlanValue */
         PlanValue: {
@@ -3806,6 +3853,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PanelHealthOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    panel_subscription_api_admin_panels__panel_id__subscription_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                panel_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelSubscriptionValue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelOut"];
                 };
             };
             /** @description Validation Error */

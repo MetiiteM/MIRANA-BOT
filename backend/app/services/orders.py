@@ -175,6 +175,7 @@ async def adjustment_offer(
         flags=frozenset(flags),
         plan_id=previous.plan_id,
         location_id=service.location_id,
+        renewal=True,
     )
     if (
         not visible

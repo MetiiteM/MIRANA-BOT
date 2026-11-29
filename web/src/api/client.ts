@@ -16,7 +16,8 @@ api.use({
   },
 })
 
-const panelErrors: ReadonlyMap<string, string> = new Map([
+const requestErrors: ReadonlyMap<string, string> = new Map([
+  ["catalog_destination_required", "برای فعال‌کردن پلن، دست‌کم یک مقصد آمادهٔ فروش لازم است."],
   ["panel_invalid_name", "برای پنل یک نام وارد کنید."],
   ["panel_invalid_base_url", "نشانی پایهٔ پنل را با HTTPS و مسیر اختصاصی پنل وارد کنید. HTTP فقط برای تونل محلی روی همین دستگاه پذیرفته می‌شود."],
   ["panel_invalid_subscription_url", "نشانی پایهٔ اشتراک را با HTTP یا HTTPS وارد کنید. شناسهٔ انتهای لینک، پارامتر یا علامت # را بردارید."],
@@ -33,8 +34,8 @@ const panelErrors: ReadonlyMap<string, string> = new Map([
 
 export class ApiError extends Error {
   constructor(public status: number, public elevated: boolean, detail?: unknown) {
-    const panelMessage = typeof detail === "string" ? panelErrors.get(detail) : undefined
-    super(elevated ? "برای انجام این کار دوباره هویت خود را تأیید کنید." : panelMessage ?? ({
+    const message = typeof detail === "string" ? requestErrors.get(detail) : undefined
+    super(elevated ? "برای انجام این کار دوباره هویت خود را تأیید کنید." : message ?? ({
       400: "اطلاعات درخواست پذیرفته نشد.",
       401: "اطلاعات ورود، کد یا نشست معتبر نیست.",
       403: "مجوز انجام این کار را ندارید.",

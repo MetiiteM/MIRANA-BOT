@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { date, digits, integer, money, quotaBytes, quotaInput } from "./format"
+import { date, digits, integer, money, quotaBytes, quotaInput, rialsFromToman, toman, tomanInput } from "./format"
 import { reordered } from "./BotBuilder"
 
 describe("Persian admin formatting", () => {
@@ -14,6 +14,16 @@ describe("Persian admin formatting", () => {
   it("uses the Jalali date in Tehran at the new year boundary", () => {
     expect(date("2026-03-20T22:00:00Z")).toMatch(/۱۴۰۵.*فروردین|فروردین.*۱۴۰۵/)
     expect(date(null)).toBe("—")
+  })
+
+  it("converts toman prices to exact rials and keeps legacy rial fractions editable", () => {
+    expect(rialsFromToman("۵۰٬۰۰۰")).toBe(500_000)
+    expect(toman(500_001)).toBe("۵۰٬۰۰۰٫۱ تومان")
+    expect(rialsFromToman(tomanInput(500_001))).toBe(500_001)
+    expect(rialsFromToman(tomanInput(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER)
+    for (const invalid of ["-1", "3.19", "۱۲٬۳۴", "1e3", "900719925474099.2"]) {
+      expect(() => rialsFromToman(invalid)).toThrow()
+    }
   })
 
   it("accepts fractional gigabytes and preserves existing byte quotas when editing", () => {

@@ -10,10 +10,10 @@ from app.core.errors import InvalidOperation, NotFound
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Location, Panel, PanelInbound, Plan, PlanLocation, Service
-from app.panels.base import PanelConfigurationError, PanelHealth
-from app.panels.xui.config import XuiCredentials, base_url
+from app.panels.base import Capability, PanelConfigurationError, PanelHealth
+from app.panels.xui.config import XuiCredentials, base_url, parse_credentials
 from app.schemas.admin import LocationValue, PanelValue, PlanValue
-from app.services import audit, panels, provisioning
+from app.services import audit, catalog, panels, provisioning
 
 
 class PanelRegistrationError(InvalidOperation):
@@ -22,6 +22,15 @@ class PanelRegistrationError(InvalidOperation):
     def __init__(self, field: str) -> None:
         self.code = f"panel_invalid_{field}"
         super().__init__(self.code)
+
+
+class SaleDestinationRequired(InvalidOperation):
+    """An enabled plan needs an eligible location."""
+
+
+async def require_sale_destination(db: AsyncSession, location_ids: list[int]) -> None:
+    if not await catalog.has_sale_destination(db, location_ids):
+        raise SaleDestinationRequired("Select at least one destination ready for sales.")
 
 
 async def save_plan(
@@ -37,6 +46,8 @@ async def save_plan(
         raise InvalidOperation("A selected location is unavailable.")
     if data.is_test and data.price != 0:
         raise InvalidOperation("A trial plan must have zero price.")
+    if data.enabled:
+        await require_sale_destination(db, ids)
     fields = data.model_dump(exclude={"visibility", "location_ids"})
     fields["visibility_json"] = data.visibility.model_dump(mode="json")
     plan = await db.get(Plan, plan_id, with_for_update=True) if plan_id else Plan(**fields)
@@ -154,6 +165,36 @@ async def panel_health(panel: Panel, cipher: SecretBox) -> PanelHealth:
         return await driver.health()
 
 
+async def set_subscription_base(
+    db: AsyncSession, panel_id: int, value: SecretStr, cipher: SecretBox, actor: audit.Actor
+) -> Panel:
+    try:
+        url = base_url(value.get_secret_value(), secure_only=False)
+    except PanelConfigurationError:
+        raise PanelRegistrationError("subscription_url") from None
+    await lock_key(db, "panel-config", str(panel_id))
+    panel = await db.get(Panel, panel_id, with_for_update=True)
+    if panel is None:
+        raise NotFound("Panel not found.")
+    if panel.type != "xui":
+        raise InvalidOperation("This operation requires a 3x-ui panel.")
+    credentials = parse_credentials(cipher.decrypt(panel.credentials_enc))
+    if credentials.subscription_base_url != url:
+        updated = credentials.model_copy(update={"subscription_base_url": url})
+        panel.credentials_enc = cipher.encrypt(updated.plaintext_for_encryption())
+        panel.capabilities_json = sorted({*panel.capabilities_json, Capability.SUB_URL.value})
+        await audit.log(
+            db,
+            actor=actor,
+            action="panel.subscription_base_update",
+            entity="panel",
+            entity_id=panel.id,
+            before={"configured": credentials.subscription_base_url is not None},
+            after={"configured": True},
+        )
+    return panel
+
+
 async def resync_panel(
     db: AsyncSession, panel_id: int, cipher: SecretBox, actor: audit.Actor
 ) -> Panel:
@@ -170,14 +211,20 @@ async def resync_panel(
         statement = insert(PanelInbound).values(
             panel_id=panel.id,
             inbound_ref=inbound.id,
-            label=inbound.id,
+            label=inbound.name or inbound.id,
             protocol_notes=inbound.protocol,
+            port=inbound.port,
             enabled=inbound.enabled,
         )
         await db.execute(
             statement.on_conflict_do_update(
                 index_elements=["panel_id", "inbound_ref"],
-                set_={"protocol_notes": inbound.protocol, "enabled": inbound.enabled},
+                set_={
+                    "label": inbound.name or inbound.id,
+                    "protocol_notes": inbound.protocol,
+                    "port": inbound.port,
+                    "enabled": inbound.enabled,
+                },
             )
         )
     previous = await db.scalars(select(PanelInbound).where(PanelInbound.panel_id == panel.id))

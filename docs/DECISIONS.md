@@ -1,5 +1,16 @@
 # Decisions
 
+## Plan destinations and price input
+
+- Store names and ports from the panel's inbound list. Preserve the mapping
+  key when the remote name or port changes. A resync populates ports for
+  older mappings.
+- Keep plan-to-location associations as the fulfillment source. The admin
+  API exposes the associated panel and inbound so the UI and checkout
+  derive the route from the same records.
+- Convert tomans to integer rials at the web form boundary. One fractional
+  toman digit preserves existing prices that contain an extra rial.
+
 ## Custom HTTPS ports and faster deployment
 
 - Use polling for custom public ports and keep the standard-port webhook.

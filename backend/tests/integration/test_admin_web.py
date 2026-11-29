@@ -17,7 +17,20 @@ from app import main
 from app.core.admin_credentials import hash_password
 from app.core.security import SecretBox
 from app.jobs import queue
-from app.models import Admin, AdminRecoveryCode, BankCard, Payment, Role, User, WalletEntry
+from app.models import (
+    Admin,
+    AdminRecoveryCode,
+    BankCard,
+    Location,
+    Panel,
+    PanelInbound,
+    Payment,
+    Plan,
+    PlanLocation,
+    Role,
+    User,
+    WalletEntry,
+)
 from app.payments.receipts import sanitize
 from app.services import admin_auth, audit, checkout, payment_admins, support
 from app.services.bot_content import Audience, load_menu
@@ -83,6 +96,26 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
         )
         db.add_all([owner, user, card])
         await db.flush()
+        panel = Panel(
+            name="پنل آزمایشی تهران",
+            type="xui",
+            base_url="https://panel.example.invalid",
+            auth_mode="cookie_login",
+            credentials_enc=cipher.encrypt(SecretStr("fixture-only")),
+            is_staging=True,
+            capabilities_json=["sub_url"],
+        )
+        db.add(panel)
+        await db.flush()
+        inbound = PanelInbound(
+            panel_id=panel.id, inbound_ref="1", label="مسیر اصلی", port=2053, protocol_notes="vless"
+        )
+        db.add(inbound)
+        await db.flush()
+        location = Location(name="ایران آزمایشی", panel_id=panel.id, panel_inbound_id=inbound.id)
+        db.add(location)
+        await db.flush()
+        catalog_location_id = location.id
         await support.post(
             db,
             body="Synthetic support thread",
@@ -155,6 +188,9 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
         assert (await db.get_one(User, user_id)).balance_cached == 500_001
         assert (await db.get_one(Payment, payment_id)).status == "approved"
         assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 1
+        plan = await db.scalar(select(Plan).where(Plan.name == "پلن تست مرورگر"))
+        assert plan is not None and plan.price == 500_000 and plan.traffic_bytes == 536_870_912
+        assert await db.get(PlanLocation, (plan.id, catalog_location_id)) is not None
         menu = await load_menu(db)
         assert menu.root_id is not None
         first, second, *_ = menu.children(menu.root_id, Audience(0, frozenset()))

@@ -1,10 +1,13 @@
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.db import lock_key
 from app.core.errors import CommerceError
 from app.models import Location, Panel, PanelInbound, Plan, PlanLocation, User
+from app.panels.base import Capability
+from app.panels.xui.config import MANAGED_PROTOCOLS
 from app.services.bot_content import Visibility
 
 
@@ -31,6 +34,50 @@ async def user_for(session: AsyncSession, telegram_id: int) -> User:
     return row
 
 
+def destination_inbound() -> ColumnElement[bool]:
+    return and_(
+        PanelInbound.id == Location.panel_inbound_id, PanelInbound.panel_id == Location.panel_id
+    )
+
+
+def destination_status() -> ColumnElement[str]:
+    return case(
+        (~Location.enabled, "location_disabled"),
+        (or_(PanelInbound.id.is_(None), ~PanelInbound.enabled), "inbound_unavailable"),
+        (
+            and_(
+                Panel.type == "xui",
+                PanelInbound.protocol_notes.is_not(None),
+                PanelInbound.protocol_notes.not_in(MANAGED_PROTOCOLS),
+            ),
+            "unsupported_protocol",
+        ),
+        (
+            and_(
+                Panel.scanned_at.is_not(None),
+                ~Panel.capabilities_json.contains([Capability.SUB_URL.value]),
+            ),
+            "subscription_required",
+        ),
+        else_="available",
+    )
+
+
+async def has_sale_destination(session: AsyncSession, location_ids: list[int]) -> bool:
+    if not location_ids:
+        return False
+    return (
+        await session.scalar(
+            select(Location.id)
+            .join(Panel, Panel.id == Location.panel_id)
+            .join(PanelInbound, destination_inbound())
+            .where(Location.id.in_(location_ids), destination_status() == "available")
+            .limit(1)
+        )
+        is not None
+    )
+
+
 async def offers(
     session: AsyncSession,
     user: User,
@@ -39,18 +86,19 @@ async def offers(
     plan_id: int | None = None,
     location_id: int | None = None,
     trial: bool = False,
+    renewal: bool = False,
 ) -> list[Offer]:
     query = (
         select(Plan, Location, PanelInbound)
         .join(PlanLocation, PlanLocation.plan_id == Plan.id)
         .join(Location, Location.id == PlanLocation.location_id)
-        .join(PanelInbound, PanelInbound.id == Location.panel_inbound_id)
+        .join(PanelInbound, destination_inbound())
+        .join(Panel, Panel.id == Location.panel_id)
         .where(
             Plan.enabled,
             Plan.is_test == trial,
             Location.enabled,
             PanelInbound.enabled,
-            PanelInbound.panel_id == Location.panel_id,
         )
         .order_by(Plan.sort, Plan.id, Location.priority.desc(), Location.id)
     )
@@ -58,6 +106,8 @@ async def offers(
         query = query.where(Plan.id == plan_id)
     if location_id is not None:
         query = query.where(Location.id == location_id)
+    if not renewal:
+        query = query.where(destination_status() == "available")
     result = []
     for plan, location, inbound in await session.execute(query):
         try:

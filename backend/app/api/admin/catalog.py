@@ -17,7 +17,7 @@ from app.panels.base import (
     PanelUnavailable,
 )
 from app.schemas import admin as schema
-from app.services import admin_auth, admin_catalog, bank_cards
+from app.services import admin_auth, admin_catalog, bank_cards, catalog
 
 router = APIRouter(dependencies=[Depends(signed_in)])
 logger = logging.getLogger(__name__)
@@ -47,6 +47,30 @@ def _panel_connection_error(error: PanelError) -> HTTPException:
     return HTTPException(400, code)
 
 
+async def _destinations(db: AsyncSession, ids: set[int]) -> dict[int, schema.CatalogDestination]:
+    if not ids:
+        return {}
+    results = await db.execute(
+        select(Location.id, Location.name, Panel.name, PanelInbound, catalog.destination_status())
+        .select_from(Location)
+        .join(Panel, Panel.id == Location.panel_id)
+        .outerjoin(PanelInbound, catalog.destination_inbound())
+        .where(Location.id.in_(ids))
+    )
+    return {
+        location_id: schema.CatalogDestination(
+            location_id=location_id,
+            location_name=name,
+            panel_name=panel,
+            inbound_ref=inbound.inbound_ref if inbound is not None else None,
+            inbound_name=inbound.label if inbound is not None else None,
+            port=inbound.port if inbound is not None else None,
+            status=status,
+        )
+        for location_id, name, panel, inbound, status in results
+    }
+
+
 async def _plan_locations(db: AsyncSession, plans: Sequence[schema.PlanOut]) -> None:
     by_id = {plan.id: plan for plan in plans}
     if not by_id:
@@ -58,12 +82,33 @@ async def _plan_locations(db: AsyncSession, plans: Sequence[schema.PlanOut]) -> 
     )
     for row in rows:
         by_id[row.plan_id].location_ids.append(row.location_id)
+    destinations = await _destinations(db, {item for plan in plans for item in plan.location_ids})
+    for plan in plans:
+        plan.destinations = [
+            destinations[item] for item in plan.location_ids if item in destinations
+        ]
 
 
 async def _plan(db: AsyncSession, plan: Plan) -> schema.PlanOut:
     output = schema.PlanOut.model_validate(plan)
     await _plan_locations(db, [output])
     return output
+
+
+async def _location(db: AsyncSession, row: Location) -> schema.LocationOut:
+    output = schema.LocationOut.model_validate(row)
+    output.destination = (await _destinations(db, {row.id})).get(row.id)
+    return output
+
+
+async def _save_plan(
+    db: AsyncSession, data: schema.PlanValue, ctx: admin_auth.Current, *, plan_id: int | None = None
+) -> schema.PlanOut:
+    try:
+        row = await admin_catalog.save_plan(db, data, ctx.actor, plan_id=plan_id)
+    except admin_catalog.SaleDestinationRequired:
+        raise HTTPException(400, "catalog_destination_required") from None
+    return await _plan(db, row)
 
 
 @router.get("/plans", tags=["admin catalog"])
@@ -85,14 +130,14 @@ async def plan(plan_id: PathId, db: DB, _: CatalogRead) -> schema.PlanOut:
 
 @router.post("/plans", status_code=201, tags=["admin catalog"])
 async def plan_create(data: schema.PlanValue, db: DB, ctx: CatalogWrite) -> schema.PlanOut:
-    return await _plan(db, await admin_catalog.save_plan(db, data, ctx.actor))
+    return await _save_plan(db, data, ctx)
 
 
 @router.put("/plans/{plan_id}", tags=["admin catalog"])
 async def plan_update(
     plan_id: PathId, data: schema.PlanValue, db: DB, ctx: CatalogWrite
 ) -> schema.PlanOut:
-    return await _plan(db, await admin_catalog.save_plan(db, data, ctx.actor, plan_id=plan_id))
+    return await _save_plan(db, data, ctx, plan_id=plan_id)
 
 
 @router.delete("/plans/{plan_id}", status_code=204, tags=["admin catalog"])
@@ -110,19 +155,23 @@ async def locations(
     query = select(Location)
     if enabled is not None:
         query = query.where(Location.enabled == enabled)
-    return await page(db, query, Location.id, schema.LocationOut, options)
+    result = await page(db, query, Location.id, schema.LocationOut, options)
+    destinations = await _destinations(db, {row.id for row in result.items})
+    for row in result.items:
+        row.destination = destinations.get(row.id)
+    return result
 
 
 @router.get("/locations/{location_id}", tags=["admin catalog"])
 async def location(location_id: PathId, db: DB, _: CatalogRead) -> schema.LocationOut:
-    return schema.LocationOut.model_validate(await one(db, Location, location_id))
+    return await _location(db, await one(db, Location, location_id))
 
 
 @router.post("/locations", status_code=201, tags=["admin catalog"])
 async def location_create(
     data: schema.LocationValue, db: DB, ctx: CatalogWrite
 ) -> schema.LocationOut:
-    return schema.LocationOut.model_validate(await admin_catalog.save_location(db, data, ctx.actor))
+    return await _location(db, await admin_catalog.save_location(db, data, ctx.actor))
 
 
 @router.put("/locations/{location_id}", tags=["admin catalog"])
@@ -132,8 +181,8 @@ async def location_update(
     db: DB,
     ctx: CatalogWrite,
 ) -> schema.LocationOut:
-    return schema.LocationOut.model_validate(
-        await admin_catalog.save_location(db, data, ctx.actor, location_id=location_id)
+    return await _location(
+        db, await admin_catalog.save_location(db, data, ctx.actor, location_id=location_id)
     )
 
 
@@ -177,6 +226,19 @@ async def panel_health(
     except PanelError as error:
         raise _panel_connection_error(error) from None
     return schema.PanelHealthOut.model_validate(health)
+
+
+@router.patch("/panels/{panel_id}/subscription", tags=["admin panels"])
+async def panel_subscription(
+    panel_id: PathId, data: schema.PanelSubscriptionValue, db: DB, client: Client, ctx: PanelManage
+) -> schema.PanelOut:
+    try:
+        panel = await admin_catalog.set_subscription_base(
+            db, panel_id, data.subscription_base_url, client.cipher, ctx.actor
+        )
+    except admin_catalog.PanelRegistrationError as error:
+        raise HTTPException(422, error.code) from None
+    return schema.PanelOut.model_validate(panel)
 
 
 @router.get("/panels/{panel_id}/inbounds", tags=["admin panels"])

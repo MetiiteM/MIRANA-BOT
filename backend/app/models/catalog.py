@@ -39,12 +39,16 @@ class Panel(IdentityMixin, CreatedMixin, Base):
 
 class PanelInbound(IdentityMixin, Base):
     __tablename__ = "panel_inbounds_map"
-    __table_args__ = (UniqueConstraint("panel_id", "inbound_ref"),)
+    __table_args__ = (
+        UniqueConstraint("panel_id", "inbound_ref"),
+        CheckConstraint("port BETWEEN 1 AND 65535", name="port_range"),
+    )
 
     panel_id: Mapped[int] = mapped_column(ForeignKey("panels.id"), index=True)
     inbound_ref: Mapped[str] = mapped_column(String(128))
     label: Mapped[str] = mapped_column(String(128))
     protocol_notes: Mapped[str | None] = mapped_column(Text)
+    port: Mapped[int | None]
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
 
 

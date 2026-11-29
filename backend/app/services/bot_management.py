@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
 from app.core.errors import InvalidOperation, NotFound
-from app.models import BotText, MenuLabel, MenuNode, Plan
+from app.models import BotText, MenuLabel, MenuNode, Plan, PlanLocation
 from app.services import admin_catalog, admin_content, audit, defaults
 from app.services.bot_content import default_text
 
@@ -42,6 +42,12 @@ async def set_plan(db: AsyncSession, plan_id: int, enabled: bool, actor: audit.A
     if not enabled:
         await admin_catalog.disable_catalog(db, plan, actor)
     elif not plan.enabled:
+        location_ids = list(
+            await db.scalars(
+                select(PlanLocation.location_id).where(PlanLocation.plan_id == plan.id)
+            )
+        )
+        await admin_catalog.require_sale_destination(db, location_ids)
         plan.enabled = True
         await audit.log(
             db,

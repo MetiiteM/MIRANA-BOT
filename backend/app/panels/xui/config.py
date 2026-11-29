@@ -17,6 +17,8 @@ from pydantic import (
 
 from app.panels.base import PanelConfigurationError
 
+MANAGED_PROTOCOLS = frozenset({"vless", "vmess"})
+
 
 class XuiCredentials(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
