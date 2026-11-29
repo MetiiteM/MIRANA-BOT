@@ -543,6 +543,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/connection-guide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Guide Apps */
+        get: operations["guide_apps_api_admin_connection_guide_get"];
+        /** Save Guide Apps */
+        put: operations["save_guide_apps_api_admin_connection_guide_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/texts": {
         parameters: {
             query?: never;
@@ -1729,6 +1747,33 @@ export interface components {
         };
         /** @enum {string} */
         Factor: "totp" | "passkey" | "recovery";
+        /** GuideApp */
+        GuideApp: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "android" | "ios" | "windows" | "macos" | "linux" | "other";
+            /** Description */
+            description: string;
+            /** Description En */
+            description_en?: string | null;
+            /** Download Url */
+            download_url: string;
+            /** Instructions Url */
+            instructions_url?: string | null;
+        };
+        /** GuideUpdate */
+        GuideUpdate: {
+            /** Previous */
+            previous: components["schemas"]["GuideApp"][];
+            /** Apps */
+            apps: components["schemas"]["GuideApp"][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -4139,6 +4184,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    guide_apps_api_admin_connection_guide_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuideApp"][];
+                };
+            };
+        };
+    };
+    save_guide_apps_api_admin_connection_guide_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuideUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuideApp"][];
                 };
             };
             /** @description Validation Error */

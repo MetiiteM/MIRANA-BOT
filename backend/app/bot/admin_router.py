@@ -10,7 +10,7 @@ from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, User
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.bot.admin_console import Console, Copy, Screen
+from app.bot.admin_console import Console, Copy, Screen, web_destination
 from app.bot.callbacks import CallbackSigner
 from app.bot.middleware import Throttle
 from app.bot.payment_delivery import review_content
@@ -55,6 +55,13 @@ class AdminRouter:
         async with self.sessions() as db:
             copy = await Copy.load(db, _language(user))
         return Page(Screen(copy("ta_title"), [copy(key)]))
+
+    async def locked(self, db: AsyncSession, user: User, copy: Copy, key: str) -> Page:
+        screen = Screen(copy("ta_title"), [copy(key)])
+        url = web_destination(self.origin, "telegram")
+        if url and await telegram_admin.has_linked_owner(db, user.id):
+            screen.url = (copy("ta_open_access_setup"), url)
+        return Page(screen)
 
     async def deliver(
         self,
@@ -167,14 +174,16 @@ class AdminRouter:
         async with self.sessions.begin() as db:
             copy = await Copy.load(db, _language(user))
             if args and not await telegram_admin.connect(db, user.id, bot.id, args):
-                page = Page(Screen(copy("ta_title"), [copy("ta_invalid")]))
+                page = await self.locked(db, user, copy, "ta_invalid")
             else:
                 access = await telegram_admin.active(db, user.id, bot.id)
                 if access:
                     access.discard()
-                    page = Page(await Console(db, copy, access, self.origin).home(), access)
+                    page = Page(
+                        await Console(db, copy, access, self.cipher, self.origin).home(), access
+                    )
                 else:
-                    page = Page(Screen(copy("ta_title"), [copy("ta_locked")]))
+                    page = await self.locked(db, user, copy, "ta_locked")
         await self.deliver(message, page, bot)
 
     async def draft(self, message: Message, command: CommandObject, bot: Bot) -> None:
@@ -222,10 +231,10 @@ class AdminRouter:
                     await lock_key(db, "admin", "roles")
                 access = await telegram_admin.active(db, user.id, bot.id)
                 if access is None:
-                    return Page(Screen(copy("ta_title"), [copy("ta_locked")]))
+                    return await self.locked(db, user, copy, "ta_locked")
                 if draft is None and generation != access.generation:
                     return Page(Screen(copy("ta_title"), [copy("ta_stale")]))
-                console = Console(db, copy, access, self.origin)
+                console = Console(db, copy, access, self.cipher, self.origin)
                 screen = (
                     await console.follow(route) if draft is None else await console.draft(draft)
                 )

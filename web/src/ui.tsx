@@ -21,7 +21,7 @@ export function Button({ asChild, variant, size, type = "button", className, ...
 }
 
 export function Field({ label: title, hint, children }: {
-  label: string; hint?: string; children: ReactElement<{ id?: string; "aria-describedby"?: string }>;
+  label: string; hint?: ReactNode; children: ReactElement<{ id?: string; "aria-describedby"?: string }>;
 }) {
   const fallbackId = useId()
   const id = children.props.id ?? fallbackId

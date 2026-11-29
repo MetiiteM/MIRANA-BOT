@@ -77,7 +77,9 @@ export function Plans() {
 
 function PlanEditor({ row, close, write }: { row?: Model<"PlanOut">; close: () => void; write: boolean }) {
   const cache = useQueryClient()
+  const panelWrite = can(useSession(), "panels.write")
   const [disable, setDisable] = useState(false)
+  const [subscription, setSubscription] = useState<Model<"LocationOut">>()
   const [selected, setSelected] = useState(() => new Set(row?.location_ids))
   const { offset, limit, setOffset } = usePagination()
   const locationList = useQuery({ queryKey: ["locations", "options", offset], enabled: write, queryFn: () => read(api.GET(path("/locations"), { params: { query: { offset, limit } } })) })
@@ -89,7 +91,7 @@ function PlanEditor({ row, close, write }: { row?: Model<"PlanOut">; close: () =
       return updated
     })
   }
-  return <Dialog title={row ? row.name : "افزودن پلن"} onClose={close}>
+  return <><Dialog title={row ? row.name : "افزودن پلن"} onClose={close}>
     {!write && row && <Details items={[["توضیحات", row.description], ["مدت", num(row.duration_days)], ["قیمت", toman(row.price)], ["حجم", bytes(row.traffic_bytes)], ["محدودیت دستگاه", row.device_limit], ["پنل و اینباند", <DestinationList values={row.destinations} />]]} />}
     {write && (disable && row ? <Form action="غیرفعال‌کردن پلن" danger cancel={() => setDisable(false)} onSave={async () => {
       await read(api.DELETE(path("/plans/{plan_id}"), { params: { path: { plan_id: row.id } } }))
@@ -118,10 +120,14 @@ function PlanEditor({ row, close, write }: { row?: Model<"PlanOut">; close: () =
         </div>
         <fieldset className="destination-picker"><legend>مقصدهای فروش</legend>
           {locationList.isPending && <Loading />}
-          {locationList.data?.items.map(item => <Check key={item.id} checked={selected.has(item.id)}
-            disabled={!selected.has(item.id) && item.destination?.status !== "available"}
-            onChange={event => toggleDestination(item.id, event.target.checked)}
-          >{item.destination ? <DestinationLabel destination={item.destination} /> : item.name}</Check>)}
+          {locationList.data?.items.map(item => <div className="destination-option" key={item.id}>
+            <Check checked={selected.has(item.id)}
+              disabled={!selected.has(item.id) && item.destination?.status !== "available"}
+              onChange={event => toggleDestination(item.id, event.target.checked)}
+            >{item.destination ? <DestinationLabel destination={item.destination} /> : item.name}</Check>
+            {panelWrite && item.destination?.status === "subscription_required" &&
+              <Button variant="secondary" onClick={() => setSubscription(item)}>تنظیم نشانی اشتراک</Button>}
+          </div>)}
           {locationList.data && <Pager {...locationList.data} onChange={setOffset} />}
           {locationList.data?.total === 0 && <p>ابتدا <Link to="/locations" onClick={close}>یک موقعیت فروش</Link> برای پنل و اینباند بسازید.</p>}
           {selected.size > 0 && <small>{num(selected.size)} مقصد انتخاب شده</small>}
@@ -143,6 +149,10 @@ function PlanEditor({ row, close, write }: { row?: Model<"PlanOut">; close: () =
       {row?.enabled && <Button variant="danger" onClick={() => setDisable(true)}>غیرفعال‌کردن</Button>}
     </>)}
   </Dialog>
+    {subscription && <Dialog title={`نشانی اشتراک · ${subscription.destination?.panel_name}`} onClose={() => setSubscription(undefined)}>
+      <SubscriptionForm panelId={subscription.panel_id} cancel={() => setSubscription(undefined)} />
+    </Dialog>}
+  </>
 }
 
 export function Locations() {
@@ -264,6 +274,23 @@ export function Panels() {
     {editor && editor !== "new" && <PanelDetails panel={editor} write={write} close={close} />}
   </>
 }
+function SubscriptionForm({ panelId, cancel }: { panelId: number; cancel: () => void }) {
+  const cache = useQueryClient()
+  const secure = useSecure()
+  return <Form action="ذخیرهٔ نشانی اشتراک" cancel={cancel} onSave={async data => {
+    await secure(() => read(api.PATCH(path("/panels/{panel_id}/subscription"), {
+      params: { path: { panel_id: panelId } }, body: { subscription_base_url: string(data, "subscription") },
+    })))
+    await Promise.all([cache.invalidateQueries({ queryKey: ["panels"] }), cache.invalidateQueries({ queryKey: ["locations"] }), cache.invalidateQueries({ queryKey: ["plans"] })])
+    cancel()
+  }}>
+    <p>این نشانی برای ساخت و تحویل لینک اشتراک به مشتری استفاده می‌شود. آن را از لینک اشتراک یکی از کاربران همین پنل بردارید.</p>
+    <Field label="نشانی پایهٔ اشتراک" hint={<>اگر لینک کامل <bdi dir="ltr">https://sub.example.com/sub/abc123</bdi> است، نشانی پایه <bdi dir="ltr">https://sub.example.com/sub/</bdi> است.</>}>
+      <Input type="url" name="subscription" placeholder="https://sub.example.com/sub/" dir="ltr" required />
+    </Field>
+  </Form>
+}
+
 function PanelDetails({ panel, write, close }: { panel: Model<"PanelOut">; write: boolean; close: () => void }) {
   const panel_id = panel.id
   const params = { path: { panel_id } }
@@ -293,15 +320,7 @@ function PanelDetails({ panel, write, close }: { panel: Model<"PanelOut">; write
       { title: "وضعیت", render: value => <Status value={value.enabled ? "active" : "disabled"} /> },
     ]} />
     {write && inbounds.data?.items.some(item => item.enabled && item.port === null) && <p className="muted">برای دریافت نام و پورت اینباندهای قدیمی، دوباره همگام‌سازی کنید.</p>}
-    {mode === "subscription" && <Form action="ذخیرهٔ نشانی اشتراک" cancel={() => setMode(undefined)} onSave={async data => {
-      await secure(() => read(api.PATCH(path("/panels/{panel_id}/subscription"), { params, body: { subscription_base_url: string(data, "subscription") } })))
-      await Promise.all([cache.invalidateQueries({ queryKey: ["panels"] }), cache.invalidateQueries({ queryKey: ["locations"] }), cache.invalidateQueries({ queryKey: ["plans"] })])
-      setMode(undefined)
-    }}>
-      <Field label="نشانی پایهٔ اشتراک" hint="بخش مشترک لینک‌ها را تا قبل از شناسهٔ آخر وارد کنید.">
-        <Input type="url" name="subscription" placeholder="https://subscriptions.example.com/sub/" dir="ltr" required />
-      </Field>
-    </Form>}
+    {mode === "subscription" && <SubscriptionForm panelId={panel_id} cancel={() => setMode(undefined)} />}
     {mode && mode !== "subscription" && <Form danger={mode === "delete"} action={mode === "delete" ? "تأیید حذف پنل" : "تأیید همگام‌سازی"} cancel={() => setMode(undefined)} onSave={async () => {
       if (mode === "delete") await secure(() => read(api.DELETE(path("/panels/{panel_id}"), { params })))
       else await read(api.POST(path("/panels/{panel_id}/resync"), { params }))
@@ -353,8 +372,9 @@ export function Cards() {
           {!card && <>
             <Field label="عنوان کارت"><Input name="label" required /></Field><Field label="بانک"><Input name="bank" required /></Field>
             <Field label="نام دارنده"><Input name="holder" required /></Field>
-            <Field label="شمارهٔ کارت"><Input name="number" type="password" autoComplete="off" inputMode="numeric" dir="ltr" required /></Field>
+            <Field label="شمارهٔ کارت"><Input name="number" autoComplete="off" inputMode="numeric" dir="ltr" spellCheck={false} required /></Field>
           </>}
+          {card?.number && <Field label="شمارهٔ کارت"><Input value={card.number.match(/.{4}/g)?.join(" ") ?? card.number} dir="ltr" readOnly /></Field>}
           <Field label="سقف روزانه به ریال"><Input name="limit" defaultValue={card?.daily_limit ?? ""} placeholder="نامحدود" dir="ltr" inputMode="numeric" /></Field>
           <Field label="اولویت"><Input name="priority" defaultValue={card?.priority ?? 0} dir="ltr" inputMode="numeric" required /></Field>
           {card && <Check name="active" defaultChecked={card.active}>فعال</Check>}

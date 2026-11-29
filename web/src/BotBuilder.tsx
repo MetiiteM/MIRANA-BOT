@@ -4,6 +4,7 @@ import { useRef, useState } from "react"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSession } from "./auth"
 import { visibility, VisibilityFields } from "./Catalog"
+import { ConnectionGuide } from "./ConnectionGuide"
 import { integer, optionalInteger, string } from "./format"
 import { Button, Check, Dialog, Empty, ErrorNote, Field, Form, Input, Loading, PageHeader, Pager, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
 
@@ -26,14 +27,17 @@ export function reordered(ids: number[], from: number, to: number) {
 
 export function BotBuilder() {
   const write = can(useSession(), "menus.write")
-  const [tab, setTab] = useState<"menu" | "texts">("menu")
+  const [tab, setTab] = useState<"menu" | "texts" | "guide">("menu")
   return <>
     <PageHeader title="منوساز ربات" description="چیدمان دکمه‌ها و متن‌های فارسی و انگلیسی تلگرام" />
     <div className="toolbar tabs">
       <Button variant={tab === "menu" ? "primary" : "secondary"} onClick={() => setTab("menu")}>ساختار منو</Button>
       <Button variant={tab === "texts" ? "primary" : "secondary"} onClick={() => setTab("texts")}>متن‌ها و ترجمه‌ها</Button>
+      <Button variant={tab === "guide" ? "primary" : "secondary"} onClick={() => setTab("guide")}>راهنمای اتصال</Button>
     </div>
-    {tab === "menu" ? <MenuBuilder write={write} /> : <Texts write={write} />}
+    {tab === "menu" && <MenuBuilder write={write} />}
+    {tab === "texts" && <Texts write={write} />}
+    {tab === "guide" && <ConnectionGuide write={write} />}
   </>
 }
 

@@ -119,11 +119,11 @@ export function SecureProvider({ children }: { children: ReactNode }) {
   const word = useWording()
   const [open, setOpen] = useState(false)
   const [challenge, setChallenge] = useState<Challenge>()
-  const pending = useRef<((result: boolean) => void) | null>(null)
-  useEffect(() => () => { pending.current?.(false) }, [])
+  const pending = useRef<{ result: Promise<boolean>; finish?: (success: boolean) => void } | null>(null)
+  useEffect(() => () => { pending.current?.finish?.(false) }, [])
 
   function done(success: boolean) {
-    pending.current?.(success)
+    pending.current?.finish?.(success)
     pending.current = null
     setChallenge(undefined)
     setOpen(false)
@@ -131,12 +131,13 @@ export function SecureProvider({ children }: { children: ReactNode }) {
   async function secure<T>(operation: () => Promise<T>) {
     try { return await operation() } catch (error) {
       if (!(error instanceof ApiError && error.elevated)) throw error
-      if (pending.current) throw new Error("درخواست تأیید هویت دیگری باز است.", { cause: error })
-      const confirmed = await new Promise<boolean>(resolve => {
-        pending.current = resolve
+      if (!pending.current) {
+        let finish: ((success: boolean) => void) | undefined
+        const result = new Promise<boolean>(resolve => { finish = resolve })
+        pending.current = { result, finish }
         setOpen(true)
-      })
-      if (!confirmed) throw new Error("تأیید هویت لغو شد.", { cause: error })
+      }
+      if (!await pending.current.result) throw new Error("تأیید هویت لغو شد.", { cause: error })
       return operation()
     }
   }

@@ -1,5 +1,17 @@
 # Decisions
 
+## Wallet preset units and connection guides
+
+- Keep stored wallet presets in integer rials. The web editor converts
+  tomans on save and displays the exact converted amount, including one
+  fractional toman digit. Existing presets may be intentional and retain
+  their stored value until edited.
+- Store the connection app list in settings with a typed, menu-authorized
+  editor and reject stale writes. Give each entry a stable ID to keep
+  older Telegram buttons from opening a different app after an edit.
+- Apply the same list of routine settings in web and Telegram
+  administration. Sensitive changes retain the five-minute step-up check.
+
 ## Plan destinations and price input
 
 - Store names and ports from the panel's inbound list. Preserve the mapping

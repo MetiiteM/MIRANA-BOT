@@ -1,6 +1,7 @@
 TEXTS = {
     "ta_owner_entry": {"fa": "🛠 مدیریت ربات", "en": "🛠 Manage the bot"},
     "ta_group_sales": {"fa": "کاربران و فروش", "en": "Customers and sales"},
+    "ta_group_catalog": {"fa": "پلن‌ها و اتصال‌ها", "en": "Plans and connections"},
     "ta_group_bot": {"fa": "ربات و محتوا", "en": "Bot and content"},
     "ta_group_system": {"fa": "تنظیمات و سیستم", "en": "Settings and system"},
     "ta_settings": {"fa": "⚙️ تنظیمات ربات", "en": "⚙️ Bot settings"},
@@ -10,6 +11,11 @@ TEXTS = {
     "ta_admin_unlinked": {"fa": "تلگرام متصل نشده است.", "en": "Telegram is unlinked."},
     "ta_web_panel": {"fa": "🌐 پنل وب", "en": "🌐 Web dashboard"},
     "ta_open_web_panel": {"fa": "باز کردن پنل وب", "en": "Open web dashboard"},
+    "ta_open_full_panel": {"fa": "🌐 پنل کامل مدیریت", "en": "🌐 Full dashboard"},
+    "ta_open_access_setup": {
+        "fa": "ورود به مدیریت در تلگرام",
+        "en": "Set up Telegram admin access",
+    },
     "ta_web_tunnel": {
         "fa": "پنل خصوصی است. روی سرور miranabot web-setup را اجرا کنید "
         "و از بخش آدرس و اتصال، راهنمای تونل SSH را ببینید.",
@@ -103,6 +109,40 @@ TEXTS = {
         "Pending receipts {{ receipts }}  ·  Failed jobs {{ jobs }}",
     },
     "ta_plans": {"fa": "پلن‌ها", "en": "Plans"},
+    "ta_plan_edit_price": {"fa": "تغییر قیمت", "en": "Change price"},
+    "ta_plan_price_prompt": {
+        "fa": "مبلغ را به تومان بفرستید. نمونه:\n/admin_text ۵۰٬۰۰۰",
+        "en": "Send the amount in tomans. Example:\n/admin_text 50,000",
+    },
+    "ta_plan_price_invalid": {
+        "fa": "مبلغ تومان را با حداکثر یک رقم اعشار وارد کنید.",
+        "en": "Enter the toman amount with at most one decimal digit.",
+    },
+    "ta_plan_trial_price": {
+        "fa": "قیمت پلن آزمایشی باید صفر تومان باشد.",
+        "en": "A trial plan must cost zero tomans.",
+    },
+    "ta_plan_price_confirm": {
+        "fa": "قیمت «{{ name }}» برای سفارش‌های بعدی به {{ price }} تغییر کند؟",
+        "en": "Set the price of {{ name }} to {{ price }} for new orders?",
+    },
+    "ta_panels": {"fa": "پنل‌های اتصال", "en": "Connection panels"},
+    "ta_panel_scanned": {"fa": "آخرین همگام‌سازی {{ date }}", "en": "Last synced {{ date }}"},
+    "ta_panel_subscription_missing": {
+        "fa": "نشانی پایهٔ اشتراک ثبت نشده. آن را در پنل وب وارد کنید "
+        "تا اینباند برای فروش آماده شود.",
+        "en": "Set the subscription base URL in the web dashboard to prepare this panel for sales.",
+    },
+    "ta_panel_sync": {"fa": "همگام‌سازی اینباندها", "en": "Sync inbounds"},
+    "ta_panel_sync_confirm": {
+        "fa": "فهرست اینباندهای «{{ name }}» همگام شود؟",
+        "en": "Sync the inbound list for {{ name }}?",
+    },
+    "ta_services": {"fa": "سرویس‌ها", "en": "Services"},
+    "ta_service_name": {"fa": "سرویس #{{ id }}", "en": "Service #{{ id }}"},
+    "ta_service_expires": {"fa": "انقضا {{ date }}", "en": "Expires {{ date }}"},
+    "ta_service_quota": {"fa": "حجم {{ quota }} گیبی‌بایت", "en": "Quota {{ quota }} GiB"},
+    "ta_unknown": {"fa": "وضعیت نامشخص", "en": "Unknown status"},
     "ta_menu": {"fa": "دکمه‌های منو", "en": "Menu buttons"},
     "ta_texts": {"fa": "متن‌های ربات", "en": "Bot messages"},
     "ta_users": {"fa": "کاربران", "en": "Users"},

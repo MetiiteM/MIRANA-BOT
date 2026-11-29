@@ -296,10 +296,18 @@ panel names, inbound names, ports, and original inbound IDs.
 The Telegram administration screen also displays plan prices in tomans.
 An enabled plan requires an available sale destination. The storefront
 filters unavailable routes before a new order can be quoted.
+The plan editor can open the subscription base URL form for a blocked
+destination and refresh that destination after saving.
 The admin form explains when a paid plan is marked as a trial, a location
 is no longer available, or the selected inbound does not match the panel.
 Only the owner role receives complete saved card numbers from the card
-listing. Other roles authorized to read cards receive the final four digits.
+listing and details. The new-card form shows the number while typing.
+Other roles authorized to read saved cards receive the final four digits.
+Wallet top-up presets are edited and listed in tomans. The settings API and
+payment allocation continue to use integer rials.
+The Bot Builder's connection guide tab manages apps, platforms, descriptions
+and HTTPS download and documentation links. Customers can open it from the
+main menu or the subscription delivery message.
 Account settings use a browser preference for language and theme. Password
 changes require step-up and invalidate existing web and Telegram sessions.
 
@@ -452,12 +460,16 @@ session. It can also be ended from either interface.
 
 Linked active owners see a management shortcut in their private customer
 menu. It opens the same authenticated console. The console groups authorized
-actions under Customers and sales, Bot and content, and Settings and system.
+actions under Customers and sales, Plans and connections, Bot and content,
+and Settings and system. The owner can open the full web dashboard from
+the console.
 
 The menu checks current role permissions for each operation. It covers
-overview counts, plans, customer menu visibility, the five bilingual bot
-messages, users and blocking, orders, receipt review, manual maintenance,
-and jobs. Maintenance changes and failed job retries require fresh web
+overview counts, plans and price changes, inbound sync, service browsing,
+customer menu visibility, the five bilingual bot messages, users and
+blocking, orders, receipt review, manual maintenance, and jobs.
+Routine language, currency and reminder changes use the active session.
+Maintenance changes and failed job retries require fresh web
 step-up. Writes show a confirmation and use the same application audit log.
 Owners can open web access instructions, browse administrator accounts, and
 with fresh web step-up enable or disable existing non-owner accounts. Software

@@ -40,19 +40,22 @@ from app.models import (
     AdminSession,
     AuditLog,
     BankCard,
+    PanelInbound,
     Payment,
     Plan,
     Role,
+    Service,
     TelegramAdminAccess,
     User,
     WalletEntry,
 )
-from app.panels.xui.config import parse_credentials
+from app.panels.xui.config import XuiCredentials, parse_credentials
 from app.panels.xui.driver import open_xui
 from app.payments.receipts import sanitize
 from app.services import (
     admin_auth,
     admin_catalog,
+    audit,
     checkout,
     defaults,
     payment_admins,
@@ -400,10 +403,36 @@ async def test_change_password_and_write_settings_as_owner(admin_case: Case) -> 
     chosen = {"password": "synthetic-new-password-only"}
     endpoint = BASE + "/auth/password"
     assert (await case.client.put(endpoint, headers=headers, json=chosen)).status_code == 403
-    await case.elevate(old["csrf_token"])
+    sensitive_setting = BASE + "/settings/payment_window_minutes"
+    assert (
+        await case.client.put(sensitive_setting, headers=headers, json={"value": 45})
+    ).status_code == 403
     settings_path = BASE + "/settings/default_language"
     changed = await case.client.put(settings_path, headers=headers, json={"value": "en"})
     assert changed.status_code == 200 and changed.json()["value"] == "en"
+    guide_path = BASE + "/connection-guide"
+    guide_app = {
+        "id": "0123456789abcdef",
+        "name": "Fixture",
+        "platform": "android",
+        "description": "Synthetic setup instructions",
+        "download_url": "https://downloads.example.invalid/app",
+    }
+    invalid_app = {**guide_app, "download_url": "http://downloads.example.invalid/app"}
+    assert (
+        await case.client.put(
+            guide_path, headers=headers, json={"previous": [], "apps": [invalid_app]}
+        )
+    ).status_code == 422
+    updated_guide = await case.client.put(
+        guide_path, headers=headers, json={"previous": [], "apps": [guide_app]}
+    )
+    assert updated_guide.status_code == 200
+    assert (await case.client.get(guide_path)).json() == updated_guide.json()
+    assert (
+        await case.client.put(guide_path, headers=headers, json={"previous": [], "apps": []})
+    ).status_code == 409
+    await case.elevate(old["csrf_token"])
     assert (await case.client.put(endpoint, headers=headers, json=chosen)).status_code == 204
     assert (await case.client.get(BASE + "/auth/session")).status_code == 401
     login = await case.client.post(BASE + "/auth/login/start", json={"username": "owner", **chosen})
@@ -1035,6 +1064,17 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     inbox.mkdir()
     monkeypatch.setattr(release_updates, "STATUS", release_file)
     monkeypatch.setattr(release_updates, "INBOX", inbox)
+    fake = FakeXui()
+    fake.inbounds[0].update(remark="Test route", port=20000)
+
+    @asynccontextmanager
+    async def staged_driver(panel, cipher):
+        assert panel.is_staging
+        creds = parse_credentials(cipher.decrypt(panel.credentials_enc))
+        async with open_xui(BASE_URL, creds, transport=fake.transport()) as driver:
+            yield driver
+
+    monkeypatch.setattr(admin_catalog.panels, "driver_for", staged_driver)
     release_file.write_text(
         json.dumps(
             {
@@ -1055,6 +1095,30 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         customer = User(telegram_id=CHAT)
         db.add_all((plan, customer))
         await db.flush()
+        panel_id = await admin_catalog.panels.register_xui(
+            db,
+            name="Test connection",
+            url=BASE_URL,
+            credentials=XuiCredentials(
+                username=SecretStr("fake-user"),
+                password=SecretStr("fake-password"),
+                identity_key=SecretStr("synthetic-key-" * 4),
+            ),
+            cipher=case.cipher,
+            actor=audit.SYSTEM,
+            is_staging=True,
+        )
+        service = Service(
+            user_id=customer.id,
+            panel_id=panel_id,
+            remote_ref="fixture",
+            status="active",
+            plan_snapshot={},
+            traffic_total=2**30,
+        )
+        db.add(service)
+        await db.flush()
+        service_id = service.id
         payment = Payment(
             user_id=customer.id,
             provider="card_to_card",
@@ -1080,7 +1144,8 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         for button in row
     )
     await feed(runtime, command_payload(1, "/admin"))
-    assert stub.sends[-1].reply_markup is None
+    access_markup = stub.sends[-1].reply_markup
+    assert access_markup and access_markup.inline_keyboard[0][0].url == f"{ORIGIN}/#/telegram"
     session = await case.login()
     csrf = session["csrf_token"]
     headers = {"X-CSRF-Token": csrf}
@@ -1118,8 +1183,12 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     await feed(runtime, command_payload(4, f"/admin {code}"))
     home = stub.sends[-1]
     assert home.protect_content is True and code not in home.text
+    home_markup = home.reply_markup
+    assert home_markup and home_markup.inline_keyboard[0][0].url == f"{ORIGIN}/#/"
+    assert [len(row) for row in home_markup.inline_keyboard[1:]] == [2, 2, 1]
     await feed(runtime, command_payload(5, f"/admin {code}"))
-    assert stub.sends[-1].reply_markup is None
+    rejected_markup = stub.sends[-1].reply_markup
+    assert rejected_markup and rejected_markup.inline_keyboard[0][0].callback_data is None
 
     turns = count(6)
 
@@ -1127,8 +1196,28 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         target = data or callback_for(stub.screens[-1], label)
         await feed(runtime, callback_payload(next(turns), target, photo=photo))
 
-    await choose("", data=callback_for(home, "ربات و محتوا"))
+    await choose("", data=callback_for(home, "پلن‌ها و اتصال‌ها"))
     go_plans = callback_for(stub.screens[-1], "پلن‌ها")
+    await choose("پنل‌های اتصال")
+    await choose("Test connection")
+    assert "نشانی پایهٔ اشتراک ثبت نشده" in stub.screens[-1].text
+    await choose("همگام‌سازی اینباندها")
+    await choose("تأیید و اعمال")
+    assert "#1 · Test route · 20000" in stub.screens[-1].text
+    assert not fake.mutations
+    async with sessions() as db:
+        assert (
+            await db.scalar(
+                select(PanelInbound.port).where(
+                    PanelInbound.panel_id == panel_id, PanelInbound.inbound_ref == "1"
+                )
+            )
+            == 20000
+        )
+    await choose("", data=callback_for(home, "کاربران و فروش"))
+    await choose("سرویس‌ها")
+    await choose(f"سرویس #{service_id}")
+    assert "حجم 1 گیبی‌بایت" in stub.screens[-1].text
     await choose("", data=callback_for(home, "تنظیمات و سیستم"))
     group_settings = callback_for(home, "تنظیمات و سیستم")
     await choose("👤 حساب‌های ادمین")
@@ -1156,7 +1245,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
             )
             == 1
         )
-    await choose("", data=group_settings)
+    await choose("", data=callback_for(home, "ربات و محتوا"))
     await choose("⚙️ تنظیمات ربات")
     await choose("واحد نمایش مبلغ")
     await choose("ریال")
@@ -1166,13 +1255,36 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     await choose("", data=go_plans)
     await choose("Synthetic plan · فعال")
     assert "12,300 تومان" in stub.screens[-1].text
+    await choose("تغییر قیمت")
+    await feed(runtime, command_payload(next(turns), "/admin_text ۱۲٫۳۴"))
+    assert "حداکثر یک رقم" in stub.screens[-1].text
+    await feed(runtime, command_payload(next(turns), "/admin_text ۵۰٬۰۰۰٫۱"))
+    assert "50,000.1 تومان" in stub.screens[-1].text
+    async with sessions() as db:
+        assert (await db.get_one(Plan, plan_id)).price == 123_000
+    price_confirm = callback_for(stub.screens[-1], "تأیید و اعمال")
+    await choose("", data=price_confirm)
+    assert "50,000.1 تومان" in stub.screens[-1].text
+    await choose("", data=price_confirm)
+    async with sessions() as db:
+        assert (await db.get_one(Plan, plan_id)).price == 500_001
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(AuditLog.actor_id == owner_id, AuditLog.action == "plan.update")
+            )
+            == 1
+        )
+    await choose("", data=go_plans)
+    await choose("Synthetic plan · فعال")
     await choose("غیرفعال‌کردن")
     obsolete = callback_for(stub.screens[-1], "تأیید و اعمال")
     await choose("انصراف")
     await choose("", data=obsolete)
     async with sessions() as db:
         assert (await db.get_one(Plan, plan_id)).enabled
-    await choose("ربات و محتوا")
+    await choose("پلن‌ها و اتصال‌ها")
     await choose("پلن‌ها")
     await choose("Synthetic plan · فعال")
     await choose("غیرفعال‌کردن")
@@ -1214,7 +1326,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
         assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 1
 
     await feed(runtime, command_payload(next(turns), "/admin"))
-    await choose("تنظیمات و سیستم")
+    await choose("ربات و محتوا")
     await choose("⚙️ تنظیمات ربات")
     await choose("حالت نگهداری")
     await choose("فعال‌کردن")
@@ -1226,10 +1338,12 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     assert (await case.client.get(path)).json()["active_until"]
     assert (await case.client.delete(path, headers=headers)).status_code == 204
     await choose("", data=go_plans)
-    assert stub.screens[-1].reply_markup is None
+    revoked = stub.screens[-1].reply_markup
+    assert revoked and revoked.inline_keyboard[0][0].url == f"{ORIGIN}/#/telegram"
     assert not (await case.client.get(path)).json()["active_until"]
 
     fresh = await case.client.post(path, headers=headers)
     case.clock.now += timedelta(minutes=4)
     await feed(runtime, command_payload(next(turns), f"/admin {fresh.json()['code']}"))
-    assert stub.sends[-1].reply_markup is None
+    expired = stub.sends[-1].reply_markup
+    assert expired and expired.inline_keyboard[0][0].callback_data is None

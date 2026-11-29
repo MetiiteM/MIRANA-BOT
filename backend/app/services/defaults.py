@@ -288,6 +288,19 @@ TEXTS = {
         "en": "Paste the link or scan the QR code in your VPN app. "
         "Then refresh the connections. Keep the link and code private.",
     },
+    "guide_open": {"fa": "🧭 راهنمای اتصال", "en": "🧭 Connection guide"},
+    "guide_download": {"fa": "دریافت برنامه", "en": "Download app"},
+    "guide_instructions": {"fa": "راهنمای برنامه", "en": "App instructions"},
+    "guide_app_details": {
+        "fa": "سیستم‌عامل {{ platform }}\n\n{{ description }}",
+        "en": "Platform {{ platform }}\n\n{{ description }}",
+    },
+    "guide_platform_android": {"fa": "اندروید", "en": "Android"},
+    "guide_platform_ios": {"fa": "آیفون و آیپد", "en": "iPhone & iPad"},
+    "guide_platform_windows": {"fa": "ویندوز", "en": "Windows"},
+    "guide_platform_macos": {"fa": "مک", "en": "macOS"},
+    "guide_platform_linux": {"fa": "لینوکس", "en": "Linux"},
+    "guide_platform_other": {"fa": "سایر", "en": "Other"},
     "choose_plan": {
         "fa": "🛒 خرید اشتراک\n\nمدت، حجم و قیمت پلن‌ها را روی دکمه‌ها ببینید و یکی را انتخاب کنید.",
         "en": "🛒 Buy a subscription\n\nCompare duration, data, and price on the buttons below.",

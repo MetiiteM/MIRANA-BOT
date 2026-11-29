@@ -10,6 +10,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, Message
 
 from app.bot.commerce import CommerceView, _id
+from app.bot.connection_guide import show_guide
 from app.bot.marketing import DiscountInput, prompt_discount, show_referrals, submit_discount
 from app.bot.middleware import notify, private_message
 from app.bot.payments import PaymentView, ReceiptInput, accept_receipt
@@ -237,6 +238,12 @@ async def handle_callback(
             await state.clear()
         if target.value == "h":
             await show_home(message, ctx, views)
+        elif target.value.startswith("g:"):
+            _, parent, *app = target.value.split(":")
+            if parent.isdecimal() and len(app) <= 1:
+                await show_guide(message, ctx, views, int(parent), app[0] if app else "")
+            else:
+                await _unavailable(query, ctx, views)
         elif target.value == "i":
             await prompt_subscription(CommerceView(message, ctx, views), state)
         elif target.value.startswith("k:"):
@@ -267,13 +274,16 @@ async def handle_callback(
         await views.show_submenu(message, ctx, tree, node, frozenset(_ACTIONS))
     elif page is not None and node.parent_id is not None:
         await query.answer()
-        await views.send(
-            message,
-            ctx,
-            page,
-            rows=[await views.back_button(message, ctx, node.parent_id)],
-            heading=node.label(ctx.user.language),
-        )
+        if page == "guide":
+            await show_guide(message, ctx, views, node.parent_id)
+        else:
+            await views.send(
+                message,
+                ctx,
+                page,
+                rows=[await views.back_button(message, ctx, node.parent_id)],
+                heading=node.label(ctx.user.language),
+            )
     elif action_handler is not None:
         await query.answer()
         await action_handler(message, replace(ctx, menu_parent_id=node.parent_id), views, state)

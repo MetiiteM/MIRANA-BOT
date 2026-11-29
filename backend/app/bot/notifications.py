@@ -113,11 +113,24 @@ class TelegramDelivery:
         if url:
             guide = await render_text(session, "connection_guide", language, html=False)
             caption = f"{clip_text(message, 160)}\n{url}\n\n{guide}"
+            guide_label = await render_text(session, "guide_open", language, html=False)
+            guide_action = self.signer.sign(
+                "c", "g:0", bot_id=self.bot.id, chat_id=chat_id, user_id=chat_id
+            )
             await self.bot.send_photo(
                 chat_id,
                 await qr_photo(url),
                 caption=clip_text(caption, 1024),
                 parse_mode=None,
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(
+                                text=clip_text(guide_label, 64), callback_data=guide_action
+                            )
+                        ]
+                    ]
+                ),
             )
         else:
             await self.bot.send_message(chat_id, message, parse_mode=None)

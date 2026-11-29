@@ -2,7 +2,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,12 +10,12 @@ from app.api.admin.deps import DB, require, signed_in
 from app.api.admin.query import PathId, Slice, page
 from app.models import BotText, MenuLabel, MenuNode
 from app.schemas import admin as schema
-from app.services import admin_auth, admin_content, defaults
+from app.services import admin_auth, admin_content, connection_guide, defaults
 from app.services.settings import SettingsStore
 
 router = APIRouter(dependencies=[Depends(signed_in)])
 SettingsRead = Annotated[admin_auth.Current, Depends(require("settings.read"))]
-SettingsWrite = Annotated[admin_auth.Current, Depends(require("settings.write", elevated=True))]
+SettingsWrite = Annotated[admin_auth.Current, Depends(require("settings.write"))]
 MenuRead = Annotated[admin_auth.Current, Depends(require("menus.read", "menus.write", any_of=True))]
 MenuWrite = Annotated[admin_auth.Current, Depends(require("menus.write"))]
 KeyPath = Annotated[str, Path(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
@@ -30,7 +30,21 @@ async def settings(db: DB, _: SettingsRead) -> list[schema.SettingOut]:
 async def set_setting(
     key: KeyPath, data: schema.SettingValue, db: DB, ctx: SettingsWrite
 ) -> schema.SettingOut:
+    if admin_content.requires_setting_step_up(key) and not ctx.elevated:
+        raise HTTPException(403, "Recent administrator authentication required.")
     return await admin_content.set_setting(db, key, data.value, ctx.actor)
+
+
+@router.get("/connection-guide", tags=["admin bot content"])
+async def guide_apps(db: DB, _: MenuRead) -> connection_guide.GuideApps:
+    return await connection_guide.apps(db)
+
+
+@router.put("/connection-guide", tags=["admin bot content"])
+async def save_guide_apps(
+    data: connection_guide.GuideUpdate, db: DB, ctx: MenuWrite
+) -> connection_guide.GuideApps:
+    return await connection_guide.save(db, data, ctx.actor)
 
 
 @router.get("/texts", tags=["admin bot content"])

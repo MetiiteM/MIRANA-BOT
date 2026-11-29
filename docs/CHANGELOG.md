@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.10
+
+- Set a panel's subscription base URL from the plan editor, preserving the
+  plan fields and making the destination selectable after setup.
+- Group the Telegram owner console into four menus. Add service browsing,
+  panel inbound sync, price changes in tomans, and direct web dashboard links.
+- Show bank card digits during entry and in the owner's card details.
+  Allow routine settings changes after login and share a pending confirmation
+  across protected web actions.
+- Enter wallet top-up presets in tomans. Add editable, platform-specific
+  connection guides with app instructions and download links.
+
 ## 0.5.9
 
 - Display plan prices in tomans in the Telegram admin console.

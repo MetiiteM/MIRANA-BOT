@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSecure, useSession } from "./auth"
-import { date, digits, integer, num, optionalInteger, string } from "./format"
+import { date, digits, integer, num, optionalInteger, rialsFromToman, string, toman, tomanInput } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { StateFilter } from "./Operations"
 import { useWording } from "./preferences"
@@ -30,13 +30,14 @@ const englishSettings: Record<string, string> = {
   default_language: "Default customer language", currency_display: "Display currency",
   payment_window_minutes: "Payment window (minutes)", bot_feature_flags: "Bot feature flags",
   unique_amount_min_rials: "Minimum unique payment offset", unique_amount_max_rials: "Maximum unique payment offset",
-  wallet_topup_amounts_rial: "Suggested wallet top-ups (IRR)", trial_plan_id: "Trial plan ID",
+  wallet_topup_amounts_rial: "Suggested wallet top-ups", trial_plan_id: "Trial plan ID",
   trial_cooldown_hours: "Trial cooldown (hours)", expiry_warning_days: "Expiry notice (days)",
   traffic_warning_percent: "Usage notice threshold (%)", bot_alert_chat_ids: "Alert chat IDs",
   telegram_admin_topics: "Telegram report topics", referral_program: "Referral program",
   join_campaigns: "Required membership campaigns", welcome_discount: "First-order discount code",
 }
 const topicSetting = "telegram_admin_topics"
+const topupSetting = "wallet_topup_amounts_rial"
 const topicLabels = {
   receipts: "رسیدها",
   sales: "خرید و تمدید",
@@ -137,6 +138,8 @@ export function Settings() {
         { title: word("تنظیم", "Setting"), render: row => <strong>{settingName(row.key)}</strong> },
         { title: word("مقدار", "Value"), render: row => row.key === topicSetting
           ? topicNames.filter(topic => (row.value as Routes)?.[topic]).map(topic => word(topicLabels[topic], englishTopics[topic])).join(word("، ", ", ")) || word("تنظیم نشده", "Not configured")
+          : row.key === topupSetting && Array.isArray(row.value)
+          ? <bdi>{row.value.map(value => word(toman(Number(value)), `${tomanInput(Number(value))} tomans`)).join(word("، ", ", "))}</bdi>
           : <bdi>{word(settingChoices[row.key]?.[String(row.value)] ?? display(row.value), englishChoices[String(row.value)])}</bdi> },
         ...(write ? [{ title: word("عملیات", "Actions"), render: (row: Model<"SettingOut">) => <EditButton onClick={() => select(row)}>{word("ویرایش", "Edit")}</EditButton> }] : []),
       ]} />
@@ -145,6 +148,13 @@ export function Settings() {
       <Form action={word("ذخیره", "Save")} cancel={() => select(undefined)} onSave={async data => {
         let value: unknown
         if (setting.key === topicSetting) value = readRoutes(data)
+        else if (setting.key === topupSetting) {
+          const amounts = string(data, "value").split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(rialsFromToman)
+          if (!amounts.length || amounts.some(amount => amount <= 0) || new Set(amounts).size !== amounts.length) {
+            throw new Error(word("دست‌کم یک مبلغ مثبت وارد کنید. مبلغ تکراری را بردارید.", "Enter at least one positive amount. Remove duplicate amounts."))
+          }
+          value = amounts
+        }
         else if (typeof setting.value === "boolean") value = data.has("value")
         else if (setting.key === "trial_plan_id") value = optionalInteger(data.get("value"))
         else if (setting.type === "integer") value = integer(data.get("value"))
@@ -160,6 +170,9 @@ export function Settings() {
         select(undefined)
       }}>
         {setting.key === topicSetting ? <TopicFields routes={(setting.value ?? {}) as Routes} /> :
+          setting.key === topupSetting ? <Field label={word("مبالغ به تومان", "Amounts in tomans")} hint={word("هر مبلغ را در یک خط بنویسید. مثلاً ۵۰٬۰۰۰ برای پنجاه هزار تومان.", "Enter one amount per line. For example, 50,000 for fifty thousand tomans.")}>
+            <Textarea name="value" dir="ltr" defaultValue={Array.isArray(setting.value) ? setting.value.map(value => tomanInput(Number(value))).join("\n") : ""} required />
+          </Field> :
           typeof setting.value === "boolean" ? <Check name="value" defaultChecked={setting.value}>{word("فعال", "Enabled")}</Check> :
           choices ? <Field label={word("مقدار", "Value")}><Select name="value" defaultValue={String(setting.value)}>
             {Object.entries(choices).map(([value, title]) => <option value={value} key={value}>{word(title, englishChoices[value])}</option>)}

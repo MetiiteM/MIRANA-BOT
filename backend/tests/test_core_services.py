@@ -4,7 +4,7 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.errors import ConfigurationError, InvalidOperation, SecretDecryptionError
-from app.core.money import format_money, require_amount
+from app.core.money import format_money, parse_toman, require_amount
 from app.core.security import SecretBox
 from app.services.audit import sanitize
 
@@ -29,6 +29,11 @@ def test_exact_rial_and_toman_formatting() -> None:
     assert format_money(123456, "rial", label="IRR") == "123,456 IRR"
     assert format_money(-123456, "toman") == "-12,345.6"
     assert format_money(10, "toman") == "1"
+    assert parse_toman("۵۰٬۰۰۰٫۱") == 500_001
+    assert parse_toman("٠.١") == 1
+    for invalid in ("", "5,e3", "1.01", "-1", "922337203685477580.8"):
+        with pytest.raises(InvalidOperation):
+            parse_toman(invalid)
     with pytest.raises(InvalidOperation):
         require_amount(True)
     with pytest.raises(InvalidOperation):

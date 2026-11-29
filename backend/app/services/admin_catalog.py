@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
 from app.core.errors import InvalidOperation, NotFound
+from app.core.money import require_amount
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Location, Panel, PanelInbound, Plan, PlanLocation, Service
@@ -39,6 +40,31 @@ async def require_sale_destination(db: AsyncSession, location_ids: list[int]) ->
         )
 
 
+def _validate_plan_price(price: int, is_trial: bool) -> None:
+    if is_trial and price != 0:
+        raise CatalogInputError("trial_price", "A trial plan must have zero price.")
+
+
+async def set_plan_price(db: AsyncSession, plan_id: int, price: int, actor: audit.Actor) -> None:
+    require_amount(price)
+    plan = await db.get(Plan, plan_id, with_for_update=True, populate_existing=True)
+    if plan is None:
+        raise NotFound("Plan not found.")
+    _validate_plan_price(price, plan.is_test)
+    if plan.price == price:
+        return
+    await audit.log(
+        db,
+        actor=actor,
+        action="plan.update",
+        entity="plan",
+        entity_id=plan.id,
+        before={"price": plan.price},
+        after={"price": price},
+    )
+    plan.price = price
+
+
 async def save_plan(
     db: AsyncSession,
     data: PlanValue,
@@ -50,8 +76,7 @@ async def save_plan(
     found = list(await db.scalars(select(Location.id).where(Location.id.in_(ids))))
     if len(found) != len(ids):
         raise CatalogInputError("location_unavailable", "A selected location is unavailable.")
-    if data.is_test and data.price != 0:
-        raise CatalogInputError("trial_price", "A trial plan must have zero price.")
+    _validate_plan_price(data.price, data.is_test)
     if data.enabled:
         await require_sale_destination(db, ids)
     fields = data.model_dump(exclude={"visibility", "location_ids"})

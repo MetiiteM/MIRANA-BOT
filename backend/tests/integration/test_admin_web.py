@@ -47,6 +47,7 @@ from app.services import (
     admin_auth,
     audit,
     checkout,
+    defaults,
     orders,
     panels,
     payment_admins,
@@ -56,6 +57,7 @@ from app.services import (
 )
 from app.services.bot_content import Audience, load_menu
 from app.services.seed import seed
+from app.services.settings import SettingsStore
 from tests.integration.test_bot_runtime import (
     StubTelegram,
     callback_for,
@@ -120,6 +122,9 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
     image = await sanitize(sample_image("maroon"))
     async with sessions.begin() as db:
         await seed(db)
+        await SettingsStore().set(
+            db, defaults.TOPUP_PRESETS, [50_000, 100_000, 200_000], actor=audit.SYSTEM
+        )
         await payment_admins.bootstrap_owner(
             db,
             username="browser-bootstrap",
@@ -150,7 +155,6 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
                 username=SecretStr("fake-user"),
                 password=SecretStr("fake-password"),
                 identity_key=SecretStr("synthetic-key-" * 4),
-                subscription_base_url=subscription,
             ),
             cipher=cipher,
             actor=audit.SYSTEM,
@@ -209,10 +213,12 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
                 "MIRANA_E2E_TOTP": secret,
                 "MIRANA_E2E_RECOVERY": recovery,
                 "MIRANA_E2E_CARD_LAST4": number.get_secret_value()[-4:],
+                "MIRANA_E2E_NEW_CARD": card_number(2).get_secret_value(),
+                "MIRANA_E2E_SUBSCRIPTION": subscription,
                 "MIRANA_E2E_RECEIPT": receipt_path,
             },
         )
-        assert await asyncio.wait_for(proc.wait(), timeout=165) == 0
+        assert await asyncio.wait_for(proc.wait(), timeout=200) == 0
     finally:
         if proc is not None and proc.returncode is None:
             with suppress(ProcessLookupError):
@@ -286,3 +292,33 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
         assert any(row["email"] == ref.email for row in fake.rows(1)[1])
         assert (await db.get_one(User, user_id)).balance_cached == 100_001
         assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 2
+        assert await SettingsStore().get(db, defaults.TOPUP_PRESETS) == [
+            500_000,
+            1_000_000,
+            2_000_000,
+        ]
+
+    await feed(runtime, command_payload(8))
+    home = stub.screens[-1]
+    await feed(runtime, callback_payload(9, callback_for(home, "💰 کیف پول")))
+    await feed(runtime, callback_payload(10, callback_for(stub.screens[-1], "افزایش موجودی")))
+    amounts = stub.screens[-1].reply_markup
+    assert isinstance(amounts, InlineKeyboardMarkup)
+    assert [row[0].text for row in amounts.inline_keyboard[:3]] == [
+        "50,000 تومان",
+        "100,000 تومان",
+        "200,000 تومان",
+    ]
+
+    await feed(runtime, callback_payload(11, callback_for(home, "🧭 راهنمای اتصال")))
+    await feed(
+        runtime, callback_payload(12, callback_for(stub.screens[-1], "اندروید · Fixture Android"))
+    )
+    guide = stub.screens[-1]
+    assert "&lt;لینک&gt;" in guide.text
+    links = guide.reply_markup
+    assert isinstance(links, InlineKeyboardMarkup)
+    assert links.inline_keyboard[0][0].url == "https://downloads.example.invalid/android"
+    assert links.inline_keyboard[1][0].url == "https://downloads.example.invalid/instructions"
+    await feed(runtime, callback_payload(13, callback_for(guide, "بازگشت")))
+    callback_for(stub.screens[-1], "اندروید · Fixture Android")

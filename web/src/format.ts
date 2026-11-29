@@ -22,7 +22,7 @@ export function rialsFromToman(value: FormDataEntryValue | null) {
   const match = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d))?$/.exec(text)
   const whole = match?.[1]
   const rials = whole === undefined ? NaN : Number(whole.replaceAll(",", "") + (match?.[2] ?? "0"))
-  if (!Number.isSafeInteger(rials)) throw new Error("قیمت را به تومان با حداکثر یک رقم اعشار وارد کنید.")
+  if (!Number.isSafeInteger(rials)) throw new Error("مبلغ را به تومان با حداکثر یک رقم اعشار وارد کنید.")
   return rials
 }
 export function date(value?: string | null) {

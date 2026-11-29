@@ -96,6 +96,8 @@ summary { min-block-size: 44px; padding-block: 9px; }
 .destination-list, .destination-picker { display: grid; gap: 8px; }
 .destination-picker { min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .destination-picker legend { padding-inline: 5px; font-weight: 630; }
+.destination-option { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.destination-option > label { flex: 1 1 12rem; }
 .destination-label { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .destination-label small { color: var(--muted); }
 .topic-route { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; }
