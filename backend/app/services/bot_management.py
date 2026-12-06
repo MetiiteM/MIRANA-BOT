@@ -42,6 +42,7 @@ async def set_plan(db: AsyncSession, plan_id: int, enabled: bool, actor: audit.A
     if not enabled:
         await admin_catalog.disable_catalog(db, plan, actor)
     elif not plan.enabled:
+        admin_catalog.require_family_price(plan.price, plan.is_test, plan.tags)
         location_ids = list(
             await db.scalars(
                 select(PlanLocation.location_id).where(PlanLocation.plan_id == plan.id)

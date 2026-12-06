@@ -22,6 +22,7 @@ const requestErrors: ReadonlyMap<string, string> = new Map([
   ["catalog_destination_required", "برای فعال‌کردن پلن، دست‌کم یک مقصد آمادهٔ فروش لازم است."],
   ["catalog_location_unavailable", "یکی از موقعیت‌های انتخاب‌شده دیگر در دسترس نیست. فهرست موقعیت‌ها را تازه کنید و دوباره انتخاب کنید."],
   ["catalog_trial_price", "قیمت پلن آزمایشی باید صفر تومان باشد."],
+  ["catalog_family_price_required", "پیش از فعال‌کردن پلن، قیمت فروش را وارد کنید."],
   ["catalog_inbound_mismatch", "اینباند انتخاب‌شده متعلق به این پنل نیست یا دیگر در فهرست آن وجود ندارد. اینباند را دوباره انتخاب کنید."],
   ["panel_invalid_name", "برای پنل یک نام وارد کنید."],
   ["panel_invalid_base_url", "نشانی پایهٔ پنل را با HTTPS و مسیر اختصاصی پنل وارد کنید. HTTP فقط برای تونل محلی روی همین دستگاه پذیرفته می‌شود."],

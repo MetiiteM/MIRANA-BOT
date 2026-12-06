@@ -10,6 +10,27 @@ from app.panels.base import Capability
 from app.panels.xui.config import MANAGED_PROTOCOLS
 from app.services.bot_content import Visibility
 
+FAMILY_TAG = "family:"
+
+
+def has_family_tag(tags: list[str]) -> bool:
+    return any(tag.startswith(FAMILY_TAG) for tag in tags)
+
+
+async def family_by_plan(
+    session: AsyncSession, plan_ids: set[int], family_keys: list[str]
+) -> dict[int, str]:
+    if not plan_ids or not family_keys:
+        return {}
+    rows = await session.execute(select(Plan.id, Plan.tags).where(Plan.id.in_(plan_ids)))
+    result = {}
+    for plan_id, tags in rows:
+        for key in family_keys:
+            if f"{FAMILY_TAG}{key}" in tags:
+                result[plan_id] = key
+                break
+    return result
+
 
 class Offer(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -119,6 +140,9 @@ async def offers(
                 or not flags.issuperset(visibility.flags)
                 or trial
                 and plan.price != 0
+                or not trial
+                and plan.price == 0
+                and has_family_tag(plan.tags)
             ):
                 continue
             result.append(

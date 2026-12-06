@@ -164,6 +164,14 @@ when a trial plan is configured. In Bot Builder, edit a button and choose
 whether it starts a row or shares the preceding row. Rows hold at most two
 buttons. The preview shows the current layout and visibility before publishing.
 
+The buy menu can group plans under ordered, localized families. Set
+`plan_families` and tag each plan with `family:<key>` to opt in. The family
+screen displays available offers and their prices. A shared duration appears
+once above the buttons, and mixed durations appear on each option. Available
+untagged plans are listed under Other plans. With no families configured,
+the menu shows the flat catalog. Paid family plans need a positive price and an
+available destination before they can be published.
+
 The customer bot ships with ready-to-use Persian and English messages for
 shopping, card transfer, receipts, service details, connection help and
 support. Main menu icons use the existing editable icon field. Screen

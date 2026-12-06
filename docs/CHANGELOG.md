@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added optional plan families and a Femify setup command with bilingual bot
+  copy and 12 editable subscription drafts.
+
 ## 0.5.11
 
 - Keep the linked owner's private Telegram management active after a one-time

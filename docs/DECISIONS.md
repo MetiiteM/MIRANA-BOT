@@ -1,5 +1,13 @@
 # Decisions
 
+## Optional Femify storefront
+
+Plan families are an ordered database setting. Existing plan tags associate
+offers with a family so categorization uses the current catalog model and order
+snapshots. The Femify setup command seeds brand copy and disabled drafts on the
+chosen installation. Its draft markers allow setup to be rerun without resetting
+operator-assigned prices, destinations, or edited copy.
+
 ## Persistent private Telegram owner access
 
 - After a confirmed one-time code exchange, keep the owner's routine grant

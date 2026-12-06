@@ -23,10 +23,13 @@ from app.models import Job, Order, Panel, Plan, PlanLocation, Service, ServiceEv
 from app.panels.base import PanelDriver
 from app.panels.xui.config import XuiCredentials
 from app.panels.xui.driver import open_xui
+from app.schemas.admin import PlanValue
 from app.services import (
+    admin_catalog,
     audit,
     catalog,
     defaults,
+    femify,
     ledger,
     orders,
     panels,
@@ -210,6 +213,84 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     async with sessions() as session:
         service = await session.get(Service, service_id)
         assert service is not None and service.status == "deleted" and service.sub_url_token is None
+
+
+async def test_femify_drafts_publish_to_their_own_family(sessions: Sessions) -> None:
+    ticks = iter(range(100))
+    runtime, stub, config = await init_bot(sessions, throttle=Throttle(lambda: float(next(ticks))))
+    async with sessions.begin() as session:
+        assert await femify.prepare(session) == 12
+    async with sessions() as session:
+        drafts = (await session.scalars(select(Plan).order_by(Plan.sort))).all()
+        assert [(plan.tags[0], plan.duration_days, plan.traffic_bytes) for plan in drafts] == [
+            (f"family:{key}", days, size * 1024**3)
+            for key, days, sizes in (
+                ("softie", 7, (1, 2, 5, 10)),
+                ("cutie-plus", 30, (5, 10, 25, 50)),
+                ("princess", 45, (50, 100, 150, 200)),
+            )
+            for size in sizes
+        ]
+        assert all(not plan.enabled and not plan.is_test and plan.price == 0 for plan in drafts)
+
+    await feed(runtime, command_payload(1))
+    home = stub.screens[-1]
+    assert "به دنیای فمیفای" in home.text
+    buy = callback_for(home, "🛒 خرید اشتراک")
+    await feed(runtime, callback_payload(2, buy))
+    families = stub.screens[-1]
+    assert isinstance(families.reply_markup, InlineKeyboardMarkup)
+    assert [row[0].text for row in families.reply_markup.inline_keyboard] == [
+        "🎀 Softie",
+        "🐾 Cutie Plus",
+        "👑 Princess",
+        "بازگشت",
+    ]
+    softie = callback_for(families, "🎀 Softie")
+    await feed(runtime, callback_payload(3, softie))
+    assert "فعلاً پلنی در این دسته برای خرید فعال نیست" in stub.screens[-1].text
+    await feed(runtime, callback_payload(4, callback_for(stub.screens[-1], "بازگشت")))
+    assert stub.screens[-1].text == families.text
+
+    _, _, location_id, _ = await configure(sessions, SecretBox(config))
+    draft = drafts[0]
+    data = PlanValue(
+        name=draft.name,
+        duration_days=draft.duration_days,
+        traffic_bytes=draft.traffic_bytes,
+        price=0,
+        tags=draft.tags,
+        location_ids=[location_id],
+    )
+    async with sessions.begin() as session:
+        with pytest.raises(admin_catalog.CatalogInputError) as error:
+            await admin_catalog.save_plan(session, data, audit.SYSTEM, plan_id=draft.id)
+        assert error.value.code == "catalog_family_price_required"
+        data.price = 500_000
+        await admin_catalog.save_plan(session, data, audit.SYSTEM, plan_id=draft.id)
+    async with sessions.begin() as session:
+        assert await femify.prepare(session) == 0
+        plan = await session.get_one(Plan, draft.id)
+        assert plan.enabled and plan.price == 500_000
+
+    await feed(runtime, callback_payload(5, softie))
+    products = stub.screens[-1]
+    assert "7 روز" in products.text
+    assert isinstance(products.reply_markup, InlineKeyboardMarkup)
+    assert [row[0].text for row in products.reply_markup.inline_keyboard] == [
+        "1 گیگابایت · 50,000 تومان",
+        "بازگشت",
+    ]
+    await feed(runtime, callback_payload(6, first_callback(products)))
+    locations = stub.screens[-1]
+    await feed(runtime, callback_payload(7, callback_for(locations, "بازگشت")))
+    assert products.text == stub.screens[-1].text
+    await feed(runtime, callback_payload(8, first_callback(products)))
+    await feed(runtime, callback_payload(9, first_callback(stub.screens[-1])))
+    assert "50,000 تومان" in stub.screens[-1].text
+    async with sessions() as session:
+        (order,) = (await session.scalars(select(Order))).all()
+        assert order.amount == 500_000 and orders.intent_for(order).offer.plan_id == draft.id
 
 
 def first_callback(message: SendMessage | EditMessageText) -> str:

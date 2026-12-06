@@ -1,5 +1,26 @@
 # Mirana operations
 
+## Prepare a Femify bot
+
+Use a dedicated Mirana installation with Femify's Telegram bot token and a
+separate database. After the application has installed and run its migrations,
+preview the included catalog with `python -m app.cli.femify` from the project
+environment. To apply it on a Compose installation, run:
+
+```sh
+sudo docker exec -it mirana-web python -m app.cli.femify --apply
+```
+
+Select `1` to confirm. Setup adds the Femify bot copy and 12 disabled drafts.
+In the web panel, open Plans, enter each offer's price in tomans, assign an
+available destination, then enable the offer. Keep its `family:` tag to show
+it under Softie, Cutie Plus, or Princess. Family titles and descriptions can
+be edited in the `plan_families` system setting. Rerunning setup preserves
+existing draft edits and customized bot messages.
+
+In Telegram, open `/start`, choose Buy subscription, select a family, and
+verify that the enabled options show the right volume, duration, and price.
+
 ## Build on Windows
 
 The source repository uses a version tag for each release. The local

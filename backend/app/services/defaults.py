@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     BeforeValidator,
@@ -81,6 +82,33 @@ CURRENCY_DISPLAY = Definition[Currency](
 )
 PLAN_BUTTON_STYLE = Definition[PlanButtonStyle](
     "plan_button_style", "string", "name", TypeAdapter(PlanButtonStyle)
+)
+
+
+class PlanFamily(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,15}$")]
+    title: Annotated[str, Field(min_length=1, max_length=40)]
+    description: Annotated[str, Field(max_length=180)]
+    description_en: Annotated[str, Field(max_length=180)] = ""
+
+
+def _unique_families(families: list[PlanFamily]) -> list[PlanFamily]:
+    if any(family.key == "other" for family in families):
+        raise ValueError("The other plan family key is reserved.")
+    if len({family.key for family in families}) != len(families):
+        raise ValueError("Plan family keys must be unique.")
+    return families
+
+
+PLAN_FAMILIES = Definition[list[PlanFamily]](
+    "plan_families",
+    "array",
+    [],
+    TypeAdapter(
+        Annotated[list[PlanFamily], Field(max_length=12), AfterValidator(_unique_families)]
+    ),
 )
 FORCE_JOIN = Definition[list[str]]("force_join_channels", "string_list", [], TypeAdapter(list[str]))
 BOT_FEATURE_FLAGS = Definition[list[str]](
@@ -171,6 +199,7 @@ SETTINGS = (
     DEFAULT_LANGUAGE,
     CURRENCY_DISPLAY,
     PLAN_BUTTON_STYLE,
+    PLAN_FAMILIES,
     FORCE_JOIN,
     BOT_FEATURE_FLAGS,
     TOPUP_PRESETS,
@@ -315,6 +344,24 @@ TEXTS = {
         "fa": "🛒 پلن‌های خرید\n\nفعلاً پلنی برای خرید در دسترس نیست. کمی بعد دوباره بررسی کنید.",
         "en": "🛒 Plans\n\nThere are no plans available right now. Please check again later.",
     },
+    "choose_plan_families": {
+        "fa": "🛒 خرید اشتراک\n\nیک دسته از اشتراک‌ها را انتخاب کنید.",
+        "en": "🛒 Buy a subscription\n\nChoose a subscription family.",
+    },
+    "plan_family_details": {
+        "fa": "{{ title }}\n\n{{ description }}\n\nاعتبار همهٔ گزینه‌ها: {{ days }} روز",
+        "en": "{{ title }}\n\n{{ description }}\n\nAll options are valid for {{ days }} days.",
+    },
+    "plan_family_mixed": {
+        "fa": "{{ title }}\n\n{{ description }}",
+        "en": "{{ title }}\n\n{{ description }}",
+    },
+    "plan_family_other": {"fa": "سایر پلن‌ها", "en": "Other plans"},
+    "plan_family_empty": {
+        "fa": "{{ title }}\n\n{{ description }}\n\nفعلاً پلنی در این دسته برای خرید فعال نیست.",
+        "en": "{{ title }}\n\n{{ description }}\n\nNo plans in this family are on sale yet.",
+    },
+    "plan_family_choice": {"fa": "{{ quota }} · {{ price }}", "en": "{{ quota }} · {{ price }}"},
     "plan_choice": {
         "fa": "{{ name }} · {{ days }} روز · {{ quota }} · {{ price }}",
         "en": "{{ name }} · {{ days }} days · {{ quota }} · {{ price }}",

@@ -45,12 +45,19 @@ def _validate_plan_price(price: int, is_trial: bool) -> None:
         raise CatalogInputError("trial_price", "A trial plan must have zero price.")
 
 
+def require_family_price(price: int, is_trial: bool, tags: list[str]) -> None:
+    if not is_trial and price == 0 and catalog.has_family_tag(tags):
+        raise CatalogInputError("family_price_required", "Set a price before publishing this plan.")
+
+
 async def set_plan_price(db: AsyncSession, plan_id: int, price: int, actor: audit.Actor) -> None:
     require_amount(price)
     plan = await db.get(Plan, plan_id, with_for_update=True, populate_existing=True)
     if plan is None:
         raise NotFound("Plan not found.")
     _validate_plan_price(price, plan.is_test)
+    if plan.enabled:
+        require_family_price(price, plan.is_test, plan.tags)
     if plan.price == price:
         return
     await audit.log(
@@ -78,6 +85,7 @@ async def save_plan(
         raise CatalogInputError("location_unavailable", "A selected location is unavailable.")
     _validate_plan_price(data.price, data.is_test)
     if data.enabled:
+        require_family_price(data.price, data.is_test, data.tags)
         await require_sale_destination(db, ids)
     fields = data.model_dump(exclude={"visibility", "location_ids"})
     fields["visibility_json"] = data.visibility.model_dump(mode="json")

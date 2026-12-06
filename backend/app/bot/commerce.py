@@ -17,6 +17,7 @@ from app.services.bot_content import clip_text
 from app.services.settings import SettingsStore
 
 _PAGE = 8
+_OTHER_FAMILY = "other"
 _PLAN_BUTTON_TEXT = {
     "name": "plan_choice_name",
     "details": "plan_choice_details",
@@ -99,36 +100,32 @@ class CommerceView:
             )
         )
 
-    async def plans(self, page: int = 0, *, plan_id: int | None = None) -> None:
+    async def plans(
+        self, page: int = 0, *, plan_id: int | None = None, family_key: str | None = None
+    ) -> None:
         async with self.views.sessions() as session:
             user = await catalog.user_for(session, self.telegram_id)
             store = SettingsStore()
             flags = await store.get(session, defaults.BOT_FEATURE_FLAGS)
             currency = await store.get(session, defaults.CURRENCY_DISPLAY)
             style = await store.get(session, defaults.PLAN_BUTTON_STYLE)
+            families = await store.get(session, defaults.PLAN_FAMILIES)
             offers = await catalog.offers(session, user, flags=frozenset(flags), plan_id=plan_id)
+            memberships = await catalog.family_by_plan(
+                session, {offer.plan_id for offer in offers}, [family.key for family in families]
+            )
+        if families and plan_id is None:
+            await self.family_plans(
+                page, family_key, families, offers, memberships, currency, style
+            )
+            return
         if not offers:
-            await self.send("no_plans", rows=[await self.action("back", "h")])
+            await self.send(
+                "no_plans", rows=[await self.action("back", "b:0" if families else "h")]
+            )
             return
         if plan_id is None:
-            plans: dict[int, catalog.Offer] = {}
-            for offer in offers:
-                plans.setdefault(offer.plan_id, offer)
-            items = list(plans.values())[page * _PAGE : (page + 1) * _PAGE + 1]
-            rows = []
-            for offer in items[:_PAGE]:
-                label = await self.text(
-                    _PLAN_BUTTON_TEXT[style],
-                    {
-                        "name": clip_text(offer.name, 20 if style == "both" else 36),
-                        "days": offer.days,
-                        "quota": await self.quota(offer.traffic_bytes),
-                        "price": await self.price(offer.price, currency),
-                    },
-                )
-                rows.append([self.button(label, f"p:{compact_id(offer.plan_id)}:0")])
-            rows.extend(await self.page_rows(page, len(items) > _PAGE, lambda index: f"b:{index}"))
-            rows.append(await self.action("back", "h"))
+            rows = await self.plan_rows(offers, page, currency, _PLAN_BUTTON_TEXT[style])
             await self.send("choose_plan", rows=rows)
             return
         items = offers[page * _PAGE : (page + 1) * _PAGE + 1]
@@ -144,7 +141,8 @@ class CommerceView:
         rows.extend(
             await self.page_rows(page, len(items) > _PAGE, lambda index: f"p:{plan}:{index}")
         )
-        rows.append(await self.action("back", "b:0"))
+        family = memberships.get(plan_id, _OTHER_FAMILY)
+        rows.append(await self.action("back", f"b:0:{family}" if families else "b:0"))
         await self.send(
             "choose_location",
             {
@@ -156,6 +154,78 @@ class CommerceView:
             },
             rows,
         )
+
+    async def plan_rows(
+        self,
+        offers: list[catalog.Offer],
+        page: int,
+        currency: defaults.Currency,
+        template: str,
+        family: str | None = None,
+    ) -> list[list[InlineKeyboardButton]]:
+        plans: dict[int, catalog.Offer] = {}
+        for offer in offers:
+            plans.setdefault(offer.plan_id, offer)
+        items = list(plans.values())[page * _PAGE : (page + 1) * _PAGE + 1]
+        rows = []
+        for offer in items[:_PAGE]:
+            label = await self.text(
+                template,
+                {
+                    "name": clip_text(offer.name, 20 if template == "plan_choice" else 36),
+                    "days": offer.days,
+                    "quota": await self.quota(offer.traffic_bytes),
+                    "price": await self.price(offer.price, currency),
+                },
+            )
+            rows.append([self.button(label, f"p:{compact_id(offer.plan_id)}:0")])
+        suffix = f":{family}" if family else ""
+        rows.extend(
+            await self.page_rows(page, len(items) > _PAGE, lambda index: f"b:{index}{suffix}")
+        )
+        rows.append(await self.action("back", "b:0" if family else "h"))
+        return rows
+
+    async def family_plans(
+        self,
+        page: int,
+        family_key: str | None,
+        families: list[defaults.PlanFamily],
+        offers: list[catalog.Offer],
+        memberships: dict[int, str],
+        currency: defaults.Currency,
+        style: defaults.PlanButtonStyle,
+    ) -> None:
+        selected = next((family for family in families if family.key == family_key), None)
+        if family_key == _OTHER_FAMILY:
+            uncategorized = [offer for offer in offers if offer.plan_id not in memberships]
+            if uncategorized:
+                rows = await self.plan_rows(
+                    uncategorized, page, currency, _PLAN_BUTTON_TEXT[style], _OTHER_FAMILY
+                )
+                await self.send("choose_plan", rows=rows)
+                return
+        if selected is None:
+            rows = [[self.button(family.title, f"b:0:{family.key}")] for family in families]
+            if any(offer.plan_id not in memberships for offer in offers):
+                rows.append(await self.action("plan_family_other", f"b:0:{_OTHER_FAMILY}"))
+            rows.append(await self.action("back", "h"))
+            await self.send("choose_plan_families", rows=rows)
+            return
+        matches = [offer for offer in offers if memberships.get(offer.plan_id) == selected.key]
+        description = selected.description
+        if self.ctx.user.language == "en" and selected.description_en:
+            description = selected.description_en
+        values: dict[str, str | int] = {"title": selected.title, "description": description}
+        if not matches:
+            await self.send("plan_family_empty", values, [await self.action("back", "b:0")])
+            return
+        durations = {offer.days for offer in matches}
+        template = "plan_family_details" if len(durations) == 1 else "plan_family_mixed"
+        values["days"] = matches[0].days
+        buttons = "plan_family_choice" if len(durations) == 1 else "plan_choice_details"
+        rows = await self.plan_rows(matches, page, currency, buttons, selected.key)
+        await self.send(template, values, rows)
 
     async def quote(self, order: Order, currency: defaults.Currency) -> None:
         offer = orders.intent_for(order).offer
@@ -428,8 +498,11 @@ class CommerceView:
 
     async def callback(self, value: str) -> None:
         command, *args = value.split(":")
-        if command == "b" and len(args) == 1:
-            await self.plans(int(args[0]))
+        if command == "b" and len(args) in {1, 2}:
+            page = int(args[0])
+            if page < 0:
+                raise CommerceError("Invalid plan page.")
+            await self.plans(page, family_key=args[1] if len(args) == 2 else None)
         elif command == "p" and len(args) == 2:
             await self.plans(int(args[1]), plan_id=_id(args[0]))
         elif command == "v" and len(args) == 1:
