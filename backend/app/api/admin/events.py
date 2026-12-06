@@ -9,6 +9,7 @@ from sqlalchemy import ColumnElement, and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.admin.deps import DB, Client, Cookie, require, signed_in
+from app.api.admin.storefront_scope import scope_connection
 from app.core.errors import AuthorizationError
 from app.core.money import MAX_RIAL
 from app.models import AuditLog
@@ -75,9 +76,11 @@ async def _stream(
                 current = await admin_auth.current(
                     db, cookie, touch=False, allow_local_owner_password=allow_local_owner_password
                 )
-                rows = await read_events(db, current, cursor)
-                if not current.permissions.intersection({"payments.review", "jobs.read"}):
+                if not current.permissions.intersection({"payments.review", "jobs.read"}) or (
+                    db.info.get("storefront") is not None and current.role_key != "owner"
+                ):
                     break
+                rows = await read_events(db, current, cursor)
         except AuthorizationError:
             break
         for row in rows:
@@ -113,6 +116,9 @@ async def events(
         else (await db.scalar(select(func.max(AuditLog.id)).where(_event_filter(current))) or 0)
     )
     factory: async_sessionmaker[AsyncSession] = request.app.state.admin_sessions
+    scoped = await scope_connection(request)
+    if scoped is not None:
+        factory = scoped.sessions
     return StreamingResponse(
         _stream(request, factory, cookie, cursor, client.allow_local_owner_password),
         media_type="text/event-stream",

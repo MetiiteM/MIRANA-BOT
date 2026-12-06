@@ -4,6 +4,7 @@ from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.storefront import IDENTITY_SCHEMA
 from app.models.common import CreatedMixin, IdentityMixin
 
 
@@ -21,7 +22,9 @@ class DiscountCode(IdentityMixin, CreatedMixin, Base):
     kind: Mapped[str] = mapped_column(String(12))
     value: Mapped[int] = mapped_column(BigInteger)
     plan_id: Mapped[int | None] = mapped_column(ForeignKey("plans.id"))
-    operator_id: Mapped[int | None] = mapped_column(ForeignKey("admins.id"), index=True)
+    operator_id: Mapped[int | None] = mapped_column(
+        ForeignKey(f"{IDENTITY_SCHEMA}.admins.id"), index=True
+    )
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
     welcome_only: Mapped[bool] = mapped_column(server_default=text("false"))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -59,7 +62,9 @@ class OperatorScope(Base):
         CheckConstraint("budget_rial IS NULL OR budget_rial >= 0", name="budget_min"),
     )
 
-    admin_id: Mapped[int] = mapped_column(ForeignKey("admins.id"), primary_key=True)
+    admin_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{IDENTITY_SCHEMA}.admins.id"), primary_key=True
+    )
     max_discount_rial: Mapped[int | None] = mapped_column(BigInteger)
     min_price_rial: Mapped[int | None] = mapped_column(BigInteger)
     budget_rial: Mapped[int | None] = mapped_column(BigInteger)

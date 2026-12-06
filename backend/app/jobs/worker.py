@@ -21,6 +21,7 @@ from app.core.db import DATABASE_ERRORS, create_engine, create_session_factory, 
 from app.core.logging import configure_logging, correlation_id
 from app.core.readiness import mark_ready, waiting_for_release
 from app.core.security import SecretBox
+from app.core.storefront_runtime import ScopeConnection, Storefronts, supervise
 from app.jobs import queue
 from app.jobs.schedules import PeriodicJob, schedule_due
 from app.models import Job
@@ -134,7 +135,7 @@ async def run(
         while await waiting_for_release():
             if stop.is_set():
                 return
-            if not ready and await database_is_ready(engine):
+            if settings.storefront is None and not ready and await database_is_ready(engine):
                 await mark_ready()
                 ready = True
             await asyncio.sleep(1)
@@ -156,7 +157,7 @@ async def run(
                     claimed = await queue.claim(session, worker, regular_handlers.keys())
                 if check_schedule:
                     next_schedule_check = now + schedule_interval
-                if not ready:
+                if settings.storefront is None and not ready:
                     await mark_ready()
                     ready = True
                 if claimed is not None:
@@ -187,83 +188,101 @@ async def _serve(settings: Settings) -> None:
 
     previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
-        if settings.app_encryption_key is None:
-            logger.warning("Set APP_ENCRYPTION_KEY to process subscription jobs.")
-            await run(settings, stop, handlers={})
-            return
-        cipher = SecretBox(settings)
-        commerce = provisioning.Provisioning(cipher)
-        verifier = receipt_verification.ReceiptVerifier(cipher, Tesseract(settings.tesseract_path))
-        handlers: dict[str, Handler] = {
-            orders.PROVISION: commerce.apply_order,
-            subscriptions.DELETE: commerce.delete,
-            provisioning.MAINTAIN: commerce.maintain,
-            provisioning.SYNC: commerce.sync,
-            PAYMENT_EXPIRY: _expire_payments,
-            WALLET_RECONCILE: ledger.reconcile,
-            admin_auth.PRUNE: admin_auth.prune_expired,
-            VERIFY_JOB: verifier.verify,
-            referrals.AWARD: referrals.award,
-            receipt_verification.FALLBACK_JOB: receipt_verification.recover_failed,
-            operations.HEALTH_WAVE: operations.health_wave,
-            operations.PROBE: partial(operations.probe, cipher=cipher),
-            operations.RECONCILE_WAVE: operations.reconcile_wave,
-            operations.RECONCILE_SERVICE: partial(operations.reconcile_service, cipher=cipher),
-            operations.RECEIPT_RETENTION: operations.purge_receipts,
-            broadcast.PREPARE: broadcast.prepare,
-        }
-        schedules: tuple[PeriodicJob, ...] = (
-            *provisioning.SCHEDULES,
-            PeriodicJob("payment-expiry", PAYMENT_EXPIRY, timedelta(minutes=1)),
-            PeriodicJob("wallet-reconcile", WALLET_RECONCILE, timedelta(days=1)),
-            PeriodicJob("admin-prune-auth", admin_auth.PRUNE, timedelta(minutes=10)),
-            PeriodicJob("panel-health", operations.HEALTH_WAVE, timedelta(minutes=2)),
-            PeriodicJob("panel-reconcile", operations.RECONCILE_WAVE, timedelta(days=1)),
-            PeriodicJob("receipt-retention", operations.RECEIPT_RETENTION, timedelta(minutes=10)),
-            PeriodicJob(
-                "receipt-verification-fallback",
-                receipt_verification.FALLBACK_JOB,
-                timedelta(minutes=1),
-            ),
+        primary_engine = create_engine(settings)
+        registry = Storefronts(settings, create_session_factory(primary_engine))
+
+        async def serve_storefront(connection: ScopeConnection, halted: asyncio.Event) -> None:
+            await _serve_jobs(connection.settings, halted)
+
+        managed = (
+            asyncio.create_task(supervise(registry, stop, serve_storefront))
+            if settings.app_encryption_key is not None
+            else None
         )
-        if backups.directory(settings) is not None:
-            handlers[backups.BACKUP] = partial(backups.run, settings=settings)
-            schedules = (
-                *schedules,
-                PeriodicJob("database-backup", backups.BACKUP, timedelta(days=1)),
-            )
-        if settings.telegram_bot_token is None:
-            await run(settings, stop, handlers, schedules)
-        else:
-            bot = Bot(
-                settings.telegram_bot_token.get_secret_value(), session=make_session(settings)
-            )
-            handlers[subscriptions.NOTIFY] = TelegramDelivery(bot, settings, cipher).send
-            payments = PaymentDelivery(bot, CallbackSigner(settings), cipher)
-            handlers[NOTICE_JOB] = payments.notice
-            handlers[REVIEW_JOB] = payments.review
-            handlers[operations.ALERT] = partial(bot_support.send_alert, bot)
-            handlers[support.NOTICE] = partial(bot_support.send_reply, bot)
-            handlers[topic_reports.DELIVER] = partial(topic_delivery.send_report, bot)
-            handlers[topic_reports.DELIVER_BACKUP] = partial(
-                topic_delivery.send_backup, bot, settings
-            )
-            handlers[topic_reports.DAILY] = partial(topic_delivery.send_daily, bot)
-            schedules = (
-                *schedules,
-                PeriodicJob(
-                    "daily-admin-report",
-                    topic_reports.DAILY,
-                    timedelta(days=1),
-                    daily_timezone=topic_reports.TEHRAN,
-                    delay=timedelta(minutes=1),
-                ),
-            )
-            async with bot.session:
-                await run(settings, stop, handlers, schedules, bot)
+        try:
+            await _serve_jobs(settings, stop)
+        finally:
+            stop.set()
+            if managed is not None:
+                await managed
+            await registry.close()
+            await primary_engine.dispose()
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
+
+
+async def _serve_jobs(settings: Settings, stop: asyncio.Event) -> None:
+    if settings.app_encryption_key is None:
+        logger.warning("Set APP_ENCRYPTION_KEY to process subscription jobs.")
+        await run(settings, stop, handlers={})
+        return
+    cipher = SecretBox(settings)
+    commerce = provisioning.Provisioning(cipher)
+    verifier = receipt_verification.ReceiptVerifier(cipher, Tesseract(settings.tesseract_path))
+    handlers: dict[str, Handler] = {
+        orders.PROVISION: commerce.apply_order,
+        subscriptions.DELETE: commerce.delete,
+        provisioning.MAINTAIN: commerce.maintain,
+        provisioning.SYNC: commerce.sync,
+        PAYMENT_EXPIRY: _expire_payments,
+        WALLET_RECONCILE: ledger.reconcile,
+        admin_auth.PRUNE: admin_auth.prune_expired,
+        VERIFY_JOB: verifier.verify,
+        referrals.AWARD: referrals.award,
+        receipt_verification.FALLBACK_JOB: receipt_verification.recover_failed,
+        operations.HEALTH_WAVE: operations.health_wave,
+        operations.PROBE: partial(operations.probe, cipher=cipher),
+        operations.RECONCILE_WAVE: operations.reconcile_wave,
+        operations.RECONCILE_SERVICE: partial(operations.reconcile_service, cipher=cipher),
+        operations.RECEIPT_RETENTION: operations.purge_receipts,
+        broadcast.PREPARE: broadcast.prepare,
+    }
+    schedules: tuple[PeriodicJob, ...] = (
+        *provisioning.SCHEDULES,
+        PeriodicJob("payment-expiry", PAYMENT_EXPIRY, timedelta(minutes=1)),
+        PeriodicJob("wallet-reconcile", WALLET_RECONCILE, timedelta(days=1)),
+        PeriodicJob("admin-prune-auth", admin_auth.PRUNE, timedelta(minutes=10)),
+        PeriodicJob("panel-health", operations.HEALTH_WAVE, timedelta(minutes=2)),
+        PeriodicJob("panel-reconcile", operations.RECONCILE_WAVE, timedelta(days=1)),
+        PeriodicJob("receipt-retention", operations.RECEIPT_RETENTION, timedelta(minutes=10)),
+        PeriodicJob(
+            "receipt-verification-fallback",
+            receipt_verification.FALLBACK_JOB,
+            timedelta(minutes=1),
+        ),
+    )
+    if backups.directory(settings) is not None:
+        handlers[backups.BACKUP] = partial(backups.run, settings=settings)
+        schedules = (
+            *schedules,
+            PeriodicJob("database-backup", backups.BACKUP, timedelta(days=1)),
+        )
+    if settings.telegram_bot_token is None:
+        await run(settings, stop, handlers, schedules)
+    else:
+        bot = Bot(settings.telegram_bot_token.get_secret_value(), session=make_session(settings))
+        handlers[subscriptions.NOTIFY] = TelegramDelivery(bot, settings, cipher).send
+        payments = PaymentDelivery(bot, CallbackSigner(settings), cipher)
+        handlers[NOTICE_JOB] = payments.notice
+        handlers[REVIEW_JOB] = payments.review
+        handlers[operations.ALERT] = partial(bot_support.send_alert, bot)
+        handlers[support.NOTICE] = partial(bot_support.send_reply, bot)
+        handlers[topic_reports.DELIVER] = partial(topic_delivery.send_report, bot)
+        handlers[topic_reports.DELIVER_BACKUP] = partial(topic_delivery.send_backup, bot, settings)
+        handlers[topic_reports.DAILY] = partial(topic_delivery.send_daily, bot)
+        schedules = (
+            *schedules,
+            PeriodicJob(
+                "daily-admin-report",
+                topic_reports.DAILY,
+                timedelta(days=1),
+                daily_timezone=topic_reports.TEHRAN,
+                delay=timedelta(minutes=1),
+            ),
+        )
+        async with bot.session:
+            await run(settings, stop, handlers, schedules, bot)
 
 
 def main() -> None:

@@ -5,16 +5,17 @@ from typing import NamedTuple
 from uuid import UUID
 
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import column, select, table
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import lock_key
 from app.core.errors import CommerceError
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Panel, Service
 from app.panels.base import Capability, ClientState, LocatedSubscription, PanelConflict, PanelError
-from app.services import audit, catalog, panels, subscriptions
+from app.services import audit, catalog, panels, storefronts, subscriptions
 
 
 class InvalidSubscriptionCredential(CommerceError):
@@ -99,6 +100,16 @@ async def link(
     remote_ref = subscriptions.remote_reference(ref)
     identity = (Service.panel_id == panel_id, Service.remote_ref == remote_ref)
     if not ref.email.casefold().startswith("mirana-"):
+        await lock_key(session, "external-service-owner", remote_ref)
+        for schema in await storefronts.other_schemas(session):
+            linked = table("services", column("remote_ref"), schema=schema)
+            if (
+                await session.scalar(
+                    select(linked.c.remote_ref).where(linked.c.remote_ref == remote_ref).limit(1)
+                )
+                is not None
+            ):
+                raise SubscriptionNotLinkable("The subscription cannot be linked.")
         now = await queue.database_now(session)
         service_id = await session.scalar(
             insert(Service)

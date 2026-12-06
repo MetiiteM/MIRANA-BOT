@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from app.api.admin.deps import DB, require, signed_in
 from app.api.admin.query import PathId, Slice, one, page
-from app.core.config import Settings
+from app.api.admin.storefront_scope import current_settings
 from app.core.errors import ConfigurationError
 from app.jobs import queue
 from app.models import AuditLog, Broadcast, BroadcastTarget, Job, Panel, Ticket, TicketMessage
@@ -212,7 +212,7 @@ async def deliveries(
 
 @router.get("/backups")
 async def backup_list(request: Request, _: BackupRead) -> schema.BackupList:
-    settings: Settings = request.app.state.settings
+    settings = current_settings(request)
     folder = backups.directory(settings)
 
     def list_archives() -> list[schema.ArchiveOut]:
@@ -242,7 +242,7 @@ async def backup_list(request: Request, _: BackupRead) -> schema.BackupList:
 async def trigger_backup(
     data: schema.BackupRequest, request: Request, db: DB, ctx: BackupWrite
 ) -> JobOut:
-    settings: Settings = request.app.state.settings
+    settings = current_settings(request)
     if backups.directory(settings) is None:
         raise ConfigurationError("Configure a backup directory.")
     job = await queue.enqueue(

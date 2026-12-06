@@ -64,6 +64,17 @@ async def test_encrypted_database_backup_and_restore(
         try:
             async with source.begin() as connection:
                 await connection.run_sync(_upgrade)
+                await connection.execute(text("CREATE SCHEMA mirana_bot_12345678"))
+                await connection.execute(
+                    text("CREATE TABLE mirana_bot_12345678.customers (id int)")
+                )
+                await connection.execute(
+                    text(
+                        "INSERT INTO storefronts "
+                        "(bot_id, label, username, token_enc, webhook_secret_enc) "
+                        "VALUES (12345678, 'Example', 'extra_example', 'fixture', 'fixture')"
+                    )
+                )
             async with create_session_factory(source).begin() as session:
                 role = Role(key="owner", label="Fixture owner")
                 session.add(role)
@@ -172,6 +183,10 @@ async def test_encrypted_database_backup_and_restore(
             await backups.restore(config, archive, destination)
             async with create_session_factory(restored)() as session:
                 assert await session.scalar(select(User.name)) == "backup-round-trip"
+                assert await session.scalar(text("SELECT count(*) FROM storefronts")) == 0
+                assert not await session.scalar(
+                    text("SELECT to_regclass('mirana_bot_12345678.customers')")
+                )
                 assert (
                     await session.scalar(select(func.count()).select_from(TelegramAdminAccess)) == 0
                 )

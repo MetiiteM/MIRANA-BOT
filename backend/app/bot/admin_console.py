@@ -98,11 +98,12 @@ GROUPS = {
 _GROUP_WEB_PATH = {"c": "orders", "p": "locations", "b": "settings", "s": "operations"}
 
 
-def web_destination(origin: str, path: str = "") -> str | None:
+def web_destination(origin: str, path: str = "", *, bot_id: int | None = None) -> str | None:
     parsed = urlsplit(origin)
     if parsed.scheme != "https" or parsed.hostname in {None, "localhost", "127.0.0.1", "::1"}:
         return None
-    return f"{origin}/#/{path}"
+    search = f"?bot={bot_id}" if bot_id else ""
+    return f"{origin}/{search}#/{path}"
 
 
 @dataclass(slots=True)
@@ -174,6 +175,7 @@ class Console:
         self.access = access
         self.cipher = cipher
         self.origin = origin
+        self.storefront = db.info.get("storefront")
 
     def back(self, screen: Screen, route: str = "h") -> Screen:
         screen.add(self.t("ta_back"), route)
@@ -213,6 +215,8 @@ class Console:
     def group_links(self, group: str) -> list[Link]:
         links: list[Link] = []
         for key in GROUPS[group][1]:
+            if self.storefront is not None and key in {"a", "z"}:
+                continue
             if (section := SECTIONS.get(key)) is not None:
                 if section.readable(self.access):
                     links.append((self.t(section.title), f"l:{key}:0"))
@@ -240,7 +244,10 @@ class Console:
     def owner_web_link(
         self, screen: Screen, path: str = "", *, label: str = "ta_open_web_panel"
     ) -> None:
-        if self.access.role_key == "owner" and (url := web_destination(self.origin, path)):
+        bot_id = self.storefront.bot_id if self.storefront is not None else None
+        if self.access.role_key == "owner" and (
+            url := web_destination(self.origin, path, bot_id=bot_id)
+        ):
             screen.url = (self.t(label), url)
 
     def sensitive_hint(self, screen: Screen) -> None:
@@ -510,6 +517,8 @@ class Console:
         return self.back(screen, "g:s")
 
     async def updates(self, *, propose: bool = False) -> Screen:
+        if self.storefront is not None:
+            raise AuthorizationError("Installation updates use the main bot.")
         self.require_owner(elevated=propose)
         status = await release_updates.status()
         screen = Screen(self.t("ta_updates"))
@@ -540,6 +549,8 @@ class Console:
         return self.back(screen, "g:s")
 
     async def require_admin_change(self, row: Admin) -> None:
+        if self.storefront is not None:
+            raise AuthorizationError("Installation administrators use the main bot.")
         self.require_owner(elevated=True)
         self.access.require("admins.read", "admins.write", elevated=True)
         role = await self.db.get(Role, row.role_id)
@@ -706,6 +717,8 @@ class Console:
             await telegram_admin.revoke(self.db, self.access.admin_id)
             return Screen(self.t("ta_title"), [self.t("ta_logged_out")])
         elif key == "z":
+            if self.storefront is not None:
+                raise AuthorizationError("Installation updates use the main bot.")
             self.require_owner(elevated=True)
             tag, _, revision = value.partition(" ")
             status = await release_updates.status()

@@ -23,28 +23,35 @@ class StepUp:
     transaction: AsyncSessionTransaction = field(repr=False)
 
 
-def _authorized(permission: str) -> Select[Admin]:
-    return (
+def _authorized(session: AsyncSession, permission: str) -> Select[Admin]:
+    statement = (
         select(Admin)
         .join(RolePermission, RolePermission.role_id == Admin.role_id)
         .join(Permission, Permission.id == RolePermission.permission_id)
         .where(Admin.status == "active", Permission.key == permission)
     )
+    if session.info.get("storefront") is not None:
+        statement = statement.join(Role, Role.id == Admin.role_id).where(Role.key == "owner")
+    return statement
 
 
 async def reviewers(session: AsyncSession) -> list[Admin]:
-    return list(await session.scalars(_authorized(REVIEW).where(Admin.telegram_id.is_not(None))))
+    return list(
+        await session.scalars(_authorized(session, REVIEW).where(Admin.telegram_id.is_not(None)))
+    )
 
 
 async def reviewer(session: AsyncSession, telegram_id: int) -> Admin:
-    result = await session.scalar(_authorized(REVIEW).where(Admin.telegram_id == telegram_id))
+    result = await session.scalar(
+        _authorized(session, REVIEW).where(Admin.telegram_id == telegram_id)
+    )
     if result is None:
         raise AuthorizationError("This Telegram account cannot review payments.")
     return result
 
 
 async def reviewer_by_id(session: AsyncSession, admin_id: int) -> Admin:
-    result = await session.scalar(_authorized(REVIEW).where(Admin.id == admin_id))
+    result = await session.scalar(_authorized(session, REVIEW).where(Admin.id == admin_id))
     if result is None:
         raise AuthorizationError("This administrator cannot review payments.")
     return result
@@ -53,7 +60,7 @@ async def reviewer_by_id(session: AsyncSession, admin_id: int) -> Admin:
 async def authorize_step_up(session: AsyncSession, proof: StepUp, permission: str) -> audit.Actor:
     if session.get_transaction() is not proof.transaction or not proof.transaction.is_active:
         raise AuthorizationError("A fresh administrator authentication is required.")
-    admin = await session.scalar(_authorized(permission).where(Admin.id == proof.admin_id))
+    admin = await session.scalar(_authorized(session, permission).where(Admin.id == proof.admin_id))
     if admin is None:
         raise AuthorizationError("The administrator cannot perform this action.")
     return audit.Actor("admin", admin.id)

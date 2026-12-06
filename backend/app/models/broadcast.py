@@ -4,6 +4,7 @@ from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index,
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.storefront import IDENTITY_SCHEMA
 from app.models.common import CreatedMixin, IdentityMixin
 
 
@@ -19,7 +20,7 @@ class Broadcast(IdentityMixin, CreatedMixin, Base):
         ),
     )
 
-    admin_id: Mapped[int] = mapped_column(ForeignKey("admins.id"))
+    admin_id: Mapped[int] = mapped_column(ForeignKey(f"{IDENTITY_SCHEMA}.admins.id"))
     body: Mapped[str] = mapped_column(Text)
     segment: Mapped[str] = mapped_column(String(16))
     filter_value: Mapped[int | None] = mapped_column(BigInteger)

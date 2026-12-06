@@ -1,11 +1,13 @@
 import hmac
+from typing import Annotated
 
 from aiogram.types import Update
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Path, Request, Response
 from pydantic import SecretStr, ValidationError
 from starlette.requests import ClientDisconnect
 
 from app.bot.dispatcher import BotRuntime
+from app.bot.storefronts import TelegramStorefronts
 
 router = APIRouter()
 _MAX_UPDATE_BYTES = 256 * 1024
@@ -17,11 +19,36 @@ async def telegram_webhook(request: Request) -> Response:
     if runtime is None:
         return Response(status_code=404)
     secret: SecretStr = request.app.state.telegram_webhook_secret
-    tokens = request.headers.getlist("X-Telegram-Bot-Api-Secret-Token")
-    if len(tokens) != 1 or not hmac.compare_digest(
-        tokens[0].encode(), secret.get_secret_value().encode()
-    ):
+    if not _authorized(request, secret):
         return Response(status_code=403)
+    return await _deliver(request, runtime)
+
+
+@router.post("/tg/webhook/{bot_id}", include_in_schema=False)
+async def storefront_webhook(
+    request: Request, bot_id: Annotated[int, Path(gt=0, le=9_007_199_254_740_991)]
+) -> Response:
+    storefronts: TelegramStorefronts | None = request.app.state.telegram_storefronts
+    if storefronts is None or (runtime := storefronts.webhooks.get(bot_id)) is None:
+        return Response(status_code=404)
+    connection = await storefronts.registry.resolve(bot_id)
+    if connection is None or (secret := connection.settings.telegram_webhook_secret) is None:
+        return Response(status_code=404)
+    if not _authorized(request, secret):
+        return Response(status_code=403)
+    if not await storefronts.registry.enabled(bot_id):
+        return Response(status_code=404)
+    return await _deliver(request, runtime)
+
+
+def _authorized(request: Request, secret: SecretStr) -> bool:
+    tokens = request.headers.getlist("X-Telegram-Bot-Api-Secret-Token")
+    return len(tokens) == 1 and hmac.compare_digest(
+        tokens[0].encode(), secret.get_secret_value().encode()
+    )
+
+
+async def _deliver(request: Request, runtime: BotRuntime) -> Response:
     body = bytearray()
     try:
         async for chunk in request.stream():

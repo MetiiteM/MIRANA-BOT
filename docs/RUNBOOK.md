@@ -319,6 +319,31 @@ nightly or web-requested backup job. Keep the encryption key in a separate
 location. Archives over the Telegram upload limit remain available on the
 server and the topic receives a status message.
 
+## Add another sales bot
+
+1. Upgrade the installation normally. The migration registers support for
+   additional bots without moving the original bot's records.
+2. Create a separate bot in BotFather. In the main web dashboard, open
+   **Sales bots → Add bot**, enter the display name and token, and select
+   **Mirana** or **Femify**. Complete the web identity confirmation when asked.
+3. Select **Manage** beside the new bot, or use the bot selector in the header.
+   Configure its connection panels, locations, prices, payment card, and
+   Telegram topics. Each card number can be assigned to one bot.
+4. With Femify, review the bilingual copy and twelve subscription drafts.
+   Enter a price and set at least one ready sales location before publishing
+   a plan. Link Telegram administration from the selected bot's page and send
+   its separate `/admin CODE` to that bot.
+5. Return to **Main bot → Sales bots** and enable it. Disable it from the same
+   page to pause Telegram updates and jobs while retaining data. An in-progress
+   job can finish before the worker stops. If Telegram reports an unrelated
+   webhook, disconnect that webhook in its current service first.
+
+For full recovery or migration, use the encrypted terminal export, which
+includes the registry and every bot's data. Bot-level scheduled and forum backups
+contain the selected schema. Use the main bot for terminal administration and
+software updates. On a local installation start either the standalone polling
+command or web-embedded polling, and start the worker for queued operations.
+
 ## Rotate credentials and respond to incidents
 
 - For a Telegram token rotation, switch to polling with `miranabot domain clear`

@@ -1391,6 +1391,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/storefronts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Storefronts */
+        get: operations["list_storefronts_api_admin_storefronts_get"];
+        put?: never;
+        /** Add Storefront */
+        post: operations["add_storefront_api_admin_storefronts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/storefronts/{bot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set Storefront Status */
+        patch: operations["set_storefront_status_api_admin_storefronts__bot_id__patch"];
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -2770,6 +2805,43 @@ export interface components {
              * @constant
              */
             step_up: true;
+        };
+        /** StorefrontAdd */
+        StorefrontAdd: {
+            /** Label */
+            label: string;
+            /**
+             * Token
+             * Format: password
+             */
+            token: string;
+            /**
+             * Preset
+             * @default standard
+             * @enum {string}
+             */
+            preset: "standard" | "femify";
+        };
+        /** StorefrontOut */
+        StorefrontOut: {
+            /** Bot Id */
+            bot_id: number;
+            /** Label */
+            label: string;
+            /** Username */
+            username: string;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** StorefrontStatus */
+        StorefrontStatus: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** TelegramAccessOut */
         TelegramAccessOut: {
@@ -6228,6 +6300,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_AuditOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_storefronts_api_admin_storefronts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorefrontOut"][];
+                };
+            };
+        };
+    };
+    add_storefront_api_admin_storefronts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorefrontAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorefrontOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_storefront_status_api_admin_storefronts__bot_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bot_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorefrontStatus"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorefrontOut"];
                 };
             };
             /** @description Validation Error */

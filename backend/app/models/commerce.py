@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.storefront import IDENTITY_SCHEMA
 from app.models.common import CreatedMixin, IdentityMixin
 
 
@@ -159,7 +160,7 @@ class Payment(IdentityMixin, CreatedMixin, Base):
     idempotency_key: Mapped[str] = mapped_column(String(190), unique=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    decided_by: Mapped[int | None] = mapped_column(ForeignKey("admins.id"))
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey(f"{IDENTITY_SCHEMA}.admins.id"))
     decision_reason: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -196,4 +197,4 @@ class Receipt(IdentityMixin, CreatedMixin, Base):
     risk_score: Mapped[int | None]
     risk_flags: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     verdict: Mapped[str | None] = mapped_column(String(32))
-    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("admins.id"))
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey(f"{IDENTITY_SCHEMA}.admins.id"))

@@ -4,6 +4,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.storefront import IDENTITY_SCHEMA
 from app.models.common import CreatedMixin, IdentityMixin
 
 
@@ -13,7 +14,7 @@ class BotText(Base):
     key: Mapped[str] = mapped_column(String(128), primary_key=True)
     lang: Mapped[str] = mapped_column(String(12), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
-    updated_by: Mapped[int | None] = mapped_column(ForeignKey("admins.id"))
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey(f"{IDENTITY_SCHEMA}.admins.id"))
 
 
 class BotFSM(Base):

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CheckCheck, ImageOff } from "lucide-react"
 import { useState } from "react"
-import { api, path, read, type Model } from "./api/client"
+import { api, path, read, resource, type Model } from "./api/client"
 import { can, useSecure, useSession } from "./auth"
 import { date, money, num, string } from "./format"
 import { EditButton, Listing } from "./Lists"
@@ -90,7 +90,7 @@ export function Payments() {
 
 function ReceiptImage({ payment_id, receipt_id }: { payment_id: number; receipt_id: number }) {
   const [failed, setFailed] = useState(false)
-  const src = path(`/payments/${payment_id}/receipts/${receipt_id}/image`)
+  const src = resource(`/payments/${payment_id}/receipts/${receipt_id}/image`)
   return failed ? <div className="receipt-unavailable"><ImageOff size={23} /><span>تصویر در دسترس نیست.</span></div> :
     <div className="receipt-viewer">
       <img className="receipt-image" src={src} alt="تصویر رسید واریز" onError={() => setFailed(true)} />

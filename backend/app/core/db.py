@@ -14,6 +14,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings
 from app.core.errors import ConfigurationError
+from app.core.storefront import IDENTITY_SCHEMA, StorefrontScope
 
 DATABASE_ERRORS: tuple[type[Exception], ...] = (
     SQLAlchemyError,
@@ -39,19 +40,47 @@ def create_engine(settings: Settings, *, pooled: bool = True) -> AsyncEngine:
     if settings.database_url is None:
         raise ConfigurationError("Set DATABASE_URL before connecting to PostgreSQL.")
     url = make_url(settings.database_url.get_secret_value())
-    options = {"timeout": 5, "server_settings": {"timezone": "UTC"}}
+    server_settings = {"timezone": "UTC"}
+    scope = settings.storefront
+    if scope is not None:
+        server_settings["search_path"] = scope.schema
+    options = {"timeout": 5, "server_settings": server_settings}
     if pooled:
-        return create_async_engine(
-            url, pool_pre_ping=True, hide_parameters=True, connect_args=options
+        if scope is not None:
+            engine = create_async_engine(
+                url,
+                pool_size=2,
+                max_overflow=2,
+                pool_pre_ping=True,
+                hide_parameters=True,
+                connect_args=options,
+            )
+        else:
+            engine = create_async_engine(
+                url, pool_pre_ping=True, hide_parameters=True, connect_args=options
+            )
+    else:
+        engine = create_async_engine(
+            url, poolclass=NullPool, hide_parameters=True, connect_args=options
         )
-    return create_async_engine(url, poolclass=NullPool, hide_parameters=True, connect_args=options)
+    if scope is not None:
+        engine.update_execution_options(
+            schema_translate_map={IDENTITY_SCHEMA: scope.installation_schema}, storefront=scope
+        )
+    return engine
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(engine, expire_on_commit=False)
+    scope: StorefrontScope | None = engine.get_execution_options().get("storefront")
+    if scope is None:
+        engine = engine.execution_options(schema_translate_map={IDENTITY_SCHEMA: None})
+    return async_sessionmaker(engine, expire_on_commit=False, info={"storefront": scope})
 
 
 async def lock_key(session: AsyncSession, namespace: str, key: str) -> None:
+    scope: StorefrontScope | None = session.info.get("storefront")
+    if scope and namespace not in {"storefronts", "payment-card-owner", "external-service-owner"}:
+        namespace = f"{scope.schema}:{namespace}"
     await session.execute(
         select(func.pg_advisory_xact_lock(func.hashtextextended(f"{namespace}:{key}", 0)))
     )

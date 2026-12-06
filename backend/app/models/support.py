@@ -4,6 +4,7 @@ from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Tex
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.storefront import IDENTITY_SCHEMA
 from app.models.common import CreatedMixin, IdentityMixin
 
 
@@ -21,6 +22,6 @@ class TicketMessage(IdentityMixin, CreatedMixin, Base):
     __table_args__ = (Index("ix_ticket_messages_thread", "ticket_id", "id"),)
 
     ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"))
-    admin_id: Mapped[int | None] = mapped_column(ForeignKey("admins.id"))
+    admin_id: Mapped[int | None] = mapped_column(ForeignKey(f"{IDENTITY_SCHEMA}.admins.id"))
     body: Mapped[str] = mapped_column(Text)
     request_key: Mapped[str] = mapped_column(String(128), unique=True)

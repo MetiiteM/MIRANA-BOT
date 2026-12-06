@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import main
 from app.core.config import Settings
@@ -38,6 +39,7 @@ async def test_readiness_uses_and_disposes_lifespan_engine(
     engine = SimpleNamespace(dispose=AsyncMock())
     probe = AsyncMock(return_value=db_ready)
     monkeypatch.setattr(main, "create_engine", lambda settings: engine)
+    monkeypatch.setattr(main, "create_session_factory", lambda _: async_sessionmaker())
     monkeypatch.setattr(main, "database_is_ready", probe)
     app = main.create_app(Settings())
     async with (
@@ -61,6 +63,7 @@ async def test_embedded_polling_respects_release_pause_and_web_lifespan(
         pause_file.touch()
     engine = SimpleNamespace(dispose=AsyncMock())
     monkeypatch.setattr(main, "create_engine", lambda settings: engine)
+    monkeypatch.setattr(main, "create_session_factory", lambda _: async_sessionmaker())
     monkeypatch.setattr(main, "database_is_ready", AsyncMock(return_value=True))
     started = asyncio.Event()
     stopped = asyncio.Event()

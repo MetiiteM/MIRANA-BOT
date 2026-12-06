@@ -9,6 +9,7 @@ from fastapi import Depends, HTTPException, Request, Security
 from fastapi.security import APIKeyCookie
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.admin.storefront_scope import scope_connection
 from app.core.config import Settings
 from app.core.errors import AuthorizationError, ConfigurationError
 from app.core.security import SecretBox
@@ -72,6 +73,9 @@ def requirements(request: Request) -> AdminRequest:
 
 async def session(request: Request) -> AsyncIterator[AsyncSession]:
     make: async_sessionmaker[AsyncSession] | None = request.app.state.admin_sessions
+    scoped = await scope_connection(request)
+    if scoped is not None:
+        make = scoped.sessions
     if make is None:
         raise HTTPException(503, "Database is unavailable.")
     async with make.begin() as unit:
@@ -99,6 +103,8 @@ async def signed_in(request: Request, db: DB, client: Client, cookie: Cookie) ->
         )
     except AuthorizationError as error:
         raise auth_error(error) from None
+    if db.info.get("storefront") is not None and result.role_key != "owner":
+        raise HTTPException(403, "The installation owner manages this storefront.")
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         sent = request.headers.get("x-csrf-token", "")
         if (

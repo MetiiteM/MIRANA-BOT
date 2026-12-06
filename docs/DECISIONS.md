@@ -414,3 +414,23 @@ operator-assigned prices, destinations, or edited copy.
 - Encrypt the PostgreSQL custom-format stream with authenticated encryption.
   Validate it into a private temporary directory before calling pg_restore.
   Archive retention and live receipt image retention are independent.
+
+## Additional sales bots
+
+- Keep the original PostgreSQL schema as the installation and primary bot.
+  Give each additional bot one schema, derived from its verified numeric
+  Telegram ID. Use a single-schema PostgreSQL search path and qualify shared
+  administrator identity explicitly. This lets existing catalog, commerce,
+  support and job services keep their normal transaction boundaries.
+- Create and migrate a new schema in the transaction that registers the bot
+  and seeds its defaults. During installation upgrades, migrate disabled
+  schemas too. Bind foreign keys for local business and Telegram records to
+  the shared identity. Decline destructive downgrade while stores are registered.
+- Run additional bot transports and job consumers inside the existing web
+  and worker services. A scoped worker uses its own dispatcher identity, DB
+  sessions, notification sender and backup folder. Full host exports still
+  include every bot, and bot-level archives contain only the chosen schema.
+- Scope the signed-in web routes, event stream and receipt images to the
+  URL-selected bot. The owner switches bots with a full page load so cached
+  records and event cursors cannot follow the switch. Only the installation
+  owner has web and Telegram administrative access to additional bots.

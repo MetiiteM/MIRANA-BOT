@@ -1,6 +1,6 @@
 from asyncio import Task
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from uuid import uuid4
 
 import uvicorn
@@ -16,11 +16,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.api.admin.deps import PREFIX
 from app.api.admin.router import router as admin_router
 from app.api.admin.security import AdminHeaders
+from app.api.admin.storefront_scope import StorefrontRoutes
 from app.api.telegram import router as telegram_router
 from app.api.web_assets import DEFAULT_DIST
 from app.api.web_assets import router as web_router
 from app.bot.dispatcher import BotRuntime, build_bot
 from app.bot.polling import embedded_polling
+from app.bot.storefronts import TelegramStorefronts
 from app.core.config import Settings
 from app.core.db import create_engine, create_session_factory, database_is_ready
 from app.core.errors import (
@@ -31,6 +33,7 @@ from app.core.errors import (
     NotFound,
 )
 from app.core.logging import configure_logging, correlation_id
+from app.core.storefront_runtime import Storefronts
 
 
 class CorrelationMiddleware:
@@ -64,35 +67,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_engine(runtime) if runtime.database_url else None
         app.state.settings = runtime
         app.state.web_dist = runtime.web_dist_dir or DEFAULT_DIST
-        app.state.admin_sessions = create_session_factory(engine) if engine is not None else None
+        sessions = create_session_factory(engine) if engine is not None else None
+        app.state.admin_sessions = sessions
         app.state.engine = engine
         app.state.bot_runtime = None
         app.state.polling_task = None
+        storefronts = Storefronts(runtime, sessions) if sessions is not None else None
+        app.state.storefronts = storefronts
+        app.state.telegram_storefronts = None
         try:
-            if runtime.telegram_mode == "webhook":
-                if engine is None or runtime.telegram_webhook_secret is None:
-                    raise ConfigurationError(
-                        "Webhook mode requires DATABASE_URL and TELEGRAM_WEBHOOK_SECRET."
-                    )
-                bot: BotRuntime = build_bot(runtime, create_session_factory(engine))
-                app.state.bot_runtime = bot
-                app.state.telegram_webhook_secret = runtime.telegram_webhook_secret
-                async with bot.bot.session:
+            async with AsyncExitStack() as stack:
+                if runtime.telegram_mode == "webhook":
+                    if sessions is None or runtime.telegram_webhook_secret is None:
+                        raise ConfigurationError(
+                            "Webhook mode requires DATABASE_URL and TELEGRAM_WEBHOOK_SECRET."
+                        )
+                    bot: BotRuntime = build_bot(runtime, sessions)
+                    app.state.bot_runtime = bot
+                    app.state.telegram_webhook_secret = runtime.telegram_webhook_secret
+                    await stack.enter_async_context(bot.bot.session)
                     await bot.dispatcher.emit_startup(bot=bot.bot)
-                    try:
-                        yield
-                    finally:
-                        await bot.dispatcher.emit_shutdown(bot=bot.bot)
-            elif runtime.telegram_polling_in_web:
-                if engine is None:
-                    raise ConfigurationError("Embedded polling requires DATABASE_URL.")
-                polling_bot = build_bot(runtime, create_session_factory(engine))
-                async with embedded_polling(polling_bot) as task:
-                    app.state.polling_task = task
-                    yield
-            else:
+                    stack.push_async_callback(bot.dispatcher.emit_shutdown, bot=bot.bot)
+                elif runtime.telegram_polling_in_web:
+                    if sessions is None:
+                        raise ConfigurationError("Embedded polling requires DATABASE_URL.")
+                    polling_bot = build_bot(runtime, sessions)
+                    app.state.polling_task = await stack.enter_async_context(
+                        embedded_polling(polling_bot)
+                    )
+                if (
+                    storefronts is not None
+                    and runtime.app_encryption_key is not None
+                    and (runtime.telegram_mode == "webhook" or runtime.telegram_polling_in_web)
+                ):
+                    telegram = TelegramStorefronts(storefronts)
+                    app.state.telegram_storefronts = telegram
+                    await stack.enter_async_context(telegram.running())
                 yield
         finally:
+            if storefronts is not None:
+                await storefronts.close()
             if engine is not None:
                 await engine.dispose()
 
@@ -101,6 +115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(CorrelationMiddleware)
     app.add_middleware(AdminHeaders)
+    app.add_middleware(StorefrontRoutes)
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(web_router)

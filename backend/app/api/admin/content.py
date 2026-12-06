@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.admin.deps import DB, require, signed_in
 from app.api.admin.query import PathId, Slice, page
+from app.api.admin.storefront_scope import current_settings
 from app.jobs import queue
 from app.models import BotText, MenuLabel, MenuNode
 from app.schemas import admin as schema
@@ -40,7 +41,7 @@ async def set_setting(
 async def test_telegram_topic(
     request: Request, topic: defaults.TopicKind, db: DB, ctx: SettingsWrite
 ) -> None:
-    if request.app.state.settings.telegram_bot_token is None:
+    if current_settings(request).telegram_bot_token is None:
         raise HTTPException(503, "topic_bot_not_configured")
     now = await queue.database_now(db)
     slot = int(now.timestamp()) // 60

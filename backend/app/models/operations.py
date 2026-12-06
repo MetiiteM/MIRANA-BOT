@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.storefront import IDENTITY_SCHEMA
 from app.models.common import CreatedMixin, IdentityMixin
 
 
@@ -50,7 +51,7 @@ class Setting(Base):
     value_json: Mapped[JsonValue] = mapped_column(JSONB, nullable=False)
     type: Mapped[str] = mapped_column(String(32))
     revision: Mapped[UUID]
-    updated_by: Mapped[int | None] = mapped_column(ForeignKey("admins.id"))
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey(f"{IDENTITY_SCHEMA}.admins.id"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

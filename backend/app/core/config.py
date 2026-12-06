@@ -4,15 +4,19 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
-from pydantic import Field, HttpUrl, IPvAnyNetwork, SecretStr, field_validator
+from pydantic import Field, HttpUrl, IPvAnyNetwork, PrivateAttr, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
+
+from app.core.storefront import StorefrontScope
 
 TOKEN_PATTERN = re.compile(r"[0-9]{5,16}:[A-Za-z0-9_-]{25,}")
 
 
 class Settings(BaseSettings):
+    _storefront: StorefrontScope | None = PrivateAttr(default=None)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -40,6 +44,19 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     postgres_bin_dir: Path | None = None
     tesseract_path: Path | None = None
+
+    @property
+    def storefront(self) -> StorefrontScope | None:
+        return self._storefront
+
+    def for_storefront(
+        self, scope: StorefrontScope, token: SecretStr, webhook_secret: SecretStr
+    ) -> "Settings":
+        scoped = self.model_copy(
+            update={"telegram_bot_token": token, "telegram_webhook_secret": webhook_secret}
+        )
+        scoped._storefront = scope
+        return scoped
 
     @property
     def allows_local_owner_password(self) -> bool:

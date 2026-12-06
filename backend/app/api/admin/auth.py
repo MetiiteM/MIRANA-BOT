@@ -17,8 +17,8 @@ from app.api.admin.deps import (
     requirements,
     signed_in,
 )
+from app.api.admin.storefront_scope import current_settings
 from app.core.admin_credentials import totp_qr_rows
-from app.core.config import Settings
 from app.core.errors import AuthorizationError, InvalidOperation
 from app.jobs import queue
 from app.models import Admin, AdminPasskey, AdminSession
@@ -210,8 +210,7 @@ class TelegramGrantOut(BaseModel):
 
 
 def _telegram_bot(request: Request) -> int | None:
-    settings: Settings = request.app.state.settings
-    return telegram_admin.configured_bot(settings)
+    return telegram_admin.configured_bot(current_settings(request))
 
 
 @private.get("/telegram")

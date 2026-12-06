@@ -3,6 +3,15 @@ import type { components, paths } from "./schema"
 
 export type Model<K extends keyof components["schemas"]> = components["schemas"][K]
 export type Session = Model<"SessionOut">
+export const endpoint = "/api/admin"
+const fromUrl = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("bot")
+export const selectedBot = fromUrl && /^[1-9][0-9]{4,15}$/.test(fromUrl) ? fromUrl : null
+export const invalidBotSelection = fromUrl !== null && selectedBot === null
+
+export function resource(name: string) {
+  return selectedBot ? `${endpoint}/bots/${selectedBot}${name}` : `${endpoint}${name}`
+}
+
 export const api = createClient<paths>({ credentials: "same-origin" })
 let csrf: string | undefined
 
@@ -11,12 +20,26 @@ export function rememberSession(session: Session | null) {
 }
 
 api.use({
-  onRequest({ request }) {
+  async onRequest({ request }) {
     if (csrf && !["GET", "HEAD"].includes(request.method)) request.headers.set("X-CSRF-Token", csrf)
+    const url = new URL(request.url)
+    const route = url.pathname.slice(endpoint.length)
+    if (selectedBot && !route.startsWith("/storefronts") && !route.startsWith("/auth/login/")) {
+      url.pathname = resource(route)
+      return new Request(url, {
+        method: request.method, headers: request.headers, signal: request.signal,
+        credentials: request.credentials, body: request.body ? await request.arrayBuffer() : undefined,
+      })
+    }
   },
 })
 
 const requestErrors: ReadonlyMap<string, string> = new Map([
+  ["storefront_bad_token", "توکن یک ربات تلگرام دیگر را وارد کنید."],
+  ["storefront_token_unverified", "تلگرام توکن ربات را تأیید نکرد. توکن و اتصال را بررسی کنید."],
+  ["storefront_duplicate", "این ربات قبلاً اضافه شده است."],
+  ["storefront_webhook_conflict", "این ربات هنوز وب‌هوک سرویس دیگری دارد. ابتدا اتصال قبلی را در همان سرویس قطع کنید."],
+  ["storefront_webhook_origin", "ابتدا آدرس HTTPS پنل را برای دریافت وب‌هوک تنظیم کنید."],
   ["topic_not_configured", "برای این گزارش شناسهٔ گروه و تاپیک را ذخیره کنید."],
   ["topic_bot_not_configured", "ربات تلگرام روی سرور تنظیم نشده است."],
   ["catalog_destination_required", "برای فعال‌کردن پلن، دست‌کم یک مقصد آمادهٔ فروش لازم است."],
@@ -65,7 +88,6 @@ export async function read<T>(result: Promise<{ data?: T; error?: unknown; respo
   return data as NonNullable<T>
 }
 
-export const endpoint = "/api/admin"
 export function path<T extends string>(name: T): `/api/admin${T}` {
   return `${endpoint}${name}`
 }

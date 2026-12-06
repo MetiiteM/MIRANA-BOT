@@ -502,6 +502,33 @@ The host must enable Telegram updates before it accepts these requests.
 The forum shortcut opens the private chat. Reports and notifications still
 use their configured topics.
 
+### Additional Telegram sales bots
+
+An installation has one owner account and retains its original bot. The owner
+can register up to eight additional Telegram bots from **Sales bots** in the
+main web panel. Creation and activation require web step-up. Mirana verifies
+the Telegram identity, encrypts the token and webhook secret, and starts each
+bot disabled. The selector opens the dashboard for the chosen bot. Installation
+roles and administrator accounts are managed from the main dashboard.
+
+Each bot has its own settings, catalog, locations, VPN panel configuration,
+texts, customer records, wallet, payments, receipts, support tickets, Telegram
+grants, forum destinations, and jobs. The same Telegram account can use two
+bots independently. An external subscription can be linked to only one bot
+in the installation. A card number belongs to one bot to prevent two shops
+from allocating the same bank-transfer amount against that card.
+
+The bot mode follows the installation. The original webhook URL is unchanged.
+Additional webhooks use `/tg/webhook/{bot_id}` and a separate secret. Only the
+webhook Mirana registered for that bot may be replaced or removed automatically.
+Disabling a bot pauses processing and retains its settings, records, and queue.
+Use full installation exports for migration and recovery. Backups delivered
+to Telegram expose only the selected bot's encrypted data.
+
+The Femify preset seeds the original bilingual copy and the four draft sizes in
+each of Softie, Cutie Plus, and Princess. Drafts are disabled, cost zero, and
+have no destination. The owner sets prices and assigns destinations before sale.
+
 ## 17. Settings catalog (DB-editable)
 Payment window minutes · unique-amount tail range · auto-approve mode/thresholds/limits · risk rule weights · trial plan rules · warning thresholds (days/GB) · force-join channels · support contacts · maintenance mode · referral rewards · broadcast limits · receipt retention days · allowed admin IPs · default language · currency display.
 

@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client"
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
 import "@fontsource-variable/vazirmatn"
 import { Backups, Broadcasts, OperationsCenter, Tickets } from "./AdminOperations"
-import { api, ApiError, currentSession, path, read, rememberSession, type Session } from "./api/client"
+import { api, ApiError, currentSession, invalidBotSelection, path, read, rememberSession, resource, selectedBot, type Session } from "./api/client"
 import { Brand, can, LoginPage, SecureProvider, sessionKey, SessionProvider } from "./auth"
 import { BotBuilder } from "./BotBuilder"
 import { Cards, Locations, Panels, Plans } from "./Catalog"
@@ -15,6 +15,7 @@ import { Dashboard, Orders, Services, Users } from "./Operations"
 import { Payments } from "./Payments"
 import { Preferences, usePreferences, useWording, type InterfaceLanguage, type InterfaceTheme } from "./preferences"
 import { Admins, Roles, Security, TelegramManagement } from "./Security"
+import { BotSelector, openBot, Storefronts } from "./Storefronts"
 import { Audit, Jobs, Settings } from "./System"
 import { Button, Dialog, ErrorNote, Loading, PageHeader } from "./ui"
 import "./style.css"
@@ -37,8 +38,9 @@ const queryClient = new QueryClient({
   } },
 })
 
-interface Destination { href: string; title: string; permissions: string[]; icon: LucideIcon; View: ComponentType; operatorOnly?: boolean; excludeOperator?: boolean }
+interface Destination { href: string; title: string; permissions: string[]; icon: LucideIcon; View: ComponentType; operatorOnly?: boolean; excludeOperator?: boolean; ownerOnly?: boolean; installation?: boolean }
 const available = (link: Destination, session: Session) =>
+  (!link.ownerOnly || session.role === "owner") && (!link.installation || !selectedBot) &&
   (!link.operatorOnly || session.role === "operator") && (!link.excludeOperator || session.role !== "operator") && (!link.permissions.length || can(session, ...link.permissions))
 const groups: { title: string; links: Destination[] }[] = [
   { title: "عملیات", links: [
@@ -50,6 +52,7 @@ const groups: { title: string; links: Destination[] }[] = [
     { href: "/tickets", title: "تیکت‌های پشتیبانی", permissions: ["support.write"], icon: LifeBuoy, View: Tickets },
   ] },
   { title: "مدیریت ربات", links: [
+    { href: "/storefronts", title: "ربات‌های فروش", permissions: [], icon: Server, View: Storefronts, ownerOnly: true, installation: true },
     { href: "/plans", title: "پلن‌ها", permissions: ["catalog.read", "catalog.write"], icon: Package, View: Plans },
     { href: "/locations", title: "موقعیت‌ها", permissions: ["catalog.read", "catalog.write"], icon: MapPin, View: Locations },
     { href: "/panels", title: "پنل‌های اتصال", permissions: ["panels.read", "panels.write"], icon: Server, View: Panels },
@@ -66,9 +69,9 @@ const groups: { title: string; links: Destination[] }[] = [
     { href: "/backups", title: "نسخه‌های پشتیبان", permissions: ["backups.read"], icon: HardDrive, View: Backups },
     { href: "/jobs", title: "صف کارها", permissions: ["jobs.read"], icon: Activity, View: Jobs },
     { href: "/audit", title: "گزارش تغییرات", permissions: ["audit.read"], icon: CircleDollarSign, View: Audit },
-    { href: "/admins", title: "مدیران", permissions: ["admins.read"], icon: UserCog, View: Admins },
-    { href: "/operators", title: "اپراتورها", permissions: ["admins.read"], icon: UserCog, View: Operators },
-    { href: "/roles", title: "نقش‌ها و دسترسی‌ها", permissions: ["roles.read"], icon: ShieldCheck, View: Roles },
+    { href: "/admins", title: "مدیران", permissions: ["admins.read"], icon: UserCog, View: Admins, installation: true },
+    { href: "/operators", title: "اپراتورها", permissions: ["admins.read"], icon: UserCog, View: Operators, installation: true },
+    { href: "/roles", title: "نقش‌ها و دسترسی‌ها", permissions: ["roles.read"], icon: ShieldCheck, View: Roles, installation: true },
     { href: "/security", title: "امنیت حساب", permissions: [], icon: ShieldCheck, View: Security },
   ] },
 ]
@@ -80,7 +83,7 @@ const englishDestinations: Record<string, string> = {
   "/cards": "Bank cards", "/broadcasts": "Broadcasts", "/marketing": "Marketing and discounts",
   "/operator": "My customers", "/operations": "Operations status", "/backups": "Backups", "/jobs": "Jobs",
   "/audit": "Audit log", "/admins": "Administrators", "/operators": "Operators",
-  "/roles": "Roles and permissions", "/security": "Account settings",
+  "/roles": "Roles and permissions", "/security": "Account settings", "/storefronts": "Sales bots",
 }
 const englishGroups = ["Operations", "Bot management", "System"]
 
@@ -116,7 +119,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
   const watchEvents = can(session, "payments.review", "jobs.read")
   useEffect(() => {
     if (!watchEvents) return
-    const stream = new EventSource(path("/events"))
+    const stream = new EventSource(resource("/events"))
     stream.addEventListener("receipt", () => {
       void queryClient.invalidateQueries({ queryKey: ["payments"] })
       void queryClient.invalidateQueries({ queryKey: ["dashboard"] })
@@ -150,6 +153,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
             <span>{current ? word(current.title, englishDestinations[current.href]) : word("پنل مدیریت میر‌انا", "Mirana administration")}</span>
           </div>
           <div className="topbar-actions">
+            {session.role === "owner" && <BotSelector />}
             <div className="account"><span>{session.username.slice(0, 2).toUpperCase()}</span><div><bdi>{session.username}</bdi><small>{label(session.role)}</small></div></div>
             <ThemeButton dark={dark} toggle={toggle} />
             <Button title={word("خروج از حساب", "Sign out")} aria-label={word("خروج از حساب", "Sign out")} size="icon" variant="secondary" disabled={loggingOut} onClick={() => void logout()}><LogOut size={18} /></Button>
@@ -158,7 +162,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
         <main className="workspace-content" id="main-content">
           <ErrorNote error={logoutError} />
           <Routes>
-            {visible.map(({ href, View }) => <Route key={href} path={href} element={language === "en" && !["/security", "/settings", "/telegram"].includes(href)
+            {visible.map(({ href, View }) => <Route key={href} path={href} element={language === "en" && !["/security", "/settings", "/telegram", "/storefronts"].includes(href)
               ? <div className="page-content" lang="fa" dir="rtl"><View /></div> : <View />} />)}
             {!visible.some(link => link.href === "/") && <Route path="/" element={<Navigate to={visible[0]?.href ?? "/security"} replace />} />}
             <Route path="*" element={<PageHeader title="صفحه در دسترس نیست" description="از منوی پنل یکی از صفحه‌های مجاز را انتخاب کنید." />} />
@@ -197,12 +201,18 @@ function App() {
     changeTheme(value)
   }
   function toggle() { setTheme(dark ? "light" : "dark") }
-  const session = useQuery({ queryKey: sessionKey, queryFn: ({ signal }) => currentSession(signal) })
+  const session = useQuery({ queryKey: sessionKey, queryFn: ({ signal }) => currentSession(signal), enabled: !invalidBotSelection })
   useEffect(() => {
     if (session.data === null) queryClient.removeQueries({ predicate: query => query.queryKey[0] !== "session" })
   }, [session.data])
+  if (invalidBotSelection) return <main className="boot">
+    <ErrorNote error={new Error(language === "en" ? "Invalid bot selection." : "شناسهٔ ربات نامعتبر است.")} />
+    <Button variant="secondary" onClick={() => openBot()}>{language === "en" ? "Main bot" : "ربات اصلی"}</Button>
+  </main>
   if (session.isPending) return <main className="boot"><Loading /></main>
-  if (session.isError && !session.data) return <main className="boot"><ErrorNote error={session.error} /><Button onClick={() => void session.refetch()}>تلاش دوباره</Button></main>
+  if (session.isError && !session.data) return <main className="boot"><ErrorNote error={session.error} />
+    {selectedBot && <Button variant="secondary" onClick={() => openBot()}>{language === "en" ? "Main bot" : "ربات اصلی"}</Button>}
+    <Button onClick={() => void session.refetch()}>تلاش دوباره</Button></main>
   return <Preferences.Provider value={{ language, theme, setLanguage, setTheme }}>
     {session.data ? <Workspace session={session.data} dark={dark} toggle={toggle} /> :
       <><div className="public-theme"><ThemeButton dark={dark} toggle={toggle} /></div><LoginPage /></>}

@@ -1,0 +1,366 @@
+import asyncio
+from datetime import timedelta
+from pathlib import Path
+from secrets import randbelow, token_urlsafe
+from typing import Any
+
+import pytest
+from aiogram import Bot
+from aiogram.methods import DeleteWebhook, GetMe, GetWebhookInfo, SetWebhook
+from aiogram.methods.base import TelegramMethod
+from aiogram.types import User as TelegramUser
+from aiogram.types import WebhookInfo
+from alembic import command
+from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+from sqlalchemy import func, select, text
+from sqlalchemy.engine import Connection
+from sqlalchemy.schema import DropSchema
+
+from app import main
+from app.api.admin import storefronts as storefront_api
+from app.bot import storefronts as storefront_bots
+from app.bot.dispatcher import build_bot
+from app.core.db import create_engine
+from app.core.storefront import StorefrontScope
+from app.core.storefront_runtime import Storefronts
+from app.jobs import queue
+from app.models import Admin, AdminSession, BotText, Job, Plan, PlanLocation, Role, Ticket, User
+from app.services import admin_auth, audit, defaults, ledger, storefronts, support
+from app.services.seed import seed
+from tests.integration.test_bot_runtime import (
+    Sessions,
+    StubTelegram,
+    command_payload,
+    feed,
+    settings,
+)
+from tests.integration.test_payments import card_number
+
+pytestmark = pytest.mark.asyncio
+ROOT = Path(__file__).resolve().parents[3]
+
+
+async def test_existing_installation_and_femify_storefront(sessions: Sessions) -> None:
+    bot_id = 10_100_000_000 + randbelow(800_000_000)
+    config = settings(database_url=sessions.kw["bind"].url.render_as_string(hide_password=False))
+    registry = Storefronts(config, sessions)
+    token = SecretStr(f"{bot_id}:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef")
+    schema = StorefrontScope(bot_id, "unused").schema
+    backup_engine = create_engine(config, pooled=False)
+
+    def migrate(
+        connection: Connection, *, existing: bool = False, installation: bool = False
+    ) -> None:
+        alembic = Config(
+            str(ROOT / "alembic.ini"),
+            attributes={"connection": connection, "upgrade_installation": installation},
+        )
+        if existing:
+            command.downgrade(alembic, "0017_owner_telegram_grant")
+        else:
+            command.upgrade(alembic, "head")
+
+    try:
+        async with sessions.begin() as db:
+            connection = await db.connection()
+            await connection.run_sync(migrate, existing=True)
+            await seed(db)
+            owner_role = (await db.scalars(select(Role).where(Role.key == "owner"))).one()
+            owner = Admin(username="local-owner", password_hash="fixture", role_id=owner_role.id)
+            db.add(owner)
+            (await db.get_one(BotText, ("welcome", "fa"))).value = "متن ربات اصلی"
+            await db.flush()
+            owner_id = owner.id
+            await connection.run_sync(migrate)
+
+        async with sessions.begin() as db:
+            created = await storefronts.create(
+                db,
+                config,
+                actor=audit.Actor("admin", owner_id),
+                token=token,
+                username="femify_fixture_bot",
+                label="Femify",
+                preset="femify",
+            )
+            assert not created.enabled and token.get_secret_value() not in created.token_enc
+
+        assert not await registry.enabled(bot_id)
+        scope = await registry.resolve(bot_id)
+        assert scope is not None
+        assert scope.settings.telegram_bot_token == token
+        assert scope.settings.telegram_webhook_secret != config.telegram_webhook_secret
+        async with scope.sessions.begin() as db:
+            connection = await db.connection()
+            await connection.run_sync(migrate, existing=True)
+        async with sessions.begin() as db:
+            connection = await db.connection()
+            await connection.run_sync(migrate, installation=True)
+        async with scope.sessions.begin() as db:
+            assert (
+                await db.scalar(text("SELECT version_num FROM alembic_version"))
+                == "0018_storefronts"
+            )
+            assert (await db.get_one(Admin, owner_id)).username == "local-owner"
+            rows = list(await db.scalars(select(Plan)))
+            assert sorted((plan.duration_days, plan.traffic_bytes // 1024**3) for plan in rows) == [
+                (7, 1),
+                (7, 2),
+                (7, 5),
+                (7, 10),
+                (30, 5),
+                (30, 10),
+                (30, 25),
+                (30, 50),
+                (45, 50),
+                (45, 100),
+                (45, 150),
+                (45, 200),
+            ]
+            assert all(not plan.enabled and not plan.price for plan in rows)
+            assert await db.scalar(select(func.count()).select_from(PlanLocation)) == 0
+            assert "فمیفای" in (await db.get_one(BotText, ("welcome", "fa"))).value
+            await queue.enqueue(db, "test.storefront", {"bot": "femify"}, dedupe_key="isolation")
+
+        async with sessions.begin() as db:
+            assert (await db.get_one(BotText, ("welcome", "fa"))).value == "متن ربات اصلی"
+            assert await db.scalar(select(func.count()).select_from(Plan)) == 0
+            assert await db.scalar(select(func.count()).select_from(Job)) == 0
+            await storefronts.configure(db, bot_id, actor=audit.SYSTEM, enabled=True)
+
+        assert await registry.enabled_ids() == {bot_id}
+        stub_main, stub_extra = StubTelegram(), StubTelegram()
+        primary = build_bot(config, sessions, session=stub_main)
+        extra = build_bot(scope.settings, scope.sessions, session=stub_extra)
+        await feed(primary, command_payload(10))
+        await feed(extra, command_payload(10))
+        assert any("متن ربات اصلی" in str(message.text) for message in stub_main.screens)
+        assert any("فمیفای" in str(message.text) for message in stub_extra.screens)
+        async with sessions.begin() as main_db, scope.sessions.begin() as other_db:
+            primary_user = (await main_db.scalars(select(User))).one()
+            extra_user = (await other_db.scalars(select(User))).one()
+            assert primary_user.telegram_id == extra_user.telegram_id
+            extra_user.name = "changed in Femify"
+            for database, account, amount in (
+                (main_db, primary_user, 500_000),
+                (other_db, extra_user, 1_000_000),
+            ):
+                await ledger.credit(
+                    database, account.id, amount, reason="fixture", idempotency_key="same-payment"
+                )
+            await support.post(
+                other_db,
+                body="Femify support fixture",
+                request_key="local-ticket",
+                actor=audit.Actor("user", extra_user.id),
+            )
+            await storefronts.configure(main_db, bot_id, actor=audit.SYSTEM, enabled=False)
+
+        assert not await registry.enabled_ids()
+        async with sessions.begin() as db:
+            main_user = (await db.scalars(select(User))).one()
+            assert main_user.name != "changed in Femify"
+            assert await ledger.balance(db, main_user.id) == 500_000
+            assert await db.scalar(select(func.count()).select_from(Ticket)) == 0
+            default = await db.get_one(BotText, ("welcome", "fa"))
+            assert default.value != defaults.TEXTS["welcome"]["fa"]
+            await storefronts.configure(db, bot_id, actor=audit.SYSTEM, enabled=True)
+        assert await registry.enabled_ids() == {bot_id}
+        async with scope.sessions() as db:
+            user = (await db.scalars(select(User))).one()
+            assert user.name == "changed in Femify"
+            assert await ledger.balance(db, user.id) == 1_000_000
+            assert await db.scalar(select(func.count()).select_from(Ticket)) == 1
+            assert (
+                await db.scalars(select(Job).where(Job.type == "test.storefront"))
+            ).one().payload == {"bot": "femify"}
+    finally:
+        await registry.close()
+        async with backup_engine.begin() as connection:
+            await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+        await backup_engine.dispose()
+
+
+class MockBotAPI(StubTelegram):
+    def __init__(self) -> None:
+        super().__init__()
+        self.webhook = ""
+        self.live = asyncio.Event()
+
+    async def make_request(
+        self, bot: Bot, method: TelegramMethod[Any], timeout: int | None = None
+    ) -> Any:
+        if isinstance(method, GetMe):
+            return TelegramUser(
+                id=bot.id, is_bot=True, first_name="Test bot", username=f"fixture_{bot.id}_bot"
+            )
+        if isinstance(method, GetWebhookInfo):
+            return WebhookInfo(
+                url=self.webhook, has_custom_certificate=False, pending_update_count=0
+            )
+        if isinstance(method, SetWebhook):
+            self.webhook = method.url
+            self.live.set()
+            return True
+        if isinstance(method, DeleteWebhook):
+            self.webhook = ""
+            self.live.clear()
+            return True
+        return await super().make_request(bot, method, timeout)
+
+
+async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot_id = 10_900_000_000 + randbelow(800_000_000)
+    origin = "https://mirana.example.test"
+    root_engine = sessions.kw["bind"]
+    config = settings(
+        database_url=root_engine.url.render_as_string(hide_password=False),
+        admin_origin=origin,
+        telegram_mode="webhook",
+        telegram_webhook_secret="primary-test",
+    )
+    extra_token = f"{bot_id}:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"
+    main_api, extra_api = MockBotAPI(), MockBotAPI()
+    monkeypatch.setattr(main, "create_engine", lambda _: root_engine)
+    monkeypatch.setattr(main, "build_bot", lambda cfg, db: build_bot(cfg, db, session=main_api))
+    monkeypatch.setattr(
+        storefront_bots, "build_bot", lambda cfg, db: build_bot(cfg, db, session=extra_api)
+    )
+    monkeypatch.setattr(storefront_api, "make_session", lambda _: extra_api)
+
+    async with sessions.begin() as db:
+        await seed(db)
+        now = await queue.database_now(db)
+        cookies = {}
+        for key in ("owner", "operator"):
+            role_id = await db.scalar(select(Role.id).where(Role.key == key))
+            assert role_id is not None
+            admin = Admin(
+                username=key, password_hash="fixture", role_id=role_id, totp_secret_enc="test"
+            )
+            if key == "owner":
+                admin.telegram_id = 75001
+            db.add(admin)
+            await db.flush()
+            raw = token_urlsafe(32)
+            cookies[key] = raw
+            db.add(
+                AdminSession(
+                    token_hash=admin_auth.digest(raw),
+                    admin_id=admin.id,
+                    security_version=1,
+                    expires_at=now + timedelta(hours=1),
+                    last_seen_at=now,
+                    request_window_at=now,
+                    elevated_until=now + timedelta(minutes=5),
+                )
+            )
+            if key == "owner":
+                raw = token_urlsafe(32)
+                cookies["owner-extra"] = raw
+                db.add(
+                    AdminSession(
+                        token_hash=admin_auth.digest(raw),
+                        admin_id=admin.id,
+                        security_version=1,
+                        expires_at=now + timedelta(hours=1),
+                        last_seen_at=now,
+                        request_window_at=now,
+                        elevated_until=now + timedelta(minutes=5),
+                    )
+                )
+
+    app = main.create_app(config)
+    cleanup = create_engine(config, pooled=False)
+    schema = StorefrontScope(bot_id, "unused").schema
+    try:
+        async with (
+            app.router.lifespan_context(app),
+            AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url=origin,
+                headers={"Origin": origin},
+            ) as client,
+        ):
+            client.cookies.set(admin_auth.COOKIE, cookies["owner"])
+            csrf = {"X-CSRF-Token": admin_auth.csrf_token(cookies["owner"])}
+            body = {"label": "Femify", "token": extra_token, "preset": "femify"}
+            path = f"/api/admin/bots/{bot_id}"
+            create = await client.post("/api/admin/storefronts", json=body, headers=csrf)
+            assert create.status_code == 201, create.json()
+            assert create.json()["enabled"] is False and extra_token not in create.text
+            assert (await client.get(path + "/auth/session")).status_code == 200
+            assert (await client.get(path + "/plans")).json()["total"] == 12
+            assert (await client.get("/api/admin/plans")).json()["total"] == 0
+            grant = await client.post(path + "/auth/telegram", headers=csrf)
+            assert grant.status_code == 200
+            assert (await client.get(path + "/auth/telegram")).json()["pending_until"]
+            primary_grant = await client.get("/api/admin/auth/telegram")
+            assert primary_grant.status_code == 200 and not primary_grant.json()["pending_until"]
+
+            card = {
+                "number": card_number(7).get_secret_value(),
+                "label": "Fixture",
+                "holder": "Fixture",
+                "bank": "Fixture",
+            }
+            async with AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url=origin,
+                headers={"Origin": origin},
+            ) as extra_client:
+                extra_client.cookies.set(admin_auth.COOKIE, cookies["owner-extra"])
+                extra_csrf = {"X-CSRF-Token": admin_auth.csrf_token(cookies["owner-extra"])}
+                attempts = await asyncio.gather(
+                    client.post("/api/admin/cards", json=card, headers=csrf),
+                    extra_client.post(path + "/cards", json=card, headers=extra_csrf),
+                )
+                assert sorted(response.status_code for response in attempts) == [201, 400]
+
+            client.cookies.set(admin_auth.COOKIE, cookies["operator"])
+            assert (await client.get(path + "/plans")).status_code == 403
+            assert (await client.get("/api/admin/storefronts")).status_code == 403
+            client.cookies.set(admin_auth.COOKIE, cookies["owner"])
+
+            def hook(secret: str) -> dict[str, str]:
+                return {"X-Telegram-Bot-Api-Secret-Token": secret}
+
+            target = f"/tg/webhook/{bot_id}"
+            assert (await client.post(target, json=command_payload(20))).status_code == 404
+            enabled = await client.patch(
+                f"/api/admin/storefronts/{bot_id}",
+                json={"enabled": True},
+                headers=csrf,
+            )
+            assert enabled.status_code == 200 and enabled.json()["enabled"]
+            await asyncio.wait_for(extra_api.live.wait(), timeout=14)
+            assert extra_api.webhook == origin + target and main_api.webhook == ""
+            scope = await app.state.storefronts.resolve(bot_id)
+            assert scope.settings.telegram_webhook_secret is not None
+            secret = hook(scope.settings.telegram_webhook_secret.get_secret_value())
+            wrong = await client.post(
+                target, json=command_payload(20), headers=hook("primary-test")
+            )
+            assert wrong.status_code == 403
+            accepted = await client.post(target, json=command_payload(20), headers=secret)
+            assert accepted.status_code == 200 and len(extra_api.screens) == 1
+            assert not main_api.screens
+
+            paused = await client.patch(
+                f"/api/admin/storefronts/{bot_id}",
+                json={"enabled": False},
+                headers=csrf,
+            )
+            assert paused.status_code == 200 and not paused.json()["enabled"]
+            assert (
+                await client.post(target, json=command_payload(21), headers=secret)
+            ).status_code == 404
+            assert len(extra_api.screens) == 1
+    finally:
+        async with cleanup.begin() as connection:
+            await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+        await cleanup.dispose()

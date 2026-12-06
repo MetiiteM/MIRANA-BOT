@@ -32,9 +32,15 @@ _FILENAME = re.compile(r"mirana-[0-9]{8}T[0-9]{6}Z-[0-9]+\.mbak")
 
 
 def directory(settings: Settings) -> Path | None:
-    if settings.backup_dir is not None:
-        return settings.backup_dir
-    return Path(".local/backups") if settings.app_environment == "development" else None
+    root = settings.backup_dir
+    if root is None and settings.app_environment == "development":
+        root = Path(".local/backups")
+    return root / settings.storefront.schema if root and settings.storefront else root
+
+
+def secondary_directory(settings: Settings) -> Path | None:
+    root = settings.backup_secondary_dir
+    return root / settings.storefront.schema if root and settings.storefront else root
 
 
 def postgres_executable(settings: Settings, command: str) -> str:
@@ -113,10 +119,13 @@ async def dump(settings: Settings, target: Path, *, schema: str | None = None) -
         "--format=custom",
         "--no-password",
         "--exclude-table-data=*.telegram_admin_access",
+        "--exclude-table-data=*.storefronts",
         "--lock-wait-timeout=10s",
     ]
     if schema is not None:
         args.extend(("--schema", schema))
+    else:
+        args.append("--exclude-schema=mirana_bot_*")
     proc = await asyncio.create_subprocess_exec(
         *args,
         stdout=asyncio.subprocess.PIPE,
@@ -290,8 +299,10 @@ async def run(db: AsyncSession, job: Job, settings: Settings) -> None:
     target = path.parent
     await asyncio.to_thread(target.mkdir, parents=True, exist_ok=True)
     if not await asyncio.to_thread(path.is_file):
-        await dump(settings, path)
-    secondary = settings.backup_secondary_dir
+        await dump(
+            settings, path, schema=settings.storefront.schema if settings.storefront else None
+        )
+    secondary = secondary_directory(settings)
     if secondary is not None:
         await asyncio.to_thread(secondary.mkdir, parents=True, exist_ok=True)
         await asyncio.to_thread(_replicate, path, (secondary / path.name).resolve())

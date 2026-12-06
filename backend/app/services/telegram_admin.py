@@ -292,7 +292,7 @@ async def _find(
     if result is None:
         return None
     admin, role_key = result
-    if role_key == "operator":
+    if role_key == "operator" or (db.info.get("storefront") is not None and role_key != "owner"):
         return None
     row = await db.get(TelegramAdminAccess, admin.id, with_for_update=True, populate_existing=True)
     now = await queue.database_now(db)

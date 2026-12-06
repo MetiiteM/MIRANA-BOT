@@ -21,6 +21,7 @@ from app.models.content import BotFSM, BotText, MenuLabel, MenuNode
 from app.models.identity import Admin, Permission, Role, RolePermission, User
 from app.models.marketing import DiscountCode, DiscountRedemption, OperatorScope, ReferralReward
 from app.models.operations import AuditLog, Job, Setting
+from app.models.storefront import Storefront
 from app.models.support import Ticket, TicketMessage
 
 __all__ = [
@@ -58,6 +59,7 @@ __all__ = [
     "Service",
     "ServiceEvent",
     "Setting",
+    "Storefront",
     "TelegramAdminAccess",
     "Ticket",
     "TicketMessage",

@@ -309,3 +309,4 @@ td time { display: inline-block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }
+.bot-selector { width: auto; max-width: clamp(7rem, 25vw, 14rem); text-overflow: ellipsis; }

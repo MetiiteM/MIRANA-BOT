@@ -58,7 +58,8 @@ class AdminRouter:
 
     async def locked(self, db: AsyncSession, user: User, copy: Copy, key: str) -> Page:
         screen = Screen(copy("ta_title"), [copy(key)])
-        url = web_destination(self.origin, "telegram")
+        scope = db.info.get("storefront")
+        url = web_destination(self.origin, "telegram", bot_id=scope.bot_id if scope else None)
         if url and await telegram_admin.has_linked_owner(db, user.id):
             screen.url = (copy("ta_open_access_setup"), url)
         return Page(screen)
