@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.13
+
 - Added Femify menu styling and plan-screen copy, with targeted setup for an
   already registered additional bot.
 
