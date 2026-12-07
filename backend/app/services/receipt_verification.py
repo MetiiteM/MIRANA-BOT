@@ -13,7 +13,7 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import BankCard, Job, Payment, Receipt, User
 from app.payments.base import VERIFY_JOB
-from app.payments.card_to_card import KEY, REVIEW_STATES, transition
+from app.payments.card_to_card import KEY, REVIEW_STATES, receipt_in_another_bot, transition
 from app.payments.verification.image import inspect
 from app.payments.verification.ocr import OcrError, OcrProvider
 from app.payments.verification.parser import ReceiptFields, parse
@@ -60,10 +60,9 @@ async def _duplicates(
     others = select(Receipt.id).where(Receipt.payment_id != receipt.payment_id)
     if await session.scalar(others.where(Receipt.sha256 == receipt.sha256).limit(1)) is not None:
         flags.add(Signal.DUPLICATE_SHA)
-    if (
-        digest
-        and await session.scalar(others.where(Receipt.tracking_digest == digest).limit(1))
-        is not None
+    if digest and (
+        await session.scalar(others.where(Receipt.tracking_digest == digest).limit(1)) is not None
+        or await receipt_in_another_bot(session, "tracking_digest", digest)
     ):
         flags.add(Signal.DUPLICATE_TRACKING)
     hashed = cast(literal("x") + Receipt.phash, BIT(64))

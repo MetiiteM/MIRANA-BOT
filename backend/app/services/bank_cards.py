@@ -1,7 +1,7 @@
 import unicodedata
 
 from pydantic import JsonValue, SecretStr
-from sqlalchemy import column, select, table
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
@@ -9,7 +9,13 @@ from app.core.errors import PaymentError
 from app.core.money import require_amount
 from app.core.security import SecretBox
 from app.models import BankCard
-from app.services import audit, payment_admins, storefronts
+from app.services import audit, payment_admins
+
+
+class CardInputError(PaymentError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def normalize_number(value: SecretStr) -> SecretStr:
@@ -18,10 +24,10 @@ def normalize_number(value: SecretStr) -> SecretStr:
             unicodedata.decimal(char) for char in value.get_secret_value() if char not in " -"
         ]
     except ValueError:
-        raise PaymentError("Enter a valid 16-digit card number.") from None
+        raise CardInputError("card_invalid_number", "Enter a valid 16-digit card number.") from None
     checksum = sum(digit if i % 2 else sum(divmod(digit * 2, 10)) for i, digit in enumerate(digits))
     if len(digits) != 16 or not any(digits) or checksum % 10:
-        raise PaymentError("Enter a valid 16-digit card number.")
+        raise CardInputError("card_invalid_number", "Enter a valid 16-digit card number.")
     return SecretStr("".join(map(str, digits)))
 
 
@@ -48,9 +54,10 @@ async def add(
     if not -(2**31) <= priority < 2**31:
         raise PaymentError("The card priority is out of range.")
     normalized = normalize_number(number)
-    await lock_key(session, "payment-card-owner", "registration")
     await lock_key(session, "payments", "allocation")
-    await _require_unregistered(session, cipher, normalized)
+    for existing in await session.scalars(select(BankCard.number_enc)):
+        if cipher.decrypt(existing).get_secret_value() == normalized.get_secret_value():
+            raise CardInputError("card_duplicate", "This payment card is already registered.")
     card = BankCard(
         label=label,
         bank=bank,
@@ -70,19 +77,6 @@ async def add(
         after={"daily_limit": daily_limit, "priority": priority},
     )
     return card.id
-
-
-async def _require_unregistered(
-    session: AsyncSession, cipher: SecretBox, number: SecretStr
-) -> None:
-    for encrypted in await session.scalars(select(BankCard.number_enc)):
-        if cipher.decrypt(encrypted).get_secret_value() == number.get_secret_value():
-            raise PaymentError("This payment card is already registered.")
-    for schema in await storefronts.other_schemas(session):
-        cards = table("bank_cards", column("number_enc"), schema=schema)
-        for encrypted in await session.scalars(select(cards.c.number_enc)):
-            if cipher.decrypt(encrypted).get_secret_value() == number.get_secret_value():
-                raise PaymentError("This payment card is already registered in the installation.")
 
 
 async def set_active(

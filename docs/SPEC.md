@@ -515,8 +515,10 @@ Each bot has its own settings, catalog, locations, VPN panel configuration,
 texts, customer records, wallet, payments, receipts, support tickets, Telegram
 grants, forum destinations, and jobs. The same Telegram account can use two
 bots independently. An external subscription can be linked to only one bot
-in the installation. A card number belongs to one bot to prevent two shops
-from allocating the same bank-transfer amount against that card.
+in the installation. The owner can register the same payment card in several
+bots. Checkout reserves bank-transfer amounts across the installation, rejects
+identical receipt images across bots, and blocks capture when the same tracked
+transfer was already credited in another bot. A card's daily cap is per bot.
 
 The bot mode follows the installation. The original webhook URL is unchanged.
 Additional webhooks use `/tg/webhook/{bot_id}` and a separate secret. Only the

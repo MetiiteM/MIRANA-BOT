@@ -23,11 +23,15 @@ from app.api.admin import storefronts as storefront_api
 from app.bot import storefronts as storefront_bots
 from app.bot.dispatcher import build_bot
 from app.core.db import create_engine
+from app.core.errors import PaymentError, ReceiptError
+from app.core.security import SecretBox
 from app.core.storefront import StorefrontScope
 from app.core.storefront_runtime import Storefronts
 from app.jobs import queue
 from app.models import Admin, AdminSession, BotText, Job, Plan, PlanLocation, Role, Ticket, User
-from app.services import admin_auth, audit, defaults, ledger, storefronts, support
+from app.payments.base import Checkout, ReceiptImage
+from app.payments.card_to_card import CardToCard
+from app.services import admin_auth, audit, checkout, defaults, ledger, storefronts, support
 from app.services.seed import seed
 from tests.integration.test_bot_runtime import (
     Sessions,
@@ -319,7 +323,55 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
                     client.post("/api/admin/cards", json=card, headers=csrf),
                     extra_client.post(path + "/cards", json=card, headers=extra_csrf),
                 )
-                assert sorted(response.status_code for response in attempts) == [201, 400]
+                assert [response.status_code for response in attempts] == [201, 201]
+                duplicate = await extra_client.post(path + "/cards", json=card, headers=extra_csrf)
+                assert (
+                    duplicate.status_code == 400 and duplicate.json()["detail"] == "card_duplicate"
+                )
+                invalid = await extra_client.post(
+                    path + "/cards", json={**card, "number": "0" * 16}, headers=extra_csrf
+                )
+                assert (
+                    invalid.status_code == 400 and invalid.json()["detail"] == "card_invalid_number"
+                )
+
+            scoped = await app.state.storefronts.resolve(bot_id)
+            assert scoped is not None
+            provider = CardToCard(SecretBox(config))
+
+            async def reserve(factory: Sessions) -> tuple[int, int, int | None]:
+                async with factory.begin() as db:
+                    customer = User(telegram_id=87654)
+                    db.add(customer)
+                    await db.flush()
+                    payment = await provider.create(db, Checkout(customer.id, 100_000, "fixture"))
+                    return customer.id, payment.id, payment.unique_amount
+
+            main_payment, extra_payment = await asyncio.gather(
+                reserve(sessions), reserve(scoped.sessions)
+            )
+            assert main_payment[2] != extra_payment[2]
+            image = ReceiptImage("4" * 64, b"synthetic receipt")
+            async with sessions.begin() as db:
+                payment, _ = await checkout.locked_payment(db, main_payment[1])
+                receipt = await provider.handle_user_submission(db, payment, image)
+                receipt.tracking_digest = "3" * 64
+                await checkout.review_as(db, payment.id, audit.SYSTEM, None)
+            with pytest.raises(ReceiptError, match="already been used"):
+                async with scoped.sessions.begin() as db:
+                    payment, _ = await checkout.locked_payment(db, extra_payment[1])
+                    await provider.handle_user_submission(db, payment, image)
+            async with scoped.sessions.begin() as db:
+                payment, _ = await checkout.locked_payment(db, extra_payment[1])
+                receipt = await provider.handle_user_submission(
+                    db, payment, ReceiptImage("5" * 64, b"edited receipt")
+                )
+                receipt.tracking_digest = "3" * 64
+            with pytest.raises(PaymentError, match="already been credited"):
+                async with scoped.sessions.begin() as db:
+                    await checkout.review_as(db, extra_payment[1], audit.SYSTEM, None)
+            async with scoped.sessions() as db:
+                assert await ledger.balance(db, extra_payment[0]) == 0
 
             client.cookies.set(admin_auth.COOKIE, cookies["operator"])
             assert (await client.get(path + "/plans")).status_code == 403

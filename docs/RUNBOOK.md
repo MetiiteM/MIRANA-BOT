@@ -330,7 +330,9 @@ server and the topic receives a status message.
    **Mirana** or **Femify**. Complete the web identity confirmation when asked.
 3. Select **Manage** beside the new bot, or use the bot selector in the header.
    Configure its connection panels, locations, prices, payment card, and
-   Telegram topics. Each card number can be assigned to one bot.
+   Telegram topics. You can register the same card in multiple bots. Payment
+   amounts are reserved across the installation and daily card caps apply in
+   each bot separately.
 4. With Femify, review the bilingual copy and twelve subscription drafts.
    Enter a price and set at least one ready sales location before publishing
    a plan. Link Telegram administration from the selected bot's page and send

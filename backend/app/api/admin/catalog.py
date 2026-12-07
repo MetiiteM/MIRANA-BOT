@@ -308,17 +308,20 @@ async def cards(
 async def card_add(
     data: schema.CardValue, db: DB, client: Client, ctx: CardManage
 ) -> schema.CardOut:
-    card_id = await bank_cards.add(
-        db,
-        proof=ctx.proof(db),
-        cipher=client.cipher,
-        label=data.label,
-        bank=data.bank,
-        holder=data.holder,
-        number=data.number,
-        daily_limit=data.daily_limit,
-        priority=data.priority,
-    )
+    try:
+        card_id = await bank_cards.add(
+            db,
+            proof=ctx.proof(db),
+            cipher=client.cipher,
+            label=data.label,
+            bank=data.bank,
+            holder=data.holder,
+            number=data.number,
+            daily_limit=data.daily_limit,
+            priority=data.priority,
+        )
+    except bank_cards.CardInputError as error:
+        raise HTTPException(400, error.code) from None
     value = await one(db, BankCard, card_id)
     return schema.CardOut.model_validate(value).model_copy(
         update={"last4": client.cipher.decrypt(value.number_enc).get_secret_value()[-4:]}

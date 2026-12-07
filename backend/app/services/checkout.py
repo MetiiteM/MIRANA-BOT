@@ -12,7 +12,7 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import BankCard, Order, Payment, Receipt, WalletEntry
 from app.payments.base import NOTICE_JOB, REVIEW_JOB, VERIFY_JOB, Checkout, ReceiptImage
-from app.payments.card_to_card import KEY, REVIEW_STATES, transition
+from app.payments.card_to_card import KEY, REVIEW_STATES, receipt_in_another_bot, transition
 from app.payments.registry import provider_for
 from app.payments.verification.rules import Assessment
 from app.services import (
@@ -369,6 +369,15 @@ async def _settle(
         or payment.unique_amount is None
     ):
         raise PaymentError("The receipt was not submitted within the payment window.")
+    await lock_key(session, "shared-payments", f"image:{receipt.sha256}")
+    if await receipt_in_another_bot(session, "sha256", receipt.sha256, approved_only=True):
+        raise PaymentError("This receipt has already been used.")
+    if receipt.tracking_digest:
+        await lock_key(session, "shared-payments", f"tracking:{receipt.tracking_digest}")
+        if await receipt_in_another_bot(
+            session, "tracking_digest", receipt.tracking_digest, approved_only=True
+        ):
+            raise PaymentError("This transfer has already been credited.")
     if order is None:
         await ledger.credit(
             session,

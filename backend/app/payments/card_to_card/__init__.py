@@ -1,8 +1,9 @@
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import BigInteger, column, func, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
@@ -12,7 +13,7 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import BankCard, Payment, Receipt
 from app.payments.base import NOTICE_JOB, Checkout, ReceiptImage
-from app.services import audit, defaults
+from app.services import audit, defaults, storefronts
 from app.services.settings import SettingsStore
 
 KEY = "card_to_card"
@@ -75,6 +76,23 @@ async def expire_due(session: AsyncSession, now: datetime) -> list[Payment]:
     return rows
 
 
+async def receipt_in_another_bot(
+    session: AsyncSession,
+    field: Literal["sha256", "tracking_digest"],
+    value: str,
+    *,
+    approved_only: bool = False,
+) -> bool:
+    for schema in await storefronts.other_schemas(session):
+        receipts = table("receipts", column(field), column("verdict"), schema=schema)
+        query = select(receipts.c[field]).where(receipts.c[field] == value)
+        if approved_only:
+            query = query.where(receipts.c.verdict.in_(("approved", "auto_approved")))
+        if await session.scalar(query.limit(1)) is not None:
+            return True
+    return False
+
+
 class CardToCard:
     key = KEY
 
@@ -85,6 +103,7 @@ class CardToCard:
         require_amount(request.amount)
         if not request.amount or not request.key.strip() or len(request.key) > 190:
             raise PaymentError("A positive payment and its idempotency key are required.")
+        await lock_key(session, "shared-payments", "allocation")
         await lock_key(session, "payments", "allocation")
         now = await queue.database_now(session)
         await expire_due(session, now)
@@ -148,22 +167,38 @@ class CardToCard:
         first: int,
         last: int,
     ) -> tuple[BankCard, int]:
-        occupied = await session.scalars(
-            select(Payment.unique_amount)
-            .where(
-                Payment.provider == KEY,
-                Payment.bank_card_id.is_not(None),
-                Payment.status.in_(RESERVED_STATES),
-                Payment.unique_amount.between(first, last),
+        occupied = set(
+            await session.scalars(
+                select(Payment.unique_amount).where(
+                    Payment.provider == KEY,
+                    Payment.bank_card_id.is_not(None),
+                    Payment.status.in_(RESERVED_STATES),
+                    Payment.unique_amount.between(first, last),
+                )
             )
-            .order_by(Payment.unique_amount)
         )
+        for schema in await storefronts.other_schemas(session):
+            payments = table(
+                "payments",
+                column("unique_amount", BigInteger),
+                column("provider"),
+                column("status"),
+                column("bank_card_id"),
+                schema=schema,
+            )
+            occupied.update(
+                await session.scalars(
+                    select(payments.c.unique_amount).where(
+                        payments.c.provider == KEY,
+                        payments.c.bank_card_id.is_not(None),
+                        payments.c.status.in_(RESERVED_STATES),
+                        payments.c.unique_amount.between(first, last),
+                    )
+                )
+            )
         total = first
-        for amount in occupied:
-            if amount is None or amount > total:
-                break
-            if amount == total:
-                total += 1
+        while total in occupied:
+            total += 1
         if total > last:
             raise PaymentError("All payable amounts for this price are reserved.")
         day = now.astimezone(_TEHRAN).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -197,13 +232,15 @@ class CardToCard:
         payment: Payment,
         image: ReceiptImage,
     ) -> Receipt:
-        await lock_key(session, "receipt", image.sha256)
+        await lock_key(session, "shared-payments", f"image:{image.sha256}")
         previous = await session.scalar(
             select(Receipt).where(Receipt.sha256 == image.sha256).order_by(Receipt.id)
         )
         if previous is not None:
             if previous.payment_id == payment.id:
                 return previous
+            raise ReceiptError("This receipt has already been used.")
+        if await receipt_in_another_bot(session, "sha256", image.sha256):
             raise ReceiptError("This receipt has already been used.")
         now = await queue.database_now(session)
         if payment.status != "pending" or payment.expires_at is None or payment.expires_at <= now:

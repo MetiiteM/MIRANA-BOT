@@ -441,3 +441,7 @@ operator-assigned prices, destinations, or edited copy.
   URL-selected bot. The owner switches bots with a full page load so cached
   records and event cursors cannot follow the switch. Only the installation
   owner has web and Telegram administrative access to additional bots.
+- Permit the same bank card in separate bot catalogs. Serialize payable-amount
+  reservations across the installation, and guard receipt submission and capture
+  with shared locks on the image hash and extracted tracking digest. Each
+  storefront retains its own ledger, payment records and configured card caps.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Allow a payment card to be registered in multiple sales bots with shared
+  amount reservations and protection against crediting the same receipt twice.
+- Show specific card validation errors and accept the password and authenticator
+  code on one screen for web step-up.
+
 ## 0.5.13
 
 - Added Femify menu styling and plan-screen copy, with targeted setup for an

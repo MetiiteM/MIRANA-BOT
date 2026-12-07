@@ -79,7 +79,7 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 
 async def lock_key(session: AsyncSession, namespace: str, key: str) -> None:
     scope: StorefrontScope | None = session.info.get("storefront")
-    if scope and namespace not in {"storefronts", "payment-card-owner", "external-service-owner"}:
+    if scope and namespace not in {"storefronts", "shared-payments", "external-service-owner"}:
         namespace = f"{scope.schema}:{namespace}"
     await session.execute(
         select(func.pg_advisory_xact_lock(func.hashtextextended(f"{namespace}:{key}", 0)))

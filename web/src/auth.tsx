@@ -28,11 +28,17 @@ const factorLabels = { totp: "برنامهٔ رمزساز", passkey: "کلید �
 const factorEnglish = { totp: "Authenticator app", passkey: "Passkey", recovery: "Recovery code" }
 type Challenge = Model<"ChallengeOut">
 
-function Credentials({ onSubmit, elevated }: { onSubmit: (password: string, username: string) => Promise<void>; elevated: boolean }) {
+function Credentials({ onSubmit, elevated, offerCode = false }: {
+  onSubmit: (password: string, username: string, code: string) => Promise<void>; elevated: boolean; offerCode?: boolean;
+}) {
   const word = useWording()
   const [visible, setVisible] = useState(false)
   const passwordId = useId()
-  return <Form action={elevated ? word("ادامه", "Continue") : word("ادامهٔ ورود", "Sign in")} onSave={data => onSubmit(String(data.get("password")), string(data, "username"))}>
+  return <Form action={elevated ? word("ادامه", "Continue") : word("ادامهٔ ورود", "Sign in")} onSave={async data => {
+    const code = digits(string(data, "initial-code"))
+    if (code && !/^\d{6}$/.test(code)) throw new Error(word("کد شش‌رقمی را وارد کنید.", "Enter the six-digit code."))
+    await onSubmit(String(data.get("password")), string(data, "username"), code)
+  }}>
     {!elevated && <Field label={word("نام کاربری", "Username")}><Input name="username" autoComplete="username" dir="ltr" required maxLength={64} /></Field>}
     <div className="field">
       <label htmlFor={passwordId}>{word("رمز عبور", "Password")}</label>
@@ -40,6 +46,10 @@ function Credentials({ onSubmit, elevated }: { onSubmit: (password: string, user
         <Button variant="ghost" size="icon" aria-label={visible ? word("پنهان‌کردن رمز", "Hide password") : word("نمایش رمز", "Show password")} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</Button>
       </span>
     </div>
+    {offerCode && <Field label={word("کد رمزساز (اختیاری)", "Authenticator code (optional)")}
+      hint={word("اگر از رمزساز استفاده می‌کنی، با وارد کردن کد اینجا تأیید در همین صفحه کامل می‌شود.", "Enter your authenticator code here to confirm in one step.")}>
+      <Input name="initial-code" autoComplete="one-time-code" inputMode="numeric" dir="ltr" maxLength={6} />
+    </Field>}
   </Form>
 }
 
@@ -117,6 +127,7 @@ export const useSecure = () => useContext(Secure)
 
 export function SecureProvider({ children }: { children: ReactNode }) {
   const word = useWording()
+  const { totp_enabled } = useSession()
   const [open, setOpen] = useState(false)
   const [challenge, setChallenge] = useState<Challenge>()
   const pending = useRef<{ result: Promise<boolean>; finish?: (success: boolean) => void } | null>(null)
@@ -141,16 +152,18 @@ export function SecureProvider({ children }: { children: ReactNode }) {
       return operation()
     }
   }
+  async function finish(body: Model<"Answer">) {
+    await read(api.POST(path("/auth/step-up/finish"), { body }))
+    done(true)
+  }
   return <Secure.Provider value={secure}>
     {children}
     {open && <Dialog title={word("تأیید دوبارهٔ هویت", "Confirm your identity")} onClose={() => done(false)}>
-      {challenge ? <FactorForm challenge={challenge} back={() => setChallenge(undefined)} finish={async body => {
-        await read(api.POST(path("/auth/step-up/finish"), { body }))
-        done(true)
-      }} /> : <Credentials elevated onSubmit={async password => {
+      {challenge ? <FactorForm challenge={challenge} back={() => setChallenge(undefined)} finish={finish} /> : <Credentials elevated offerCode={totp_enabled} onSubmit={async (password, _username, code) => {
         const result = await read(api.POST(path("/auth/step-up/start"), { body: { password } }))
-        if ("token" in result) setChallenge(result)
-        else done(true)
+        if (!("token" in result)) done(true)
+        else if (code && result.factors.includes("totp")) await finish({ method: "totp", token: result.token, code })
+        else setChallenge(result)
       }} />}
     </Dialog>}
   </Secure.Provider>

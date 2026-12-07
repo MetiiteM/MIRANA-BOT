@@ -35,6 +35,8 @@ api.use({
 })
 
 const requestErrors: ReadonlyMap<string, string> = new Map([
+  ["card_invalid_number", "شمارهٔ کارت معتبر نیست. هر ۱۶ رقم را بررسی کنید."],
+  ["card_duplicate", "این شماره کارت قبلاً در همین ربات ثبت شده است."],
   ["storefront_bad_token", "توکن یک ربات تلگرام دیگر را وارد کنید."],
   ["storefront_token_unverified", "تلگرام توکن ربات را تأیید نکرد. توکن و اتصال را بررسی کنید."],
   ["storefront_duplicate", "این ربات قبلاً اضافه شده است."],
