@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 
+from app.core.config import LinkDelivery
 from app.core.money import MAX_RIAL
 from app.services.bot_content import Visibility
 from app.services.checkout import Rejection
@@ -96,12 +97,17 @@ class ServiceOut(Record):
     location_id: int | None
     status: str
     source: str
+    link_delivery: LinkDelivery | None = None
     deletion_requested: bool
     expires_at: datetime | None
     traffic_total: int | None
     traffic_used_cached: int
     last_synced_at: datetime | None
     created_at: datetime
+
+
+class ServiceLinkDelivery(Input):
+    link_delivery: LinkDelivery | None
 
 
 class PaymentOut(Record):
@@ -151,6 +157,7 @@ class PlanValue(Input):
     sort: SmallInt = 0
     enabled: bool = True
     is_test: bool = False
+    link_delivery: LinkDelivery | None = None
     visibility: Visibility = Field(default_factory=Visibility)
     location_ids: Annotated[list[Id], Field(max_length=100)] = Field(default_factory=list)
 
@@ -177,6 +184,7 @@ class PlanOut(Record):
     sort: int
     enabled: bool
     is_test: bool
+    link_delivery: LinkDelivery | None = None
     visibility_json: dict[str, JsonValue]
     location_ids: list[int] = Field(default_factory=list)
     destinations: list[CatalogDestination] = Field(default_factory=list)

@@ -445,3 +445,8 @@ operator-assigned prices, destinations, or edited copy.
   reservations across the installation, and guard receipt submission and capture
   with shared locks on the image hash and extracted tracking digest. Each
   storefront retains its own ledger, payment records and configured card caps.
+- Resolve the connection format at delivery time from the service override,
+  original plan override and bot default. Read the configured raw 3x-ui
+  subscription URL to obtain a direct config matching the service's client
+  identity. Avoid caching credentials and treat unavailable direct configs as
+  unavailable, including in ready notifications.

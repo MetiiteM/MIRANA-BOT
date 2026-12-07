@@ -531,6 +531,14 @@ The Femify preset seeds bilingual storefront copy, branded menu buttons and the 
 each of Softie, Cutie Plus, and Princess. Drafts are disabled, cost zero, and
 have no destination. The owner sets prices and assigns destinations before sale.
 
+Connection delivery can use the subscription URL or a single direct config.
+The service override takes precedence over its original plan and the selected
+bot's default. Imported services inherit the bot setting unless overridden.
+Direct config mode reads the published 3x-ui raw subscription response and
+selects a share link whose credentials match the service. A missing config is
+reported as temporarily unavailable. The bot uses the selected format for
+service links, QR codes and provisioning notifications.
+
 ## 17. Settings catalog (DB-editable)
 Payment window minutes · unique-amount tail range · auto-approve mode/thresholds/limits · risk rule weights · trial plan rules · warning thresholds (days/GB) · force-join channels · support contacts · maintenance mode · referral rewards · broadcast limits · receipt retention days · allowed admin IPs · default language · currency display.
 

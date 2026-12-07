@@ -8,12 +8,15 @@ from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import CommerceError
+from app.core.config import LinkDelivery
+from app.core.errors import CommerceError, NotFound, SecretDecryptionError
 from app.core.security import SecretBox
 from app.jobs import queue
-from app.models import Service, ServiceEvent
+from app.models import Plan, Service, ServiceEvent
 from app.panels.base import ClientRef
-from app.services import catalog, orders
+from app.panels.xui.share_links import fetch_config
+from app.services import audit, catalog, defaults, orders
+from app.services.settings import SettingsStore
 
 DELETE = "commerce.delete"
 NOTIFY = "commerce.notify"
@@ -52,6 +55,49 @@ def subscription_url(service: Service, cipher: SecretBox) -> str | None:
     ):
         return None
     return cipher.decrypt(service.sub_url_token).get_secret_value()
+
+
+async def link_delivery(db: AsyncSession, service: Service) -> LinkDelivery:
+    if service.link_delivery is not None:
+        return service.link_delivery
+    plan_id = service.plan_snapshot.get("plan_id")
+    if type(plan_id) is int and -1 < plan_id < 2**63:
+        override = await db.scalar(select(Plan.link_delivery).where(Plan.id == plan_id))
+        if override is not None:
+            return override
+    return await SettingsStore().get(db, defaults.LINK_DELIVERY)
+
+
+async def connection_link(service: Service, cipher: SecretBox, mode: LinkDelivery) -> str | None:
+    url = subscription_url(service, cipher)
+    if not url or mode == "subscription":
+        return url
+    try:
+        identity = client_ref(service, cipher)
+    except (CommerceError, SecretDecryptionError, TypeError, ValueError):
+        return None
+    return await fetch_config(url, identity.client_id)
+
+
+async def set_link_delivery(
+    db: AsyncSession, service_id: int, mode: LinkDelivery | None, actor: audit.Actor
+) -> Service:
+    service = await db.get(Service, service_id, with_for_update=True)
+    if service is None:
+        raise NotFound("Service not found.")
+    if service.link_delivery != mode:
+        before = service.link_delivery
+        service.link_delivery = mode
+        await audit.log(
+            db,
+            actor=actor,
+            action="service.link_delivery",
+            entity="service",
+            entity_id=service_id,
+            before={"link_delivery": before},
+            after={"link_delivery": mode},
+        )
+    return service
 
 
 async def list_owned(

@@ -10,13 +10,14 @@ from app.core.errors import InvalidOperation, NotFound
 from app.core.money import MAX_RIAL
 from app.models import AuditLog, BankCard, Job, Order, Payment, Receipt, Service, User, WalletEntry
 from app.schemas import admin as schema
-from app.services import admin_auth, admin_data, checkout
+from app.services import admin_auth, admin_data, checkout, subscriptions
 
 router = APIRouter(dependencies=[Depends(signed_in)])
 DashboardRead = Annotated[admin_auth.Current, Depends(require("dashboard.read"))]
 UsersRead = Annotated[admin_auth.Current, Depends(require("users.read"))]
 UsersWrite = Annotated[admin_auth.Current, Depends(require("users.write"))]
 ServicesRead = Annotated[admin_auth.Current, Depends(require("services.read"))]
+ServicesWrite = Annotated[admin_auth.Current, Depends(require("services.write"))]
 ServicesManage = Annotated[admin_auth.Current, Depends(require("services.write", elevated=True))]
 WalletAdjust = Annotated[admin_auth.Current, Depends(require("wallet.adjust", elevated=True))]
 OrdersRead = Annotated[admin_auth.Current, Depends(require("orders.read"))]
@@ -142,6 +143,14 @@ async def service(service_id: PathId, db: DB, _: ServicesRead) -> schema.Service
 @router.delete("/services/{service_id}", status_code=204, tags=["admin services"])
 async def service_delete(service_id: PathId, db: DB, ctx: ServicesManage) -> None:
     await admin_data.delete_service(db, service_id, ctx.actor)
+
+
+@router.patch("/services/{service_id}/link-delivery", tags=["admin services"])
+async def service_link_delivery(
+    service_id: PathId, data: schema.ServiceLinkDelivery, db: DB, ctx: ServicesWrite
+) -> schema.ServiceOut:
+    service = await subscriptions.set_link_delivery(db, service_id, data.link_delivery, ctx.actor)
+    return schema.ServiceOut.model_validate(service)
 
 
 @router.get("/payments", tags=["admin payments"])

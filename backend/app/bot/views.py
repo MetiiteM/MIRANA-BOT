@@ -49,6 +49,7 @@ _TITLED = frozenset(
         "service_link_success",
         "service_link_existing",
         "subscription_link",
+        "config_link",
         "confirm_delete",
         "confirm_trial",
         "referral_share",

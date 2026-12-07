@@ -109,7 +109,13 @@ class TelegramDelivery:
             )
             await self.bot.send_message(chat_id, message, reply_markup=markup, parse_mode=None)
             return
-        url = subscriptions.subscription_url(service, self.cipher) if kind == "ready" else None
+        url = None
+        if kind == "ready":
+            mode = await subscriptions.link_delivery(session, service)
+            url = await subscriptions.connection_link(service, self.cipher, mode)
+            if mode == "config" and url is None:
+                unavailable = await render_text(session, "config_unavailable", language, html=False)
+                message = f"{message}\n\n{unavailable}"
         if url:
             guide = await render_text(session, "connection_guide", language, html=False)
             caption = f"{clip_text(message, 160)}\n{url}\n\n{guide}"
@@ -117,20 +123,24 @@ class TelegramDelivery:
             guide_action = self.signer.sign(
                 "c", "g:0", bot_id=self.bot.id, chat_id=chat_id, user_id=chat_id
             )
-            await self.bot.send_photo(
-                chat_id,
-                await qr_photo(url),
-                caption=clip_text(caption, 1024),
-                parse_mode=None,
-                reply_markup=InlineKeyboardMarkup(
-                    inline_keyboard=[
-                        [
-                            InlineKeyboardButton(
-                                text=clip_text(guide_label, 64), callback_data=guide_action
-                            )
-                        ]
+            markup = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text=clip_text(guide_label, 64), callback_data=guide_action
+                        )
                     ]
-                ),
+                ]
             )
+            if len(caption.encode("utf-16-le")) <= 2048:
+                await self.bot.send_photo(
+                    chat_id,
+                    await qr_photo(url),
+                    caption=caption,
+                    parse_mode=None,
+                    reply_markup=markup,
+                )
+            else:
+                await self.bot.send_message(chat_id, caption, parse_mode=None, reply_markup=markup)
         else:
             await self.bot.send_message(chat_id, message, parse_mode=None)

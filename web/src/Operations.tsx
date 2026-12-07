@@ -5,9 +5,9 @@ import { Link } from "react-router-dom"
 import { useOperationsOverview } from "./AdminOperations"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSecure, useSession } from "./auth"
-import { bytes, date, integer, label, money, num, string } from "./format"
+import { bytes, date, integer, label, linkDelivery, money, num, string } from "./format"
 import { EditButton, Listing } from "./Lists"
-import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Status, Textarea, usePagination } from "./ui"
+import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, LinkDeliverySelect, Loading, PageHeader, Section, Select, Status, Textarea, usePagination } from "./ui"
 
 export function Dashboard() {
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => read(api.GET(path("/dashboard"))) })
@@ -101,6 +101,16 @@ export function Services() {
         ["مصرف", bytes(selected.traffic_used_cached)], ["سقف حجم", bytes(selected.traffic_total)],
         ["انقضا", date(selected.expires_at)], ["آخرین همگام‌سازی", date(selected.last_synced_at)],
       ]} />
+      {can(session, "services.write") && selected.status !== "deleted" && !deleting &&
+        <Form action="ذخیرهٔ نوع لینک" onSave={async data => {
+          await read(api.PATCH(path("/services/{service_id}/link-delivery"), {
+            params: { path: { service_id: selected.id } }, body: { link_delivery: linkDelivery(data) },
+          }))
+          await cache.invalidateQueries({ queryKey: ["services"] })
+          close()
+        }}>
+          <LinkDeliverySelect parent={selected.source === "external" ? "طبق تنظیمات ربات" : "طبق تنظیمات پلن و ربات"} value={selected.link_delivery} />
+        </Form>}
       {can(session, "services.write") && selected.source !== "external" && selected.status !== "deleted" && !selected.deletion_requested &&
         (deleting ? <Form danger action="ثبت درخواست حذف" cancel={() => setDeleting(false)} onSave={async () => {
           await secure(() => read(api.DELETE(path("/services/{service_id}"), { params: { path: { service_id: selected.id } } })))

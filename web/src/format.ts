@@ -60,6 +60,10 @@ export function quotaInput(bytes: number | null | undefined) {
   return String(gigabytes)
 }
 export function string(data: FormData, key: string) { return String(data.get(key) ?? "").trim() }
+export function linkDelivery(data: FormData) {
+  const value = data.get("link_delivery")
+  return value === "config" || value === "subscription" ? value : null
+}
 export function bytes(value: number | null) {
   return value === null ? "نامحدود" : `${num(value / bytesPerGigabyte)} گیگابایت`
 }

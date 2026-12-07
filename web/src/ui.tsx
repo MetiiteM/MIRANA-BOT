@@ -38,6 +38,13 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
 export function Select({ className, ...props }: ComponentProps<"select">) {
   return <select className={cn("input", className)} {...props} />
 }
+export function LinkDeliverySelect({ parent, value }: { parent: string; value?: "subscription" | "config" | null }) {
+  return <Field label="نوع لینک اتصال"><Select name="link_delivery" defaultValue={value ?? ""}>
+    <option value="">{parent}</option>
+    <option value="subscription">لینک اشتراک</option>
+    <option value="config">فقط لینک تکی کانفیگ</option>
+  </Select></Field>
+}
 export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
   return <textarea className={cn("input textarea", className)} {...props} />
 }

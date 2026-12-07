@@ -17,7 +17,7 @@ from app.core.security import SecretBox
 from app.core.storefront import IDENTITY_SCHEMA, MAX_STOREFRONTS, StorefrontScope
 from app.core.storefront_migrations import bind_shared_identity, set_search_path
 from app.models import Storefront
-from app.services import audit, femify
+from app.services import audit
 from app.services.seed import seed
 
 Preset = Literal["standard", "femify"]
@@ -136,6 +136,8 @@ async def create(
     ):
         await seed(scoped_db)
         if preset == "femify":
+            from app.services import femify
+
             await femify.prepare(scoped_db)
     await db.execute(select(func.set_config("search_path", previous, True)))
     await audit.log(

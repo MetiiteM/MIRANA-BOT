@@ -822,6 +822,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/services/{service_id}/link-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Service Link Delivery */
+        patch: operations["service_link_delivery_api_admin_services__service_id__link_delivery_patch"];
+        trace?: never;
+    };
     "/api/admin/payments": {
         parameters: {
             query?: never;
@@ -2519,6 +2536,8 @@ export interface components {
             enabled: boolean;
             /** Is Test */
             is_test: boolean;
+            /** Link Delivery */
+            link_delivery?: ("subscription" | "config") | null;
             /** Visibility Json */
             visibility_json: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -2559,6 +2578,8 @@ export interface components {
              * @default false
              */
             is_test: boolean;
+            /** Link Delivery */
+            link_delivery?: ("subscription" | "config") | null;
             visibility?: components["schemas"]["Visibility"];
             /** Location Ids */
             location_ids?: number[];
@@ -2736,6 +2757,11 @@ export interface components {
         };
         /** @enum {string} */
         Segment: "all" | "expiring" | "expired" | "inactive" | "plan" | "location";
+        /** ServiceLinkDelivery */
+        ServiceLinkDelivery: {
+            /** Link Delivery */
+            link_delivery: ("subscription" | "config") | null;
+        };
         /** ServiceOut */
         ServiceOut: {
             /** Id */
@@ -2750,6 +2776,8 @@ export interface components {
             status: string;
             /** Source */
             source: string;
+            /** Link Delivery */
+            link_delivery?: ("subscription" | "config") | null;
             /** Deletion Requested */
             deletion_requested: boolean;
             /** Expires At */
@@ -4997,6 +5025,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    service_link_delivery_api_admin_services__service_id__link_delivery_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceLinkDelivery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceOut"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -342,6 +342,7 @@ class CommerceView:
         async with self.views.sessions() as session:
             user = await catalog.user_for(session, self.telegram_id)
             service = await orders.owned_service(session, user.id, service_id)
+            delivery = await subscriptions.link_delivery(session, service)
             has_gift = (
                 command == "s"
                 and service.source != "external"
@@ -352,19 +353,34 @@ class CommerceView:
             )
         ref = compact_id(service_id)
         external = service.source == "external"
-        url = subscriptions.subscription_url(service, self.views.cipher)
-        if command == "u":
+        if command in {"u", "q"}:
+            url = await subscriptions.connection_link(service, self.views.cipher, delivery)
             if not url:
+                if delivery == "config":
+                    await self.send(
+                        "config_unavailable", rows=[await self.action("back", f"s:{ref}:{page}")]
+                    )
+                    return
                 raise CommerceError("The subscription link is unavailable.")
-            await self.send(
-                "subscription_link",
-                {"url": url},
-                [await self.action("back", f"s:{ref}:{page}")],
-            )
-            return
-        if command == "q":
-            if not url:
-                raise CommerceError("The subscription link is unavailable.")
+            if command == "u":
+                rows = [await self.action("back", f"s:{ref}:{page}")]
+                if delivery == "config" and len(url.encode("utf-16-le")) <= 512:
+                    rows.insert(
+                        0,
+                        [
+                            InlineKeyboardButton(
+                                text=clip_text(await self.text("copy_config"), 64),
+                                copy_text=CopyTextButton(text=url),
+                                style="primary",
+                            )
+                        ],
+                    )
+                await self.send(
+                    "config_link" if delivery == "config" else "subscription_link",
+                    {"url": url},
+                    rows,
+                )
+                return
             await self.message.answer_photo(
                 await qr_photo(url),
                 caption=url if len(url.encode("utf-16-le")) <= 2048 else None,
@@ -387,9 +403,12 @@ class CommerceView:
             )
             return
         rows = []
+        url = subscriptions.subscription_url(service, self.views.cipher)
         if url:
             connection = await self.action("show_qr", f"q:{ref}")
-            if len(url.encode("utf-16-le")) <= 512:
+            if delivery == "config":
+                (link,) = await self.action("show_config", f"u:{ref}:{page}", style="primary")
+            elif len(url.encode("utf-16-le")) <= 512:
                 link = InlineKeyboardButton(
                     text=clip_text(await self.text("copy_subscription"), 64),
                     copy_text=CopyTextButton(text=url),

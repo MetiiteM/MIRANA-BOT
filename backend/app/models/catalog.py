@@ -13,6 +13,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.config import LinkDelivery
 from app.core.db import Base
 from app.models.common import CreatedMixin, IdentityMixin
 
@@ -70,6 +71,7 @@ class Plan(IdentityMixin, CreatedMixin, Base):
         CheckConstraint("traffic_bytes IS NULL OR traffic_bytes > 0", name="traffic_positive"),
         CheckConstraint("device_limit IS NULL OR device_limit > 0", name="device_limit_positive"),
         CheckConstraint("price >= 0", name="price_nonnegative"),
+        CheckConstraint("link_delivery IN ('subscription', 'config')", name="link_delivery"),
     )
 
     name: Mapped[str] = mapped_column(String(128))
@@ -82,6 +84,7 @@ class Plan(IdentityMixin, CreatedMixin, Base):
     sort: Mapped[int] = mapped_column(server_default=text("0"))
     enabled: Mapped[bool] = mapped_column(server_default=text("true"))
     is_test: Mapped[bool] = mapped_column(server_default=text("false"))
+    link_delivery: Mapped[LinkDelivery | None] = mapped_column(String(16))
     visibility_json: Mapped[dict[str, object]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb")
     )

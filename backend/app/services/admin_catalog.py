@@ -88,6 +88,8 @@ async def save_plan(
         require_family_price(data.price, data.is_test, data.tags)
         await require_sale_destination(db, ids)
     fields = data.model_dump(exclude={"visibility", "location_ids"})
+    if plan_id and "link_delivery" not in data.model_fields_set:
+        fields.pop("link_delivery", None)
     fields["visibility_json"] = data.visibility.model_dump(mode="json")
     plan = await db.get(Plan, plan_id, with_for_update=True) if plan_id else Plan(**fields)
     if plan is None:
@@ -106,7 +108,11 @@ async def save_plan(
         action="plan.update" if plan_id else "plan.create",
         entity="plan",
         entity_id=plan.id,
-        after={"enabled": plan.enabled, "location_ids": list(ids)},
+        after={
+            "enabled": plan.enabled,
+            "location_ids": list(ids),
+            "link_delivery": plan.link_delivery,
+        },
     )
     return plan
 

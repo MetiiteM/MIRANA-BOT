@@ -12,6 +12,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.config import LinkDelivery
 from app.payments.verification.rules import RiskPolicy
 from app.services.operations_texts import TEXTS as OPERATIONS_TEXTS
 from app.services.payment_texts import PAYMENT_TEXTS
@@ -82,6 +83,9 @@ CURRENCY_DISPLAY = Definition[Currency](
 )
 PLAN_BUTTON_STYLE = Definition[PlanButtonStyle](
     "plan_button_style", "string", "name", TypeAdapter(PlanButtonStyle)
+)
+LINK_DELIVERY = Definition[LinkDelivery](
+    "link_delivery", "string", "subscription", TypeAdapter(LinkDelivery)
 )
 
 
@@ -199,6 +203,7 @@ SETTINGS = (
     DEFAULT_LANGUAGE,
     CURRENCY_DISPLAY,
     PLAN_BUTTON_STYLE,
+    LINK_DELIVERY,
     PLAN_FAMILIES,
     FORCE_JOIN,
     BOT_FEATURE_FLAGS,
@@ -485,6 +490,13 @@ TEXTS = {
     "show_qr": {"fa": "کد اتصال QR", "en": "Connection QR"},
     "copy_subscription": {"fa": "کپی لینک اشتراک", "en": "Copy subscription link"},
     "show_subscription": {"fa": "نمایش لینک اشتراک", "en": "Show subscription link"},
+    "show_config": {"fa": "نمایش لینک کانفیگ", "en": "Show config link"},
+    "copy_config": {"fa": "کپی لینک کانفیگ", "en": "Copy config link"},
+    "config_link": {"fa": "لینک کانفیگ\n\n{{ url }}", "en": "Config link\n\n{{ url }}"},
+    "config_unavailable": {
+        "fa": "لینک کانفیگ فعلاً از پنل اتصال در دسترس نیست. کمی بعد دوباره امتحان کن.",
+        "en": "The connection panel could not provide a config link. Try again later.",
+    },
     "subscription_link": {
         "fa": "🔗 لینک اتصال\n\nلینک را در برنامهٔ اتصال وارد کنید و خصوصی نگه دارید.\n\n{{ url }}",
         "en": "🔗 Connection link\n\n"

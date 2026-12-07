@@ -15,6 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.config import LinkDelivery
 from app.core.db import Base
 from app.core.storefront import IDENTITY_SCHEMA
 from app.models.common import CreatedMixin, IdentityMixin
@@ -30,6 +31,7 @@ class Service(IdentityMixin, CreatedMixin, Base):
         ),
         CheckConstraint("traffic_used_cached >= 0", name="traffic_used_nonnegative"),
         CheckConstraint("source IN ('bot', 'external')", name="source"),
+        CheckConstraint("link_delivery IN ('subscription', 'config')", name="link_delivery"),
     )
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
@@ -38,6 +40,7 @@ class Service(IdentityMixin, CreatedMixin, Base):
     remote_ref: Mapped[str] = mapped_column(String(190))
     plan_snapshot: Mapped[dict[str, object]] = mapped_column(JSONB)
     sub_url_token: Mapped[str | None] = mapped_column(Text)
+    link_delivery: Mapped[LinkDelivery | None] = mapped_column(String(16))
     client_ref_enc: Mapped[str | None] = mapped_column(Text)
     deletion_requested: Mapped[bool] = mapped_column(server_default=text("false"))
     status: Mapped[str] = mapped_column(String(24), server_default="provisioning")

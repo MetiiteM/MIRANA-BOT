@@ -12,6 +12,7 @@ from sqlalchemy.exc import ArgumentError
 from app.core.storefront import StorefrontScope
 
 TOKEN_PATTERN = re.compile(r"[0-9]{5,16}:[A-Za-z0-9_-]{25,}")
+LinkDelivery = Literal["subscription", "config"]
 
 
 class Settings(BaseSettings):

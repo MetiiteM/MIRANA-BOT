@@ -333,6 +333,9 @@ server and the topic receives a status message.
    Telegram topics. You can register the same card in multiple bots. Payment
    amounts are reserved across the installation and daily card caps apply in
    each bot separately.
+   Choose the default under **Bot settings → Default connection link**.
+   Override it while editing a plan or an individual service. In direct config
+   mode, the Mirana server needs access to the panel's raw subscription URL.
 4. With Femify, review the bilingual copy and twelve subscription drafts.
    Enter a price and set at least one ready sales location before publishing
    a plan. Link Telegram administration from the selected bot's page and send

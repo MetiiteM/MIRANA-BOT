@@ -117,7 +117,9 @@ class ProvisioningHarness:
         await self.job(orders.PROVISION, handler)
 
 
-async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessions) -> None:
+async def test_bot_purchase_replays_provisioning_and_delivers_qr(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert gibibytes(107_374_182) == "0.1"
     assert gibibytes(1024**2) == "0.001"
     ticks = iter(range(100))
@@ -203,6 +205,45 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(sessions: Sessi
     await feed(runtime, callback_payload(14, close, photo=True))
     assert isinstance(stub.requests[-1], DeleteMessage)
     assert len(stub.sends) == 1
+
+    direct_link = "vless://fixture@example.invalid:443?security=tls#Example"
+
+    async def config_from_panel(url: str, client_id: str) -> str:
+        assert url.startswith("https://subscription.example.invalid/") and client_id
+        return direct_link
+
+    monkeypatch.setattr(subscriptions, "fetch_config", config_from_panel)
+    async with sessions.begin() as session:
+        plan = await session.get_one(Plan, plan_id)
+        service = await session.get_one(Service, service_id)
+        await SettingsStore().set(session, defaults.LINK_DELIVERY, "config", actor=audit.SYSTEM)
+        assert await subscriptions.link_delivery(session, service) == "config"
+        plan.link_delivery = "subscription"
+        assert await subscriptions.link_delivery(session, service) == "subscription"
+        await subscriptions.set_link_delivery(session, service_id, "config", audit.SYSTEM)
+        assert await subscriptions.link_delivery(session, service) == "config"
+
+    await feed(runtime, callback_payload(15, callback_for(home, "📦 سرویس‌های من")))
+    await feed(runtime, callback_payload(16, first_callback(stub.screens[-1])))
+    direct = stub.screens[-1]
+    assert direct.reply_markup is not None
+    assert "https://subscription.example.invalid/" not in direct.reply_markup.model_dump_json()
+    await feed(runtime, callback_payload(17, callback_for(direct, "نمایش لینک کانفیگ")))
+    assert stub.screens[-1].text and direct_link in stub.screens[-1].text
+    assert "https://subscription.example.invalid/" not in stub.screens[-1].text
+    await feed(runtime, callback_payload(18, callback_for(direct, "کد اتصال QR")))
+    config_photo = stub.requests[-1]
+    assert isinstance(config_photo, SendPhoto) and config_photo.caption == direct_link
+    async with sessions() as session:
+        notice = (await session.scalars(select(Job).where(Job.type == subscriptions.NOTIFY))).one()
+        await delivery.send(session, notice)
+    config_notice = stub.requests[-1]
+    assert isinstance(config_notice, SendPhoto) and config_notice.caption
+    assert (
+        direct_link in config_notice.caption
+        and "https://subscription.example.invalid/" not in config_notice.caption
+    )
+
     await feed(runtime, callback_payload(8, callback_for(detail, "حذف سرویس")))
     async with sessions() as session:
         service = await session.get(Service, service_id)
