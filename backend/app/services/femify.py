@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
 from app.core.errors import InvalidOperation
-from app.models import BotText, Plan
+from app.models import BotText, MenuLabel, MenuNode, Plan
 from app.schemas.admin import PlanValue
 from app.services import admin_catalog, admin_content, audit, catalog, defaults
 from app.services.settings import SettingsStore
@@ -40,6 +40,15 @@ FAMILIES = (
         (50, 100, 150, 200),
     ),
 )
+MENU = {
+    "buy": ("🛍", "خرید اشتراک", "Buy subscription"),
+    "my_services": ("💗", "سرویس‌های من", "My services"),
+    "wallet": ("💳", "کیف پول", "Wallet"),
+    "support": ("💌", "پشتیبانی", "Support"),
+    "guide": ("📲", "راهنمای اتصال", "Connection guide"),
+    "profile": ("👤", "حساب من", "My account"),
+    "referral": ("💝", "دعوت از دوست‌ها", "Invite friends"),
+}
 TEXTS = {
     "welcome": {
         "fa": "🎀 به دنیای فمیفای خوش اومدی!\n\nهر کیوتی، اینترنت مخصوص خودشو می‌خواد! :3\n"
@@ -66,7 +75,54 @@ TEXTS = {
         "en": "💬 Femify support\n\n"
         "Open a new ticket for help with your purchase, payment, or connection.",
     },
+    "plan_family_details": {
+        "fa": "{{ title }}\n\n{{ description }}\n\n⏳ اعتبار: {{ days }} روز\nحجم دلخواهت رو بزن ♡",
+        "en": "{{ title }}\n\n{{ description }}\n\n⏳ Valid for {{ days }} days\n"
+        "Pick your data allowance ♡",
+    },
+    "plan_family_mixed": {
+        "fa": "{{ title }}\n\n{{ description }}\n\nحجم و مدت دلخواهت رو بزن ♡",
+        "en": "{{ title }}\n\n{{ description }}\n\nPick the data and duration that suit you ♡",
+    },
+    "plan_family_empty": {
+        "fa": "{{ title }}\n\n{{ description }}\n\nاین خانواده هنوز برای خرید باز نشده. "
+        "می‌تونی دسته‌های دیگه رو ببینی ♡",
+        "en": "{{ title }}\n\n{{ description }}\n\nThis family isn't on sale yet. "
+        "You can browse the other families ♡",
+    },
 }
+
+
+async def _prepare_menu(db: AsyncSession) -> None:
+    await lock_key(db, "menu", "tree")
+    builtin = {key: (kind, fa, en) for key, kind, fa, en in defaults.MENU}
+    nodes = list(await db.scalars(select(MenuNode).order_by(MenuNode.sort, MenuNode.id)))
+    root = next((node for node in nodes if node.key == "main"), None)
+    children = [node for node in nodes if root is not None and node.parent_id == root.id]
+    stock_layout = [node.key for node in children] == list(builtin) and all(
+        node.same_row == (node.key in defaults.MENU_PAIRED) for node in children
+    )
+    for node in nodes:
+        if node.key not in MENU:
+            continue
+        kind, stock_fa, stock_en = builtin[node.key]
+        if node.type != kind or (kind == "action" and node.action_ref != node.key):
+            continue
+        icon, fa, en = MENU[node.key]
+        changed = node.icon == defaults.MENU_ICONS.get(node.key) and node.icon != icon
+        if changed:
+            node.icon = icon
+            if node.key == "wallet" and stock_layout:
+                node.same_row = True
+        for lang, stock, value in (("fa", stock_fa, fa), ("en", stock_en, en)):
+            label = await db.get(MenuLabel, (node.id, lang), with_for_update=True)
+            if label is not None and label.label == stock and stock != value:
+                label.label = value
+                changed = True
+        if changed:
+            await audit.log(
+                db, actor=audit.SYSTEM, action="menu.femify", entity="menu_node", entity_id=node.id
+            )
 
 
 async def prepare(db: AsyncSession) -> int:
@@ -87,6 +143,7 @@ async def prepare(db: AsyncSession) -> int:
                 text.updated_by is None and text.value == defaults.TEXTS[key][language]
             ):
                 await admin_content.save_text(db, key, language, value, audit.SYSTEM)
+    await _prepare_menu(db)
 
     created = 0
     for index, (family, days, volumes) in enumerate(FAMILIES):

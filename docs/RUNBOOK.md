@@ -335,6 +335,14 @@ server and the topic receives a status message.
    Enter a price and set at least one ready sales location before publishing
    a plan. Link Telegram administration from the selected bot's page and send
    its separate `/admin CODE` to that bot.
+
+   For a bot that is already registered, apply the updated Femify design by
+   supplying its registered username. Customized text, menu edits and
+   existing plan drafts are preserved.
+
+   ```sh
+   sudo docker exec -it mirana-web python -m app.cli.femify --bot femifybot --apply
+   ```
 5. Return to **Main bot → Sales bots** and enable it. Disable it from the same
    page to pause Telegram updates and jobs while retaining data. An in-progress
    job can finish before the worker stops. If Telegram reports an unrelated

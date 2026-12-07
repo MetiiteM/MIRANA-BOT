@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added Femify menu styling and plan-screen copy, with targeted setup for an
+  already registered additional bot.
+
 ## 0.5.12
 
 - Manage extra Telegram sales bots from one owner dashboard, with independent

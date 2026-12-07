@@ -1,5 +1,12 @@
 # Decisions
 
+## Apply the Femify design to a registered bot
+
+The setup command accepts the registered Telegram username and opens that bot's
+storefront schema before writing. Existing plan markers protect edited drafts.
+Menu icons and labels are refreshed from their stock values, and the compact
+layout applies when the original button order and row grouping are present.
+
 ## Optional Femify storefront
 
 Plan families are an ordered database setting. Existing plan tags associate

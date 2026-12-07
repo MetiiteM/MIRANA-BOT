@@ -525,7 +525,7 @@ Disabling a bot pauses processing and retains its settings, records, and queue.
 Use full installation exports for migration and recovery. Backups delivered
 to Telegram expose only the selected bot's encrypted data.
 
-The Femify preset seeds the original bilingual copy and the four draft sizes in
+The Femify preset seeds bilingual storefront copy, branded menu buttons and the four draft sizes in
 each of Softie, Cutie Plus, and Princess. Drafts are disabled, cost zero, and
 have no destination. The owner sets prices and assigns destinations before sale.
 

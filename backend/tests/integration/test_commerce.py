@@ -236,7 +236,13 @@ async def test_femify_drafts_publish_to_their_own_family(sessions: Sessions) -> 
     await feed(runtime, command_payload(1))
     home = stub.screens[-1]
     assert "به دنیای فمیفای" in home.text
-    buy = callback_for(home, "🛒 خرید اشتراک")
+    buy = callback_for(home, "🛍 خرید اشتراک")
+    assert isinstance(home.reply_markup, InlineKeyboardMarkup)
+    assert [button.text for button in home.reply_markup.inline_keyboard[1]] == [
+        "💗 سرویس‌های من",
+        "💳 کیف پول",
+    ]
+    assert callback_for(home, "💌 پشتیبانی")
     await feed(runtime, callback_payload(2, buy))
     families = stub.screens[-1]
     assert isinstance(families.reply_markup, InlineKeyboardMarkup)
@@ -248,7 +254,7 @@ async def test_femify_drafts_publish_to_their_own_family(sessions: Sessions) -> 
     ]
     softie = callback_for(families, "🎀 Softie")
     await feed(runtime, callback_payload(3, softie))
-    assert "فعلاً پلنی در این دسته برای خرید فعال نیست" in stub.screens[-1].text
+    assert "این خانواده هنوز برای خرید باز نشده" in stub.screens[-1].text
     await feed(runtime, callback_payload(4, callback_for(stub.screens[-1], "بازگشت")))
     assert stub.screens[-1].text == families.text
 
