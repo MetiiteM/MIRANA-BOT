@@ -11,6 +11,7 @@ plans, payments, and connections to 3x-ui panels.
 - Accept card-to-card transfers with receipt review, and manage customer wallets.
 - Manage plans, orders, customers, support tickets, and bot menus from the web
   dashboard.
+- Manage separate sales bots, including a Femify preset, from one dashboard.
 - Monitor panel health and manage encrypted backups with `miranabot`.
 
 ## Quick start
@@ -23,7 +24,7 @@ for the Linux user running the command.
 Paste this single command into an interactive Bash session on the server.
 
 ```bash
-git clone -b v0.5.11 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
+git clone -b v0.5.12 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer checks the host, sets up Docker Compose as needed, and installs

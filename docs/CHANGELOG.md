@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.12
+
 - Manage extra Telegram sales bots from one owner dashboard, with independent
   shop data, settings, payments, support, and jobs. Existing installations keep
   their original bot and data. New bots start disabled and can use Femify.

@@ -1,9 +1,11 @@
 # Mirana operations
 
-## Prepare a Femify bot
+## Prepare a standalone Femify installation
 
-Use a dedicated Mirana installation with Femify's Telegram bot token and a
-separate database. After the application has installed and run its migrations,
+To run Femify alongside the main bot in one installation, see
+[Add another sales bot](#add-another-sales-bot). For a standalone Femify
+installation, use its Telegram bot token and a separate database. After the
+application has installed and run its migrations,
 preview the included catalog with `python -m app.cli.femify` from the project
 environment. To apply it on a Compose installation, run:
 
@@ -194,7 +196,7 @@ To get the new menu on an older installation, update the existing checkout
 once. Run this from the directory containing `MIRANA-BOT`.
 
 ```bash
-git -C MIRANA-BOT fetch origin tag v0.5.11 && git -C MIRANA-BOT checkout --detach v0.5.11 && bash MIRANA-BOT/deploy/install.sh --setup
+git -C MIRANA-BOT fetch origin tag v0.5.12 && git -C MIRANA-BOT checkout --detach v0.5.12 && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer preserves host settings and uses the same encrypted backup
