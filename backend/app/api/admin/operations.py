@@ -23,9 +23,9 @@ OperationsRead = Annotated[
 ]
 SupportRead = Annotated[admin_auth.Current, Depends(require("support.write"))]
 BroadcastRead = Annotated[admin_auth.Current, Depends(require("broadcasts.read"))]
-BroadcastWrite = Annotated[admin_auth.Current, Depends(require("broadcasts.write", elevated=True))]
+BroadcastWrite = Annotated[admin_auth.Current, Depends(require("broadcasts.write"))]
 BackupRead = Annotated[admin_auth.Current, Depends(require("backups.read"))]
-BackupWrite = Annotated[admin_auth.Current, Depends(require("backups.write", elevated=True))]
+BackupWrite = Annotated[admin_auth.Current, Depends(require("backups.write"))]
 
 
 @router.get("/operations")

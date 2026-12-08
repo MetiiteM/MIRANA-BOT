@@ -14,20 +14,6 @@ from app.services.settings import Definition, SettingsStore
 
 _DEFINITIONS: dict[str, Definition[Any]] = {item.key: item for item in defaults.SETTINGS}
 _ACTIONS = {key for key, kind, _, _ in defaults.MENU if kind == "action"}
-_ROUTINE_SETTINGS = frozenset(
-    {
-        defaults.DEFAULT_LANGUAGE.key,
-        defaults.CURRENCY_DISPLAY.key,
-        defaults.PLAN_BUTTON_STYLE.key,
-        defaults.LINK_DELIVERY.key,
-        defaults.EXPIRY_WARNING_DAYS.key,
-        defaults.TRAFFIC_WARNING_PERCENT.key,
-    }
-)
-
-
-def requires_setting_step_up(key: str) -> bool:
-    return key not in _ROUTINE_SETTINGS
 
 
 async def list_settings(db: AsyncSession) -> list[SettingOut]:

@@ -12,9 +12,9 @@ from app.services import admin_auth, admin_identities
 
 router = APIRouter(dependencies=[Depends(signed_in)])
 AdminRead = Annotated[admin_auth.Current, Depends(require("admins.read"))]
-AdminWrite = Annotated[admin_auth.Current, Depends(require("admins.write", elevated=True))]
+AdminWrite = Annotated[admin_auth.Current, Depends(require("admins.write"))]
 RolesRead = Annotated[admin_auth.Current, Depends(require("roles.read"))]
-RolesWrite = Annotated[admin_auth.Current, Depends(require("roles.write", elevated=True))]
+RolesWrite = Annotated[admin_auth.Current, Depends(require("roles.write"))]
 
 
 @router.get("/admins", tags=["admin identities"])

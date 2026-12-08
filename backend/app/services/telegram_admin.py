@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import AuthorizationError
 from app.jobs import queue
-from app.models import Admin, AdminSession, Role, TelegramAdminAccess
-from app.services import admin_auth, admin_identities, audit
+from app.models import Admin, AdminSession, Role, Storefront, TelegramAdminAccess
+from app.services import admin_auth, admin_identities, audit, defaults
 
 CODE_TTL = timedelta(minutes=3)
 ACCESS_TTL = timedelta(minutes=30)
@@ -40,13 +40,12 @@ CONSOLE_PERMISSIONS = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class Access:
-    admin_id: int
+    admin: Admin
     generation: str
     role_key: str
     permissions: frozenset[str]
     active_until: datetime | None
     _row: TelegramAdminAccess = field(repr=False)
-    _web_identity: admin_auth.Current | None = field(repr=False)
 
     def stage(self, action: str, *, value: str = "") -> str:
         nonce = token_urlsafe(8)
@@ -72,20 +71,15 @@ class Access:
         return audit.Actor("admin", self.admin_id)
 
     @property
-    def elevated(self) -> bool:
-        return self._web_identity is not None and self._web_identity.elevated
+    def admin_id(self) -> int:
+        return self.admin.id
 
-    def web_identity(self) -> admin_auth.Current:
-        if self._web_identity is None or not self._web_identity.elevated:
-            raise AuthorizationError("Recent administrator confirmation is required.")
-        return self._web_identity
+    def allows(self, *permissions: str) -> bool:
+        return self.permissions.issuperset(permissions)
 
-    def allows(self, *permissions: str, elevated: bool = False) -> bool:
-        return self.permissions.issuperset(permissions) and (self.elevated or not elevated)
-
-    def require(self, *permissions: str, elevated: bool = False) -> None:
-        if not self.allows(*permissions, elevated=elevated):
-            raise AuthorizationError("Administrator permission or recent confirmation required.")
+    def require(self, *permissions: str) -> None:
+        if not self.allows(*permissions):
+            raise AuthorizationError("Administrator permission required.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +93,6 @@ class Status:
     persistent_owner: bool = False
     active_until: datetime | None = None
     pending_until: datetime | None = None
-    elevated_until: datetime | None = None
 
 
 def configured_bot(settings: Settings) -> int | None:
@@ -118,18 +111,40 @@ def eligible(ctx: admin_auth.Current, bot_id: int | None) -> bool:
     )
 
 
-async def has_linked_owner(db: AsyncSession, telegram_id: int) -> bool:
-    owner = await db.scalar(
-        select(Admin.id)
-        .join(Role, Role.id == Admin.role_id)
-        .where(
-            Admin.telegram_id == telegram_id,
-            Admin.status == "active",
-            Role.key == "owner",
+async def _identity(
+    db: AsyncSession, telegram_id: int, *, lock: bool = False
+) -> tuple[Admin, str] | None:
+    scope = db.info.get("storefront")
+    assigned = None
+    if scope is not None:
+        owner = select(Storefront.owner_telegram_id).where(Storefront.bot_id == scope.bot_id)
+        assigned = await db.scalar(
+            owner.with_for_update(read=True, key_share=True) if lock else owner
         )
-        .limit(1)
+    if assigned is not None and assigned != telegram_id:
+        return None
+    statement = (
+        select(Admin, Role.key)
+        .join(Role, Role.id == Admin.role_id)
+        .where(Admin.telegram_id == telegram_id, Admin.status == "active")
+        .execution_options(populate_existing=True)
     )
-    return owner is not None
+    if lock:
+        statement = statement.with_for_update(of=Admin)
+    result = (await db.execute(statement)).one_or_none()
+    if result is None:
+        return None
+    admin, role = result
+    if assigned is not None:
+        return admin, "owner"
+    if admin.telegram_only or role == "operator" or (scope is not None and role != "owner"):
+        return None
+    return admin, role
+
+
+async def has_linked_owner(db: AsyncSession, telegram_id: int) -> bool:
+    result = await _identity(db, telegram_id)
+    return result is not None and result[1] == "owner"
 
 
 def _bound(row: TelegramAdminAccess, admin: Admin, bot_id: int | None) -> bool:
@@ -160,20 +175,9 @@ async def _web_session(
     return web
 
 
-def _elevated_until(
-    row: TelegramAdminAccess, web: AdminSession | None, now: datetime
-) -> datetime | None:
-    if web is None or web.elevated_until is None:
-        return None
-    deadline = min(
-        row.confirmed_until, web.elevated_until, web.expires_at, web.last_seen_at + admin_auth.IDLE
-    )
-    return deadline if deadline > now else None
-
-
 async def issue(db: AsyncSession, ctx: admin_auth.Current, bot_id: int | None) -> Grant:
-    if not eligible(ctx, bot_id) or not ctx.elevated or ctx.session.elevated_until is None:
-        raise AuthorizationError("Link your Telegram account and confirm your identity first.")
+    if not eligible(ctx, bot_id) or ctx.role_key == "owner":
+        raise AuthorizationError("This account does not need a Telegram sign-in code.")
     telegram_id = ctx.admin.telegram_id
     admin = await db.get_one(Admin, ctx.admin.id, with_for_update=True, populate_existing=True)
     if (
@@ -188,10 +192,9 @@ async def issue(db: AsyncSession, ctx: admin_auth.Current, bot_id: int | None) -
     if existing is not None and existing.persistent_owner and _bound(existing, admin, bot_id):
         raise AuthorizationError("The owner already has Telegram access.")
     now = await queue.database_now(db)
-    confirmed = ctx.session.elevated_until
-    expires = min(now + CODE_TTL, confirmed)
-    if expires <= now:
-        raise AuthorizationError("Recent administrator authentication is required.")
+    expires = min(
+        now + CODE_TTL, ctx.session.expires_at, ctx.session.last_seen_at + admin_auth.IDLE
+    )
     code = token_urlsafe(24)
     values = {
         "web_session_hash": ctx.session.token_hash,
@@ -202,7 +205,6 @@ async def issue(db: AsyncSession, ctx: admin_auth.Current, bot_id: int | None) -
         "code_hash": admin_auth.digest(code),
         "code_expires_at": expires,
         "active_until": None,
-        "confirmed_until": confirmed,
         "intent": None,
         "persistent_owner": False,
     }
@@ -223,36 +225,17 @@ async def issue(db: AsyncSession, ctx: admin_auth.Current, bot_id: int | None) -
     return Grant(code, expires)
 
 
-async def confirm_sensitive(db: AsyncSession, ctx: admin_auth.Current, bot_id: int | None) -> None:
-    if (
-        not eligible(ctx, bot_id)
-        or ctx.role_key != "owner"
-        or not ctx.elevated
-        or ctx.session.elevated_until is None
-    ):
-        raise AuthorizationError("Confirm the owner's identity first.")
-    admin = await db.get_one(Admin, ctx.admin.id, with_for_update=True, populate_existing=True)
-    row = await db.get(TelegramAdminAccess, admin.id, with_for_update=True, populate_existing=True)
-    if (
-        row is None
-        or not row.persistent_owner
-        or not _bound(row, admin, bot_id)
-        or ctx.session.security_version != admin.security_version
-    ):
-        raise AuthorizationError("An active owner Telegram grant is required.")
-    row.web_session_hash = ctx.session.token_hash
-    row.confirmed_until = ctx.session.elevated_until
-    row.intent = None
-    await audit.log(
-        db, actor=ctx.actor, action="admin.telegram.confirmed", entity="admin", entity_id=admin.id
-    )
-
-
 async def status(
     db: AsyncSession,
     ctx: admin_auth.Current,
     bot_id: int | None,
 ) -> Status:
+    if (
+        bot_id is not None
+        and ctx.admin.telegram_id is not None
+        and await has_linked_owner(db, ctx.admin.telegram_id)
+    ):
+        return Status(persistent_owner=True)
     if not eligible(ctx, bot_id):
         return Status()
     row = await db.get(TelegramAdminAccess, ctx.admin.id)
@@ -260,10 +243,6 @@ async def status(
     if row is None or not _bound(row, ctx.admin, bot_id):
         return Status()
     web = await _web_session(db, row, ctx.admin, now)
-    if row.persistent_owner:
-        if ctx.role_key != "owner":
-            return Status()
-        return Status(persistent_owner=True, elevated_until=_elevated_until(row, web, now))
     if web is None:
         return Status()
     active = (
@@ -280,27 +259,13 @@ async def _find(
     telegram_id: int,
     bot_id: int,
 ) -> tuple[Admin, str, TelegramAdminAccess, datetime] | None:
-    result = (
-        await db.execute(
-            select(Admin, Role.key)
-            .join(Role, Role.id == Admin.role_id)
-            .where(Admin.telegram_id == telegram_id, Admin.status == "active")
-            .with_for_update(of=Admin)
-            .execution_options(populate_existing=True)
-        )
-    ).one_or_none()
-    if result is None:
+    identity = await _identity(db, telegram_id, lock=True)
+    if identity is None:
         return None
-    admin, role_key = result
-    if role_key == "operator" or (db.info.get("storefront") is not None and role_key != "owner"):
-        return None
+    admin, role_key = identity
     row = await db.get(TelegramAdminAccess, admin.id, with_for_update=True, populate_existing=True)
     now = await queue.database_now(db)
     if row is None or not _bound(row, admin, bot_id):
-        return None
-    if row.persistent_owner and (
-        role_key != "owner" or not await admin_auth.has_second_factor(db, admin)
-    ):
         return None
     return admin, role_key, row, now
 
@@ -319,15 +284,10 @@ async def connect(db: AsyncSession, telegram_id: int, bot_id: int, code: str) ->
     ):
         return False
     web = await _web_session(db, row, admin, now)
-    if _elevated_until(row, web, now) is None:
+    if web is None or role_key == "owner":
         return False
     row.code_hash = None
-    if role_key == "owner":
-        row.persistent_owner = True
-        row.web_session_hash = None
-        row.confirmed_until = now
-    else:
-        row.active_until = now + ACCESS_TTL
+    row.active_until = now + ACCESS_TTL
     await audit.log(
         db,
         actor=audit.Actor("admin", admin.id),
@@ -340,25 +300,44 @@ async def connect(db: AsyncSession, telegram_id: int, bot_id: int, code: str) ->
 
 
 async def active(db: AsyncSession, telegram_id: int, bot_id: int) -> Access | None:
-    found = await _find(db, telegram_id, bot_id)
-    if found is None:
+    identity = await _identity(db, telegram_id, lock=True)
+    if identity is None:
         return None
-    admin, role_key, row, now = found
+    admin, role_key = identity
+    row = await db.get(TelegramAdminAccess, admin.id, with_for_update=True, populate_existing=True)
+    now = await queue.database_now(db)
+    if role_key == "owner":
+        if row is None:
+            row = TelegramAdminAccess(admin_id=admin.id)
+            db.add(row)
+        if not row.persistent_owner or not _bound(row, admin, bot_id):
+            row.security_version = admin.security_version
+            row.telegram_id = telegram_id
+            row.bot_id = bot_id
+            row.generation = token_urlsafe(8)
+            row.code_expires_at = now
+            row.code_hash = None
+            row.web_session_hash = None
+            row.active_until = None
+            row.persistent_owner = True
+            row.intent = None
+        return Access(admin, row.generation, role_key, defaults.OWNER_PERMISSIONS, None, row)
+    if (
+        row is None
+        or row.persistent_owner
+        or not _bound(row, admin, bot_id)
+        or row.active_until is None
+        or row.active_until <= now
+    ):
+        return None
     web = await _web_session(db, row, admin, now)
-    deadline = None
-    if not row.persistent_owner:
-        if web is None or row.active_until is None or row.active_until <= now:
-            return None
-        deadline = min(row.active_until, web.expires_at, web.last_seen_at + admin_auth.IDLE)
+    if web is None:
+        return None
     permissions = await admin_identities.grants(db, admin.role_id)
     if not permissions & CONSOLE_PERMISSIONS:
         return None
-    current = (
-        admin_auth.Current(admin, web, role_key, permissions, True, True)
-        if web is not None and _elevated_until(row, web, now) is not None
-        else None
-    )
-    return Access(admin.id, row.generation, role_key, permissions, deadline, row, current)
+    deadline = min(row.active_until, web.expires_at, web.last_seen_at + admin_auth.IDLE)
+    return Access(admin, row.generation, role_key, permissions, deadline, row)
 
 
 async def revoke(db: AsyncSession, admin_id: int) -> None:

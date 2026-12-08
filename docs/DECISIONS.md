@@ -450,3 +450,16 @@ operator-assigned prices, destinations, or edited copy.
   subscription URL to obtain a direct config matching the service's client
   identity. Avoid caching credentials and treat unavailable direct configs as
   unavailable, including in ready notifications.
+
+
+### Management sign-in and additional bot owners
+
+- Validate the password and second factor when entering the web panel.
+  Authorize operations from that session and audit protected changes.
+- Give private Telegram access directly to the active configured owner of
+  that bot. Use a Telegram-only audit identity when the assigned account is
+  new. A different assignment disallows the previous Telegram identity;
+  it does not give the assigned account installation-wide web authority.
+- Reconcile additional bot transports and workers against the credential
+  version. Keep the same Telegram bot ID when rotating a token so shop data,
+  queues, callbacks, and customer ownership stay scoped to the same bot.

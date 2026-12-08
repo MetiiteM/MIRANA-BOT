@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Require password and two-step verification at web sign-in. Administrative
+  actions use the active session and role permissions.
+- Open private Telegram management directly for the configured owner. Set
+  or change an additional bot's Telegram owner, names, and replacement token.
+
 - Choose whether the bot delivers a subscription URL or one directly usable
   config link, with overrides per plan and per service.
 - Allow a payment card to be registered in multiple sales bots with shared

@@ -13,17 +13,17 @@ from app.services import admin_auth, admin_marketing
 
 router = APIRouter(dependencies=[Depends(signed_in)], tags=["admin marketing"])
 Read = Annotated[admin_auth.Current, Depends(require("marketing.read"))]
-Write = Annotated[admin_auth.Current, Depends(require("marketing.write", elevated=True))]
+Write = Annotated[admin_auth.Current, Depends(require("marketing.write"))]
 CouponRead = Annotated[
     admin_auth.Current, Depends(require("marketing.read", "operator.scoped", any_of=True))
 ]
 CouponWrite = Annotated[
     admin_auth.Current,
-    Depends(require("marketing.write", "operator.scoped", elevated=True, any_of=True)),
+    Depends(require("marketing.write", "operator.scoped", any_of=True)),
 ]
 Operator = Annotated[admin_auth.Current, Depends(require("operator.scoped"))]
 AdminsRead = Annotated[admin_auth.Current, Depends(require("admins.read"))]
-AdminsWrite = Annotated[admin_auth.Current, Depends(require("admins.write", elevated=True))]
+AdminsWrite = Annotated[admin_auth.Current, Depends(require("admins.write"))]
 
 
 def _scoped(ctx: admin_auth.Current) -> int:

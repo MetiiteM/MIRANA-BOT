@@ -1,3 +1,5 @@
+from typing import Protocol
+
 import pyotp
 from pydantic import JsonValue, SecretStr
 from sqlalchemy import delete, func, select
@@ -13,6 +15,20 @@ from app.services import audit
 from app.services.admin_auth import Current
 
 
+class Administrator(Protocol):
+    @property
+    def admin(self) -> Admin: ...
+
+    @property
+    def role_key(self) -> str: ...
+
+    @property
+    def permissions(self) -> frozenset[str]: ...
+
+    @property
+    def actor(self) -> audit.Actor: ...
+
+
 async def grants(db: AsyncSession, role_id: int) -> frozenset[str]:
     return frozenset(
         await db.scalars(
@@ -23,7 +39,7 @@ async def grants(db: AsyncSession, role_id: int) -> frozenset[str]:
     )
 
 
-async def _delegable(db: AsyncSession, role_id: int, ctx: Current) -> Role:
+async def _delegable(db: AsyncSession, role_id: int, ctx: Administrator) -> Role:
     role = await db.get(Role, role_id)
     if role is None:
         raise NotFound("Role not found.")
@@ -63,11 +79,15 @@ async def create_admin(
     return row, secret
 
 
-async def update_admin(db: AsyncSession, admin_id: int, data: AdminUpdate, ctx: Current) -> Admin:
+async def update_admin(
+    db: AsyncSession, admin_id: int, data: AdminUpdate, ctx: Administrator
+) -> Admin:
     await lock_key(db, "admin", "roles")
     row = await db.get(Admin, admin_id, with_for_update=True, populate_existing=True)
     if row is None:
         raise NotFound("Administrator not found.")
+    if row.telegram_only:
+        raise InvalidOperation("Manage this Telegram identity from the bot owner settings.")
     old_role = await _delegable(db, row.role_id, ctx)
     role = await _delegable(db, data.role_id, ctx) if data.role_id is not None else old_role
     status = data.status or row.status

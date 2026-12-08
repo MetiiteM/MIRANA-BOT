@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from aiogram import Bot
-from aiogram.methods import DeleteWebhook, GetMe, GetWebhookInfo, SetWebhook
+from aiogram.methods import DeleteWebhook, GetMe, GetWebhookInfo, SetMyName, SetWebhook
 from aiogram.methods.base import TelegramMethod
 from aiogram.types import User as TelegramUser
 from aiogram.types import WebhookInfo
@@ -31,7 +31,16 @@ from app.jobs import queue
 from app.models import Admin, AdminSession, BotText, Job, Plan, PlanLocation, Role, Ticket, User
 from app.payments.base import Checkout, ReceiptImage
 from app.payments.card_to_card import CardToCard
-from app.services import admin_auth, audit, checkout, defaults, ledger, storefronts, support
+from app.services import (
+    admin_auth,
+    audit,
+    checkout,
+    defaults,
+    ledger,
+    storefronts,
+    support,
+    telegram_admin,
+)
 from app.services.seed import seed
 from tests.integration.test_bot_runtime import (
     Sessions,
@@ -72,11 +81,16 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
             await connection.run_sync(migrate, existing=True)
             await seed(db)
             owner_role = (await db.scalars(select(Role).where(Role.key == "owner"))).one()
-            owner = Admin(username="local-owner", password_hash="fixture", role_id=owner_role.id)
-            db.add(owner)
+            owner_id = await db.scalar(
+                text(
+                    "INSERT INTO admins (username, password_hash, role_id) "
+                    "VALUES ('local-owner', 'fixture', :role) RETURNING id"
+                ),
+                {"role": owner_role.id},
+            )
+            assert owner_id is not None
             (await db.get_one(BotText, ("welcome", "fa"))).value = "متن ربات اصلی"
             await db.flush()
-            owner_id = owner.id
             await connection.run_sync(migrate)
 
         async with sessions.begin() as db:
@@ -105,7 +119,7 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
         async with scope.sessions.begin() as db:
             assert (
                 await db.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0019_link_delivery"
+                == "0020_storefront_owners"
             )
             assert (await db.get_one(Admin, owner_id)).username == "local-owner"
             rows = list(await db.scalars(select(Plan)))
@@ -192,20 +206,27 @@ class MockBotAPI(StubTelegram):
         super().__init__()
         self.webhook = ""
         self.live = asyncio.Event()
+        self.name = "Test bot"
+        self.webhook_tokens: list[str] = []
 
     async def make_request(
         self, bot: Bot, method: TelegramMethod[Any], timeout: int | None = None
     ) -> Any:
         if isinstance(method, GetMe):
             return TelegramUser(
-                id=bot.id, is_bot=True, first_name="Test bot", username=f"fixture_{bot.id}_bot"
+                id=bot.id, is_bot=True, first_name=self.name, username=f"fixture_{bot.id}_bot"
             )
+        if isinstance(method, SetMyName):
+            assert method.name is not None
+            self.name = method.name
+            return True
         if isinstance(method, GetWebhookInfo):
             return WebhookInfo(
                 url=self.webhook, has_custom_certificate=False, pending_update_count=0
             )
         if isinstance(method, SetWebhook):
             self.webhook = method.url
+            self.webhook_tokens.append(bot.token)
             self.live.set()
             return True
         if isinstance(method, DeleteWebhook):
@@ -260,7 +281,6 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
                     expires_at=now + timedelta(hours=1),
                     last_seen_at=now,
                     request_window_at=now,
-                    elevated_until=now + timedelta(minutes=5),
                 )
             )
             if key == "owner":
@@ -274,7 +294,6 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
                         expires_at=now + timedelta(hours=1),
                         last_seen_at=now,
                         request_window_at=now,
-                        elevated_until=now + timedelta(minutes=5),
                     )
                 )
 
@@ -300,11 +319,8 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
             assert (await client.get(path + "/auth/session")).status_code == 200
             assert (await client.get(path + "/plans")).json()["total"] == 12
             assert (await client.get("/api/admin/plans")).json()["total"] == 0
-            grant = await client.post(path + "/auth/telegram", headers=csrf)
-            assert grant.status_code == 200
-            assert (await client.get(path + "/auth/telegram")).json()["pending_until"]
-            primary_grant = await client.get("/api/admin/auth/telegram")
-            assert primary_grant.status_code == 200 and not primary_grant.json()["pending_until"]
+            assert (await client.get(path + "/auth/telegram")).json()["persistent_owner"]
+            assert (await client.get("/api/admin/auth/telegram")).json()["persistent_owner"]
 
             card = {
                 "number": card_number(7).get_secret_value(),
@@ -402,6 +418,46 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
             assert accepted.status_code == 200 and len(extra_api.screens) == 1
             assert not main_api.screens
 
+            identity_url = f"/api/admin/storefronts/{bot_id}/identity"
+            replacement = f"{bot_id}:zyxwvutsrqponmlkjihgfedcba123456"
+            profile = {
+                "label": "Femify Plus",
+                "telegram_name": "Femify test",
+                "owner_telegram_id": 75002,
+            }
+            bad_token = await client.put(
+                identity_url, json={**profile, "token": "123456:" + "A" * 32}, headers=csrf
+            )
+            assert bad_token.status_code == 400
+            updated = await client.put(
+                identity_url, json={**profile, "token": replacement}, headers=csrf
+            )
+            assert updated.status_code == 200 and updated.json()["owner_telegram_id"] == 75002
+            assert updated.json()["telegram_name"] == extra_api.name == "Femify test"
+            assert replacement not in updated.text
+            async with scoped.sessions.begin() as db:
+                assert await telegram_admin.active(db, 75001, bot_id) is None
+                assigned = await telegram_admin.active(db, 75002, bot_id)
+                assert assigned is not None and assigned.admin.telegram_only
+                assert assigned.active_until is None and assigned.allows(
+                    "cards.write", "settings.write"
+                )
+            async with sessions.begin() as db:
+                assert await telegram_admin.active(db, 75002, 123456) is None
+            async with asyncio.timeout(18):
+                while replacement not in extra_api.webhook_tokens:
+                    await asyncio.sleep(0.1)
+            assert extra_api.webhook_tokens == [extra_token, replacement]
+            assert (
+                await client.post(target, json=command_payload(21), headers=secret)
+            ).status_code == 403
+            rotated = await app.state.storefronts.resolve(bot_id)
+            assert rotated.settings.telegram_webhook_secret is not None
+            new_secret = hook(rotated.settings.telegram_webhook_secret.get_secret_value())
+            assert (
+                await client.post(target, json=command_payload(21), headers=new_secret)
+            ).status_code == 200
+
             paused = await client.patch(
                 f"/api/admin/storefronts/{bot_id}",
                 json={"enabled": False},
@@ -411,7 +467,7 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
             assert (
                 await client.post(target, json=command_payload(21), headers=secret)
             ).status_code == 404
-            assert len(extra_api.screens) == 1
+            assert len(extra_api.screens) == 2
     finally:
         async with cleanup.begin() as connection:
             await connection.execute(DropSchema(schema, cascade=True, if_exists=True))

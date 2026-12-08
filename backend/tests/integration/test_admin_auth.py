@@ -123,19 +123,6 @@ class Case:
         assert response.status_code == 200
         return dict(response.json())
 
-    async def elevate(self, csrf: str, username: str = "owner") -> None:
-        headers = {"X-CSRF-Token": csrf}
-        response = await self.client.post(
-            BASE + "/auth/step-up/start", headers=headers, json={"password": PASSWORD}
-        )
-        assert response.status_code == 200
-        finished = await self.client.post(
-            BASE + "/auth/step-up/finish",
-            headers=headers,
-            json={"token": response.json()["token"], "method": "totp", "code": self.code(username)},
-        )
-        assert finished.status_code == 204
-
 
 @pytest_asyncio.fixture
 async def admin_case(sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Case]:
@@ -192,7 +179,6 @@ async def test_operator_discounts_and_customer_queries_are_scoped(
 
     token = (await case.login())["csrf_token"]
     headers = {"X-CSRF-Token": token}
-    await case.elevate(token)
     assert (
         await case.client.put(
             BASE + f"/operators/assignment/{assigned_id}",
@@ -222,7 +208,6 @@ async def test_operator_discounts_and_customer_queries_are_scoped(
     users = (await case.client.get(BASE + "/operator/users")).json()["items"]
     assert [user["id"] for user in users] == [assigned_id]
     assert "telegram_id" not in users[0]
-    await case.elevate(token, "operator")
     body = {"code": "LOCAL1", "kind": "percent", "value": 100}
     assert (
         await case.client.put(BASE + f"/discounts/{foreign}", headers=headers, json=body)
@@ -277,13 +262,9 @@ async def test_password_owner_session_is_limited_to_loopback_development(
             result = await local.post(login, json=data)
             assert result.status_code == 200
             session = result.json()
-            assert session["second_factor_enabled"] is False and session["step_up"] is False
+            assert session["second_factor_enabled"] is False
             assert (await local.get(current)).status_code == 200
             csrf = {"X-CSRF-Token": session["csrf_token"]}
-            step_up = await local.post(
-                BASE + "/auth/step-up/start", json={"password": PASSWORD}, headers=csrf
-            )
-            assert step_up.json() == {"step_up": True}
             assert (await local.post(BASE + "/auth/recovery", headers=csrf)).status_code == 403
             async with AsyncClient(
                 transport=ASGITransport(app=app, client=("192.0.2.10", 12345)),
@@ -402,11 +383,10 @@ async def test_change_password_and_write_settings_as_owner(admin_case: Case) -> 
     headers = {"X-CSRF-Token": old["csrf_token"]}
     chosen = {"password": "synthetic-new-password-only"}
     endpoint = BASE + "/auth/password"
-    assert (await case.client.put(endpoint, headers=headers, json=chosen)).status_code == 403
     sensitive_setting = BASE + "/settings/payment_window_minutes"
     assert (
         await case.client.put(sensitive_setting, headers=headers, json={"value": 45})
-    ).status_code == 403
+    ).status_code == 200
     settings_path = BASE + "/settings/default_language"
     changed = await case.client.put(settings_path, headers=headers, json={"value": "en"})
     assert changed.status_code == 200 and changed.json()["value"] == "en"
@@ -432,7 +412,6 @@ async def test_change_password_and_write_settings_as_owner(admin_case: Case) -> 
     assert (
         await case.client.put(guide_path, headers=headers, json={"previous": [], "apps": []})
     ).status_code == 409
-    await case.elevate(old["csrf_token"])
     assert (await case.client.put(endpoint, headers=headers, json=chosen)).status_code == 204
     assert (await case.client.get(BASE + "/auth/session")).status_code == 401
     login = await case.client.post(BASE + "/auth/login/start", json={"username": "owner", **chosen})
@@ -448,14 +427,12 @@ async def test_change_password_and_write_settings_as_owner(admin_case: Case) -> 
     )
 
 
-async def test_step_up_recovery_single_use_and_totp_replacement(admin_case: Case) -> None:
+async def test_recovery_single_use_and_totp_replacement_with_session(admin_case: Case) -> None:
     case = admin_case
     first = await case.login()
     older = case.client.cookies[admin_auth.COOKIE]
     active = await case.login()
     headers = {"X-CSRF-Token": active["csrf_token"]}
-    assert (await case.client.post(BASE + "/auth/recovery", headers=headers)).status_code == 403
-    await case.elevate(active["csrf_token"])
     response = await case.client.post(BASE + "/auth/recovery", headers=headers)
     assert response.status_code == 200
     codes = response.json()["codes"]
@@ -489,7 +466,7 @@ async def test_step_up_recovery_single_use_and_totp_replacement(admin_case: Case
     )
     assert done.status_code == 204
     current = await case.client.get(BASE + "/auth/session")
-    assert current.status_code == 200 and current.json()["step_up"] is False
+    assert current.status_code == 200
     case.client.cookies.clear()
     case.client.cookies.set(admin_auth.COOKIE, older)
     assert (await case.client.get(BASE + "/auth/session")).status_code == 401
@@ -514,7 +491,7 @@ async def test_step_up_recovery_single_use_and_totp_replacement(admin_case: Case
     assert reused.status_code == 401
 
 
-async def test_admin_can_only_revoke_own_other_session_after_step_up(
+async def test_admin_can_only_revoke_own_other_session(
     admin_case: Case, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     case = admin_case
@@ -532,13 +509,10 @@ async def test_admin_can_only_revoke_own_other_session_after_step_up(
     assert previous != admin_auth.digest(first)
     headers = {"X-CSRF-Token": second["csrf_token"]}
     route = BASE + "/auth/sessions/"
-    assert (await case.client.delete(route + previous, headers=headers)).status_code == 403
-    await case.elevate(second["csrf_token"])
     assert (await case.client.delete(route + current, headers=headers)).status_code == 409
     cookie = case.client.cookies.get(admin_auth.COOKIE)
     assert cookie is not None
     viewer = await case.login("viewer")
-    await case.elevate(viewer["csrf_token"], "viewer")
     viewer_headers = {"X-CSRF-Token": viewer["csrf_token"]}
     assert (await case.client.delete(route + previous, headers=viewer_headers)).status_code == 404
     case.client.cookies.clear()
@@ -613,7 +587,6 @@ async def test_passkey_uses_real_signature_origin_counter_and_user_verification(
 ) -> None:
     case = admin_case
     active = await case.login()
-    await case.elevate(active["csrf_token"])
     csrf = {"X-CSRF-Token": active["csrf_token"]}
     key = Authenticator()
 
@@ -718,8 +691,6 @@ async def test_owner_can_manage_catalog_cards_menus_and_role_audit(
         "number": card_number(0).get_secret_value(),
         "daily_limit": 5_000_000,
     }
-    assert (await case.client.post(BASE + "/cards", headers=headers, json=card)).status_code == 403
-    await case.elevate(session["csrf_token"])
     added = await case.client.post(BASE + "/cards", headers=headers, json=card)
     assert added.status_code == 201
     assert card["number"] not in added.text and added.json()["last4"] == str(card["number"])[-4:]
@@ -1020,8 +991,6 @@ async def test_receipt_review_streams_privately_and_each_money_change_posts_once
     headers = {"X-CSRF-Token": owner["csrf_token"]}
     adjust = BASE + f"/users/{user_id}/wallet"
     data = {"amount": 40_000, "key": "safe-testing-id", "reason": "Fixture adjustment"}
-    assert (await case.client.post(adjust, headers=headers, json=data)).status_code == 403
-    await case.elevate(owner["csrf_token"])
     first = await case.client.post(adjust, headers=headers, json=data)
     second = await case.client.post(adjust, headers=headers, json=data)
     assert first.status_code == 200 and first.json() == second.json()
@@ -1044,7 +1013,7 @@ async def test_receipt_review_streams_privately_and_each_money_change_posts_once
         assert (await db.get_one(User, user_id)).balance_cached == 540_001
 
 
-async def test_telegram_admin_login_confirmation_and_revocation(
+async def test_owner_telegram_management_is_direct_private_and_bound(
     admin_case: Case,
     sessions: Sessions,
     monkeypatch: pytest.MonkeyPatch,
@@ -1145,17 +1114,14 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     )
     await feed(runtime, command_payload(1, "/admin"))
     access_markup = stub.sends[-1].reply_markup
-    assert access_markup and access_markup.inline_keyboard[0][0].url == f"{ORIGIN}/#/telegram"
+    assert access_markup and access_markup.inline_keyboard[0][0].url == f"{ORIGIN}/#/"
     session = await case.login()
     csrf = session["csrf_token"]
     headers = {"X-CSRF-Token": csrf}
-    assert (await case.client.get(path)).json()["available"]
-    assert (await case.client.post(path, headers=headers)).status_code == 403
-    await case.elevate(csrf)
+    assert (await case.client.get(path)).json()["persistent_owner"]
     assert (await case.client.post(path)).status_code == 403
-    issued = await case.client.post(path, headers=headers)
-    assert issued.status_code == 200 and issued.headers["Cache-Control"] == "no-store"
-    code = issued.json()["code"]
+    assert (await case.client.post(path, headers=headers)).status_code == 409
+    code = "x" * 32
     coordinates = command_payload(74, "/topic_id")
     coordinates["message"].update(
         chat={"type": "supergroup", "id": -1001234567890, "is_forum": True},
@@ -1168,7 +1134,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     assert "-1001234567890" in stub.sends[-1].text and "42" in stub.sends[-1].text
     async with sessions() as db:
         row = await db.get_one(TelegramAdminAccess, owner_id)
-        assert row.code_hash == admin_auth.digest(code)
+        assert row.persistent_owner and row.code_hash is None
     group = command_payload(2, f"/admin {code}")
     group["message"]["chat"] = {"type": "supergroup", "id": -1001234567890}
     await feed(runtime, group)
@@ -1196,13 +1162,12 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     assert "تا زمان لغو" in home.text
     access_state = (await case.client.get(path)).json()
     assert access_state["persistent_owner"] and access_state["active_until"] is None
-    assert access_state["elevated_until"] is None
     home_markup = home.reply_markup
     assert home_markup and home_markup.inline_keyboard[0][0].url == f"{ORIGIN}/#/"
-    assert [len(row) for row in home_markup.inline_keyboard[1:]] == [2, 2, 1]
+    assert [len(row) for row in home_markup.inline_keyboard[1:]] == [2, 2]
     await feed(runtime, command_payload(5, f"/admin {code}"))
     rejected_markup = stub.sends[-1].reply_markup
-    assert rejected_markup and rejected_markup.inline_keyboard[0][0].callback_data is None
+    assert rejected_markup and rejected_markup.inline_keyboard[1][0].callback_data
 
     turns = count(6)
 
@@ -1237,12 +1202,6 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     await choose("👤 حساب‌های ادمین")
     await choose("manager · فعال")
     assert "نقش" in stub.screens[-1].text
-    assert "این کار تأیید تازه می‌خواهد" in stub.screens[-1].text
-    assert (await case.client.post(path + "/confirm", headers=headers)).status_code == 204
-    assert (await case.client.get(path)).json()["elevated_until"]
-    await choose("", data=group_settings)
-    await choose("👤 حساب‌های ادمین")
-    await choose("manager · فعال")
     await choose("غیرفعال‌کردن")
     await choose("تأیید و اعمال")
     async with sessions() as db:
@@ -1360,8 +1319,7 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     await choose("", data=callback_for(home, "ربات و محتوا"))
     await choose("⚙️ تنظیمات ربات")
     await choose("حالت نگهداری")
-    assert "این کار تأیید تازه می‌خواهد" in stub.screens[-1].text
-    assert (await case.client.post(path + "/confirm", headers=headers)).status_code == 403
+    assert callback_for(stub.screens[-1], "غیرفعال‌کردن")
     assert (await case.client.post(BASE + "/auth/logout", headers=headers)).status_code == 204
     case.clock.now += timedelta(days=2)
     await feed(runtime, command_payload(next(turns), "/admin"))
@@ -1374,29 +1332,15 @@ async def test_telegram_admin_login_confirmation_and_revocation(
     csrf = session["csrf_token"]
     headers = {"X-CSRF-Token": csrf}
     assert (await case.client.get(path)).json()["persistent_owner"]
-    assert (await case.client.delete(path, headers=headers)).status_code == 204
-    await choose("", data=go_plans)
-    revoked = stub.screens[-1].reply_markup
-    assert revoked and revoked.inline_keyboard[0][0].url == f"{ORIGIN}/#/telegram"
-    assert not (await case.client.get(path)).json()["persistent_owner"]
-
-    await case.elevate(csrf)
-    fresh = await case.client.post(path, headers=headers)
-    case.clock.now += timedelta(minutes=4)
-    await feed(runtime, command_payload(next(turns), f"/admin {fresh.json()['code']}"))
-    expired = stub.sends[-1].reply_markup
-    assert expired and expired.inline_keyboard[0][0].callback_data is None
-    fresh = await case.client.post(path, headers=headers)
-    await feed(runtime, command_payload(next(turns), f"/admin {fresh.json()['code']}"))
-    assert "تا زمان لغو" in stub.screens[-1].text
-    changed = await case.client.put(
-        BASE + "/auth/password", headers=headers, json={"password": "synthetic-new-password-only"}
-    )
-    assert changed.status_code == 204
+    assert (await case.client.delete(path, headers=headers)).status_code == 409
+    async with sessions.begin() as db:
+        owner = await db.get_one(Admin, owner_id)
+        owner.telegram_id = None
+        owner.security_version += 1
     await feed(runtime, command_payload(next(turns), "/admin"))
-    locked = stub.sends[-1].reply_markup
-    assert locked and all(
-        button.callback_data is None for row in locked.inline_keyboard for button in row
+    denied = stub.sends[-1].reply_markup
+    assert denied is None or all(
+        button.callback_data is None for row in denied.inline_keyboard for button in row
     )
 
 
@@ -1413,7 +1357,6 @@ async def test_non_owner_telegram_access_still_expires(
     session = await case.login("manager")
     csrf = session["csrf_token"]
     headers = {"X-CSRF-Token": csrf}
-    await case.elevate(csrf, "manager")
     path = BASE + "/auth/telegram"
     issue = await case.client.post(path, headers=headers)
     assert issue.status_code == 200
@@ -1424,7 +1367,6 @@ async def test_non_owner_telegram_access_still_expires(
         access = await telegram_admin.active(db, CHAT, bot_id)
         assert access is not None and access.active_until is not None
     assert not (await case.client.get(path)).json()["persistent_owner"]
-    assert (await case.client.post(path + "/confirm", headers=headers)).status_code in {401, 403}
     case.clock.now += timedelta(minutes=31)
     async with sessions.begin() as db:
         assert await telegram_admin.active(db, CHAT, bot_id) is None

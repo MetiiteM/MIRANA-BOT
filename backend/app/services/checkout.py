@@ -422,11 +422,11 @@ async def _record_decision(
 
 async def refund_failed_order(
     session: AsyncSession,
-    proof: payment_admins.StepUp,
+    proof: payment_admins.AdminProof,
     payment_id: int,
     reason: str,
 ) -> WalletEntry:
-    actor = await payment_admins.authorize_step_up(session, proof, payment_admins.REFUND)
+    actor = await payment_admins.authorize(session, proof, payment_admins.REFUND)
     identity = await session.get(Payment, payment_id)
     if identity is None or identity.order_id is None or not reason.strip() or len(reason) > 300:
         raise PaymentError("Select a paid order and supply a refund reason.")

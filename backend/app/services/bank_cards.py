@@ -34,7 +34,7 @@ def normalize_number(value: SecretStr) -> SecretStr:
 async def add(
     session: AsyncSession,
     *,
-    proof: payment_admins.StepUp,
+    proof: payment_admins.AdminProof,
     cipher: SecretBox,
     label: str,
     bank: str,
@@ -43,7 +43,7 @@ async def add(
     daily_limit: int | None,
     priority: int = 0,
 ) -> int:
-    actor = await payment_admins.authorize_step_up(session, proof, payment_admins.CARDS)
+    actor = await payment_admins.authorize(session, proof, payment_admins.CARDS)
     label, bank, holder = label.strip(), bank.strip(), holder.strip()
     if any(not item or len(item) > 128 or not item.isprintable() for item in (label, bank, holder)):
         raise PaymentError("Card label, bank and holder are required.")
@@ -80,9 +80,9 @@ async def add(
 
 
 async def set_active(
-    session: AsyncSession, *, proof: payment_admins.StepUp, card_id: int, enabled: bool
+    session: AsyncSession, *, proof: payment_admins.AdminProof, card_id: int, enabled: bool
 ) -> None:
-    actor = await payment_admins.authorize_step_up(session, proof, payment_admins.CARDS)
+    actor = await payment_admins.authorize(session, proof, payment_admins.CARDS)
     await lock_key(session, "payments", "allocation")
     card = await session.get(BankCard, card_id, with_for_update=True)
     if card is None:
@@ -103,14 +103,14 @@ async def set_active(
 async def configure_card(
     session: AsyncSession,
     *,
-    proof: payment_admins.StepUp,
+    proof: payment_admins.AdminProof,
     card_id: int,
     active: bool | None,
     priority: int | None,
     limit: int | None,
     change_limit: bool,
 ) -> BankCard:
-    actor = await payment_admins.authorize_step_up(session, proof, payment_admins.CARDS)
+    actor = await payment_admins.authorize(session, proof, payment_admins.CARDS)
     await lock_key(session, "payments", "allocation")
     card = await session.get(BankCard, card_id, with_for_update=True)
     if card is None:

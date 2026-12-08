@@ -4,7 +4,7 @@ import { Fingerprint, KeyRound, Laptop, Send, ShieldCheck } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { api, ApiError, path, read, rememberSession, type Model } from "./api/client"
-import { can, sessionKey, useSecure, useSession } from "./auth"
+import { can, sessionKey, useSession } from "./auth"
 import { date, digits, num, optionalInteger, integer, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { usePreferences, useWording, type InterfaceTheme } from "./preferences"
@@ -27,22 +27,21 @@ function AuthenticatorQr({ rows }: { rows: string[] }) {
 
 function TelegramAccess({ showTitle = true }: { showTitle?: boolean }) {
   const cache = useQueryClient()
-  const secure = useSecure()
   const word = useWording()
   const session = useSession()
-  const [dialog, setDialog] = useState<"issue" | "revoke" | "confirm">()
+  const [dialog, setDialog] = useState<"issue" | "revoke">()
   const [grant, setGrant] = useState<Model<"TelegramGrantOut">>()
   const [copied, setCopied] = useState(false)
   const queryKey = ["security", "telegram"]
   const query = useQuery({
     queryKey,
     queryFn: () => read(api.GET(path("/auth/telegram"))),
-    refetchInterval: state => state.state.data?.pending_until || state.state.data?.elevated_until ? 4000 : false,
+    refetchInterval: state => state.state.data?.pending_until ? 4000 : false,
   })
   const access = query.data
   const description = !access ? "" : !access.linked
     ? word("شناسهٔ عددی تلگرام را در پروفایل خود در بخش «مدیران» ثبت کنید.", "Set your numeric Telegram ID on your administrator profile.")
-    : access.persistent_owner ? word("فعال تا زمان لغو", "Active until revoked")
+    : access.persistent_owner ? word("در پیوی ربات /admin را بفرستید.", "Send /admin in the bot’s private chat.")
     : access.active_until ? word("نشست فعال تا", "Active until") + " " + date(access.active_until)
       : access.pending_until ? word("در انتظار ورود · مهلت کد تا", "Awaiting sign-in · code expires at") + " " + date(access.pending_until)
         : access.available ? word("برای مدیریت در پیوی ربات، یک کد ورود بسازید.", "Create a sign-in code to manage the bot in private chat.")
@@ -53,13 +52,11 @@ function TelegramAccess({ showTitle = true }: { showTitle?: boolean }) {
     {access && <div className="security-line">
       <Send size={22} aria-hidden="true" />
       <div><strong>{word("گفت‌وگوی خصوصی ربات میرانا", "Private chat with the Mirana bot")}</strong><p>{description}</p>
-        {access.elevated_until && <p>{word("عملیات حساس مجاز تا", "Sensitive actions confirmed until")} {date(access.elevated_until)}</p>}
       </div>
       <div className="toolbar telegram-access-actions">
         {!access.linked && can(session, "admins.read") && <Link to="/admins" className="button button-secondary">{word("مدیران", "Administrators")}</Link>}
         {access.available && !access.persistent_owner && <Button variant="secondary" onClick={() => setDialog("issue")}>{word("ساخت کد ورود", "Create sign-in code")}</Button>}
-        {access.persistent_owner && <Button variant="secondary" onClick={() => setDialog("confirm")}>{word("تأیید عملیات حساس", "Confirm sensitive actions")}</Button>}
-        {(access.persistent_owner || access.active_until || access.pending_until) &&
+        {(access.active_until || access.pending_until) &&
           <Button variant="ghost" onClick={() => setDialog("revoke")}>{word("قطع دسترسی", "Revoke access")}</Button>}
       </div>
     </div>}
@@ -80,20 +77,11 @@ function TelegramAccess({ showTitle = true }: { showTitle?: boolean }) {
         </div>
         {copied && <p role="status">دستور کپی شد.</p>}
       </> : <Form action="ساخت کد ورود" cancel={close} onSave={async () => {
-        setGrant(await secure(() => read(api.POST(path("/auth/telegram")))))
+        setGrant(await read(api.POST(path("/auth/telegram"))))
         await cache.invalidateQueries({ queryKey })
       }}>
-        <p>{session.role === "owner" ? "کد تا سه دقیقه معتبر است. پس از فعال‌سازی، دسترسی مالک در پیوی تا زمان لغو فعال می‌ماند." : "کد تازه حداکثر سه دقیقه اعتبار دارد و جایگزین دسترسی قبلی تلگرام می‌شود."}</p>
+        <p>کد تازه حداکثر سه دقیقه اعتبار دارد و جایگزین دسترسی قبلی تلگرام می‌شود.</p>
       </Form>}
-    </Dialog>}
-    {dialog === "confirm" && <Dialog title={word("تأیید عملیات حساس", "Confirm sensitive actions")} onClose={close}>
-      <Form action={word("تأیید", "Confirm")} cancel={close} onSave={async () => {
-        await secure(() => read(api.POST(path("/auth/telegram/confirm"))))
-        await cache.invalidateQueries({ queryKey })
-        close()
-      }}>
-        <p>{word("تأیید هویت اجازهٔ انجام عملیات حساس را در پیوی ربات تا پنج دقیقه فعال می‌کند.", "Identity confirmation enables sensitive actions in the private bot chat for up to five minutes.")}</p>
-      </Form>
     </Dialog>}
     {dialog === "revoke" && <Dialog title="قطع دسترسی تلگرام" onClose={close}>
       <Form action="قطع دسترسی" danger cancel={close} onSave={async () => {
@@ -117,7 +105,6 @@ export function TelegramManagement() {
 
 export function Security() {
   const cache = useQueryClient()
-  const secure = useSecure()
   const word = useWording()
   const preferences = usePreferences()
   const account = useSession()
@@ -177,7 +164,7 @@ export function Security() {
         const password = String(data.get("password") ?? "")
         if (password !== data.get("repeat")) throw new Error(word("تکرار رمز با رمز جدید یکی نیست.", "The two passwords do not match."))
         try {
-          await secure(() => read(api.PUT(path("/auth/password"), { body: { password } })))
+          await read(api.PUT(path("/auth/password"), { body: { password } }))
         } catch (error) {
           if (error instanceof ApiError && error.status === 400) throw new Error(word("رمز جدیدی متفاوت با رمز فعلی انتخاب کنید.", "Choose a password different from your current one."), { cause: error })
           throw error
@@ -195,7 +182,7 @@ export function Security() {
         const code = digits(string(data, "code"))
         if (!/^\d{6}$/.test(code)) throw new Error("کد شش‌رقمی را وارد کنید.")
         try {
-          await secure(() => read(api.POST(path("/auth/totp/finish"), { body: { token: totp.token, code } })))
+          await read(api.POST(path("/auth/totp/finish"), { body: { token: totp.token, code } }))
         } catch (error) {
           if (error instanceof ApiError && error.status === 400) {
             throw new Error("کد با این رمزساز هم‌خوانی ندارد. کد تازهٔ حساب میرانا را وارد کنید.", { cause: error })
@@ -219,7 +206,7 @@ export function Security() {
         <Field label="کد شش‌رقمی"><Input name="code" dir="ltr" inputMode="numeric" autoComplete="one-time-code" required maxLength={6} /></Field>
         <div><Button variant="ghost" onClick={() => setTotp(undefined)}>ساخت کلید تازه</Button></div>
       </Form> : <Form action="ساخت کلید رمزساز" cancel={close} onSave={async () => {
-        setTotp(await secure(() => read(api.POST(path("/auth/totp/start")))))
+        setTotp(await read(api.POST(path("/auth/totp/start"))))
       }}><p>{account.totp_enabled ? "با ثبت کد، کلید رمزساز قبلی جایگزین می‌شود." : "با ساخت کلید، QR راه‌اندازی در همین پنجره نمایش داده می‌شود."}</p></Form>}
     </Dialog>}
     {mode === "recovery" && <Dialog title="کدهای بازیابی" onClose={close}>
@@ -228,17 +215,17 @@ export function Security() {
         <ul className="recovery-codes" dir="ltr">{codes.map(code => <li key={code}><code>{code}</code></li>)}</ul>
         <Button onClick={close}>بستن</Button>
       </> : <Form action="ساخت کدهای بازیابی" cancel={close} onSave={async () => {
-        const result = await secure(() => read(api.POST(path("/auth/recovery"))))
+        const result = await read(api.POST(path("/auth/recovery")))
         setCodes(result.codes ?? [])
       }}><p>با ساخت کدهای جدید، کدهای بازیابی قبلی بی‌اعتبار می‌شوند.</p></Form>}
     </Dialog>}
     {mode === "passkey" && <Dialog title="افزودن کلید عبور" onClose={close}>
       <Form action="ثبت کلید در دستگاه" cancel={close} onSave={async data => {
-        const result = await secure(() => read(api.POST(path("/auth/passkeys/start"))))
+        const result = await read(api.POST(path("/auth/passkeys/start")))
         if (typeof result.token !== "string" || !result.public_key) throw new Error("آماده‌سازی کلید عبور ناموفق بود.")
         const token = result.token
         const credential = await startRegistration({ optionsJSON: result.public_key as PublicKeyCredentialCreationOptionsJSON }).catch(() => { throw new Error("ثبت کلید در دستگاه انجام نشد.") })
-        await secure(() => read(api.POST(path("/auth/passkeys/finish"), { body: { token, label: string(data, "label"), credential: credential as unknown as Record<string, unknown> } })))
+        await read(api.POST(path("/auth/passkeys/finish"), { body: { token, label: string(data, "label"), credential: credential as unknown as Record<string, unknown> } }))
         setSuccess("کلید عبور ثبت شد.")
         close()
         await Promise.all([cache.invalidateQueries({ queryKey: ["security", "passkeys"] }), cache.invalidateQueries({ queryKey: sessionKey })])
@@ -249,7 +236,7 @@ export function Security() {
     </Dialog>}
     {revoke && <Dialog title="پایان نشست دیگر" onClose={() => setRevoke(undefined)}>
       <Form action="پایان نشست" danger cancel={() => setRevoke(undefined)} onSave={async () => {
-        await secure(() => read(api.DELETE(path("/auth/sessions/{session_id}"), { params: { path: { session_id: revoke.id } } })))
+        await read(api.DELETE(path("/auth/sessions/{session_id}"), { params: { path: { session_id: revoke.id } } }))
         await cache.invalidateQueries({ queryKey: ["security", "sessions"] })
         setRevoke(undefined)
         setSuccess("نشست انتخاب‌شده پایان یافت.")
@@ -257,7 +244,7 @@ export function Security() {
     </Dialog>}
     {remove && <Dialog title="حذف کلید عبور" onClose={() => setRemove(undefined)}>
       <Form action="حذف کلید" danger cancel={() => setRemove(undefined)} onSave={async () => {
-        await secure(() => read(api.DELETE(path("/auth/passkeys/{credential_id}"), { params: { path: { credential_id: remove.id } } })))
+        await read(api.DELETE(path("/auth/passkeys/{credential_id}"), { params: { path: { credential_id: remove.id } } }))
         await cache.invalidateQueries({ queryKey: ["security", "passkeys"] })
         setRemove(undefined)
         setSuccess("کلید عبور حذف شد.")
@@ -272,7 +259,6 @@ export function Admins() {
   const [secret, setSecret] = useState("")
   const session = useSession()
   const write = can(session, "admins.write")
-  const secure = useSecure()
   const cache = useQueryClient()
   const query = useQuery({ queryKey: ["admins", offset], queryFn: () => read(api.GET(path("/admins"), { params: { query: { offset, limit } } })) })
   const roles = useQuery({ queryKey: ["roles", "options"], enabled: can(session, "roles.read"), queryFn: () => read(api.GET(path("/roles"), { params: { query: { limit: 100 } } })) })
@@ -292,12 +278,12 @@ export function Admins() {
           const role_id = integer(data.get("role"))
           if (row) {
             const status = string(data, "status") as "active" | "disabled"
-            await secure(() => read(api.PATCH(path("/admins/{admin_id}"), { params: { path: { admin_id: row.id } }, body: { telegram_id, role_id, status } })))
+            await read(api.PATCH(path("/admins/{admin_id}"), { params: { path: { admin_id: row.id } }, body: { telegram_id, role_id, status } }))
             close()
           } else {
-            const result = await secure(() => read(api.POST(path("/admins"), { body: {
+            const result = await read(api.POST(path("/admins"), { body: {
               telegram_id, role_id, username: string(data, "username"), password: String(data.get("password")),
-            } })))
+            } }))
             setSecret(result.totp_secret)
           }
           await cache.invalidateQueries({ queryKey: ["admins"] })
@@ -324,7 +310,6 @@ export function Roles() {
   const [remove, setRemove] = useState(false)
   const write = can(useSession(), "roles.write")
   const cache = useQueryClient()
-  const secure = useSecure()
   const query = useQuery({ queryKey: ["roles", offset], queryFn: () => read(api.GET(path("/roles"), { params: { query: { offset, limit } } })) })
   const permissions = useQuery({ queryKey: ["permissions"], enabled: write, queryFn: () => read(api.GET(path("/permissions"))) })
   const close = () => { edit(undefined); setRemove(false) }
@@ -339,7 +324,7 @@ export function Roles() {
     {editor && <Dialog title={row?.label ?? "افزودن نقش"} onClose={close}>
       {!editable && <Details items={[["شناسهٔ نقش", <bdi>{row?.key}</bdi>], ["مجوزها", <ul className="permission-summary">{row?.permissions?.map(permission => <li key={permission}><bdi>{permission}</bdi></li>)}</ul>]]} />}
       {editable && remove && row && <Form danger action="حذف نقش" cancel={() => setRemove(false)} onSave={async () => {
-        await secure(() => read(api.DELETE(path("/roles/{role_id}"), { params: { path: { role_id: row.id } } })))
+        await read(api.DELETE(path("/roles/{role_id}"), { params: { path: { role_id: row.id } } }))
         await cache.invalidateQueries({ queryKey: ["roles"] })
         close()
       }}><p>حذف نقش «{row.label}» را تأیید کنید.</p></Form>}
@@ -347,8 +332,8 @@ export function Roles() {
         <ErrorNote error={permissions.error} />{permissions.isPending && <Loading />}
         {permissions.data && <Form cancel={close} onSave={async data => {
           const body = { key: string(data, "key"), label: string(data, "label"), permissions: data.getAll("permissions").map(String) }
-          if (row) await secure(() => read(api.PUT(path("/roles/{role_id}"), { params: { path: { role_id: row.id } }, body })))
-          else await secure(() => read(api.POST(path("/roles"), { body })))
+          if (row) await read(api.PUT(path("/roles/{role_id}"), { params: { path: { role_id: row.id } }, body }))
+          else await read(api.POST(path("/roles"), { body }))
           await cache.invalidateQueries({ queryKey: ["roles"] })
           close()
         }}>

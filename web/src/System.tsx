@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { api, path, read, type Model } from "./api/client"
-import { can, useSecure, useSession } from "./auth"
+import { can, useSession } from "./auth"
 import { date, digits, integer, num, optionalInteger, rialsFromToman, string, toman, tomanInput } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { StateFilter } from "./Operations"
@@ -152,7 +152,6 @@ export function Settings() {
   const [setting, select] = useState<Model<"SettingOut">>()
   const [saved, setSaved] = useState("")
   const cache = useQueryClient()
-  const secure = useSecure()
   const write = can(useSession(), "settings.write")
   const query = useQuery({ queryKey: ["settings"], queryFn: () => read(api.GET(path("/settings"))) })
   const choices = setting && settingChoices[setting.key]
@@ -196,7 +195,7 @@ export function Settings() {
         else {
           try { value = JSON.parse(string(data, "value")) as unknown } catch { throw new Error("مقدار را در قالب JSON معتبر وارد کنید.") }
         }
-        const updated = await secure(() => read(api.PUT(path("/settings/{key}"), { params: { path: { key: setting.key } }, body: { value } })))
+        const updated = await read(api.PUT(path("/settings/{key}"), { params: { path: { key: setting.key } }, body: { value } }))
         cache.setQueryData<Model<"SettingOut">[]>(["settings"], current => current?.map(row => row.key === updated.key ? updated : row))
         setSaved(word(`«${settingName(setting.key)}» ذخیره شد.`, `${settingName(setting.key)} saved.`))
         select(undefined)
@@ -223,7 +222,6 @@ export function Jobs() {
   const [status, setStatus] = useState("")
   const [job, select] = useState<Model<"JobOut">>()
   const cache = useQueryClient()
-  const secure = useSecure()
   const retry = can(useSession(), "jobs.retry")
   const query = useQuery({ queryKey: ["jobs", offset, status], queryFn: () => read(api.GET(path("/jobs"), { params: { query: { offset, limit, status: status || undefined } } })) })
   return <>
@@ -236,7 +234,7 @@ export function Jobs() {
     {job && <Dialog title={`کار ${num(job.id)}`} onClose={() => select(undefined)}>
       <Details items={[["نوع", <bdi>{job.type}</bdi>], ["وضعیت", <Status value={job.status} />], ["آخرین خطا", job.last_error], ["ثبت کار", date(job.created_at)]]} />
       {retry && job.status === "dead_letter" && <Form action="تلاش دوباره" onSave={async () => {
-        await secure(() => read(api.POST(path("/jobs/{job_id}/retry"), { params: { path: { job_id: job.id } } })))
+        await read(api.POST(path("/jobs/{job_id}/retry"), { params: { path: { job_id: job.id } } }))
         await cache.invalidateQueries({ queryKey: ["jobs"] })
         select(undefined)
       }}><p>در صورت مجاز بودن نوع کار، دوباره به صف اضافه می‌شود.</p></Form>}

@@ -96,7 +96,6 @@ async def test_encrypted_database_backup_and_restore(
                         bot_id=123456,
                         generation="fixture",
                         code_expires_at=now,
-                        confirmed_until=now,
                         persistent_owner=True,
                     )
                 )

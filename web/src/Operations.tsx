@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Link } from "react-router-dom"
 import { useOperationsOverview } from "./AdminOperations"
 import { api, path, read, type Model } from "./api/client"
-import { can, useSecure, useSession } from "./auth"
+import { can, useSession } from "./auth"
 import { bytes, date, integer, label, linkDelivery, money, num, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, LinkDeliverySelect, Loading, PageHeader, Section, Select, Status, Textarea, usePagination } from "./ui"
@@ -83,7 +83,6 @@ export function Services() {
   const [selected, select] = useState<Model<"ServiceOut">>()
   const [deleting, setDeleting] = useState(false)
   const cache = useQueryClient()
-  const secure = useSecure()
   const session = useSession()
   const query = useQuery({ queryKey: ["services", offset, status], queryFn: () => read(api.GET(path("/services"), { params: { query: { offset, limit, status: status || undefined } } })) })
   const close = () => { select(undefined); setDeleting(false) }
@@ -113,7 +112,7 @@ export function Services() {
         </Form>}
       {can(session, "services.write") && selected.source !== "external" && selected.status !== "deleted" && !selected.deletion_requested &&
         (deleting ? <Form danger action="ثبت درخواست حذف" cancel={() => setDeleting(false)} onSave={async () => {
-          await secure(() => read(api.DELETE(path("/services/{service_id}"), { params: { path: { service_id: selected.id } } })))
+          await read(api.DELETE(path("/services/{service_id}"), { params: { path: { service_id: selected.id } } }))
           await cache.invalidateQueries({ queryKey: ["services"] })
           close()
         }}><p>درخواست حذف این سرویس از پنل اتصال در صف قرار می‌گیرد.</p></Form> : <Button variant="danger" onClick={() => setDeleting(true)}>درخواست حذف سرویس</Button>)}
@@ -147,7 +146,6 @@ function UserDetails({ user, close }: { user: Model<"UserOut">; close: () => voi
   const [mode, setMode] = useState<"info" | "edit" | "wallet">("info")
   const [adjust, setAdjust] = useState(false)
   const [key, setKey] = useState(() => crypto.randomUUID())
-  const secure = useSecure()
   const session = useSession()
   const cache = useQueryClient()
   const { offset, limit, setOffset } = usePagination()
@@ -187,7 +185,7 @@ function UserDetails({ user, close }: { user: Model<"UserOut">; close: () => voi
       {can(session, "wallet.adjust") && (adjust ? <Form action="ثبت تغییر موجودی" cancel={() => setAdjust(false)} onSave={async data => {
         const amount = integer(data.get("amount"))
         if (!amount) throw new Error("مبلغ تغییر موجودی باید غیرصفر باشد.")
-        await secure(() => read(api.POST(path("/users/{user_id}/wallet"), { params: { path: { user_id } }, body: { amount, reason: string(data, "reason"), key } })))
+        await read(api.POST(path("/users/{user_id}/wallet"), { params: { path: { user_id } }, body: { amount, reason: string(data, "reason"), key } }))
         await Promise.all([cache.invalidateQueries({ queryKey: ["wallet", user_id] }), cache.invalidateQueries({ queryKey: ["users"] })])
         setAdjust(false)
         setKey(crypto.randomUUID())

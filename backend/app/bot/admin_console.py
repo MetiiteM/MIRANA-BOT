@@ -58,6 +58,7 @@ _SETTINGS: dict[str, tuple[str, tuple[JsonValue, ...]]] = {
     "payment_window_minutes": ("ta_payment_window", (15, 30, 45, 60, 90)),
     "expiry_warning_days": ("ta_expiry_days", (0, 1, 3, 5, 7)),
     "traffic_warning_percent": ("ta_traffic_percent", (70, 80, 90, 95, 100)),
+    "link_delivery": ("ta_link_delivery", ("subscription", "config")),
 }
 
 
@@ -209,7 +210,8 @@ class Console:
         ]
         screen.rows.extend(groups[index : index + 2] for index in range(0, len(groups), 2))
         self.owner_web_link(screen, label="ta_open_full_panel")
-        screen.add(self.t("ta_logout"), "x")
+        if self.access.active_until is not None:
+            screen.add(self.t("ta_logout"), "x")
         return screen
 
     def group_links(self, group: str) -> list[Link]:
@@ -245,17 +247,12 @@ class Console:
         self, screen: Screen, path: str = "", *, label: str = "ta_open_web_panel"
     ) -> None:
         bot_id = self.storefront.bot_id if self.storefront is not None else None
-        if self.access.role_key == "owner" and (
-            url := web_destination(self.origin, path, bot_id=bot_id)
+        if (
+            self.access.role_key == "owner"
+            and not self.access.admin.telegram_only
+            and (url := web_destination(self.origin, path, bot_id=bot_id))
         ):
             screen.url = (self.t(label), url)
-
-    def sensitive_hint(self, screen: Screen) -> None:
-        if self.access.active_until is None:
-            screen.lines.append(self.t("ta_sensitive_owner"))
-            self.owner_web_link(screen, "telegram", label="ta_confirm_sensitive")
-        else:
-            screen.lines.append(self.t("ta_refresh_auth"))
 
     def status(self, enabled: bool) -> str:
         return self.t("ta_enabled" if enabled else "ta_disabled")
@@ -337,7 +334,7 @@ class Console:
         ref = compact_id(item_id)
         section = SECTIONS[key]
         screen = Screen(self.t(section.title), [self.name(row)])
-        can_change = bool(section.write and self.access.allows(section.write, elevated=key == "j"))
+        can_change = bool(section.write and self.access.allows(section.write))
         match row:
             case Plan():
                 screen.lines.extend((self.plan_price(row.price), jalali_time(row.created_at)))
@@ -401,13 +398,11 @@ class Console:
                     )
                 )
                 if self.access.role_key == "owner" and role.key != "owner":
-                    if self.access.allows("admins.write", elevated=True):
+                    if self.access.allows("admins.write"):
                         screen.add(
                             self.t("ta_disable" if row.status == "active" else "ta_enable"),
                             f"q:a:{ref}:{int(row.status != 'active')}",
                         )
-                    elif self.access.allows("admins.write"):
-                        self.sensitive_hint(screen)
         return self.back(screen, f"l:{key}:{compact_id(offset)}")
 
     async def panel_detail(self, screen: Screen, row: Panel, ref: str, can_sync: bool) -> None:
@@ -445,12 +440,10 @@ class Console:
         self.access.require("settings.read")
         enabled = await SettingsStore().get(self.db, defaults.MAINTENANCE_MODE)
         screen = Screen(self.t("ta_maintenance"), [self.status(enabled)])
-        if self.access.allows("settings.write", elevated=True):
+        if self.access.allows("settings.write"):
             screen.add(
                 self.t("ta_disable" if enabled else "ta_enable"), f"q:s:0:{int(not enabled)}"
             )
-        elif self.access.allows("settings.write"):
-            self.sensitive_hint(screen)
         return self.back(screen, "s")
 
     async def settings(self, index: int | None = None) -> Screen:
@@ -467,14 +460,10 @@ class Console:
         screen = Screen(
             self.t(title), [self.t("ta_setting_current", value=self.setting_label(current))]
         )
-        if self.access.allows(
-            "settings.write", elevated=admin_content.requires_setting_step_up(key)
-        ):
+        if self.access.allows("settings.write"):
             for option, value in enumerate(values):
                 if value != current:
                     screen.add(self.setting_label(value), f"s:{index}:{option}")
-        elif self.access.allows("settings.write"):
-            self.sensitive_hint(screen)
         return self.back(screen, "s")
 
     def setting_label(self, value: JsonValue) -> str:
@@ -486,15 +475,14 @@ class Console:
             "name",
             "details",
             "both",
+            "subscription",
+            "config",
         }:
             return self.t(f"ta_setting_{value}")
         return str(value)
 
     async def propose_setting(self, index: int, option: int) -> Screen:
-        key = tuple(_SETTINGS)[index]
-        self.access.require(
-            "settings.read", "settings.write", elevated=admin_content.requires_setting_step_up(key)
-        )
+        self.access.require("settings.read", "settings.write")
         title, values = tuple(_SETTINGS.values())[index]
         return self.confirm(
             f"g:{index}:{option}",
@@ -504,9 +492,9 @@ class Console:
             f"s:{index}",
         )
 
-    def require_owner(self, *, elevated: bool = False) -> None:
-        if self.access.role_key != "owner" or (elevated and not self.access.elevated):
-            raise AuthorizationError("An owner with recent authentication is required.")
+    def require_owner(self) -> None:
+        if self.access.role_key != "owner":
+            raise AuthorizationError("Owner access required.")
 
     def web_panel(self) -> Screen:
         self.require_owner()
@@ -519,7 +507,7 @@ class Console:
     async def updates(self, *, propose: bool = False) -> Screen:
         if self.storefront is not None:
             raise AuthorizationError("Installation updates use the main bot.")
-        self.require_owner(elevated=propose)
+        self.require_owner()
         status = await release_updates.status()
         screen = Screen(self.t("ta_updates"))
         if status is None:
@@ -530,7 +518,7 @@ class Console:
             screen.lines.append(self.t(f"ta_updates_{status.phase}"))
         elif status.available:
             screen.lines.append(self.t("ta_updates_available", version=status.tag))
-            if status.telegram and self.access.elevated:
+            if status.telegram:
                 if propose:
                     return self.confirm(
                         "z:0:1",
@@ -539,8 +527,6 @@ class Console:
                         value=f"{status.tag} {status.revision}",
                     )
                 screen.add(self.t("ta_updates_install"), "z:p")
-            elif status.telegram:
-                self.sensitive_hint(screen)
         else:
             screen.lines.append(self.t("ta_updates_current_latest"))
         if not status.telegram:
@@ -551,8 +537,8 @@ class Console:
     async def require_admin_change(self, row: Admin) -> None:
         if self.storefront is not None:
             raise AuthorizationError("Installation administrators use the main bot.")
-        self.require_owner(elevated=True)
-        self.access.require("admins.read", "admins.write", elevated=True)
+        self.require_owner()
+        self.access.require("admins.read", "admins.write")
         role = await self.db.get(Role, row.role_id)
         if role is None or role.key == "owner" or row.id == self.access.admin_id:
             raise AuthorizationError("This administrator must be managed from the web panel.")
@@ -560,12 +546,12 @@ class Console:
     async def proposal(self, key: str, item_id: int, enabled: bool) -> Screen:
         action = self.t("ta_enable" if enabled else "ta_disable")
         if key == "s":
-            self.access.require("settings.read", "settings.write", elevated=True)
+            self.access.require("settings.read", "settings.write")
             name, cancel = self.t("ta_maintenance"), "s:m"
         else:
             section = SECTIONS[key]
             section.require_read(self.access)
-            self.access.require(section.write, elevated=key in {"j", "a"})
+            self.access.require(section.write)
             row = await self.record(key, item_id)
             if isinstance(row, Admin):
                 await self.require_admin_change(row)
@@ -689,7 +675,7 @@ class Console:
                 actor,
             )
         elif key == "s":
-            self.access.require("settings.read", "settings.write", elevated=True)
+            self.access.require("settings.read", "settings.write")
             await SettingsStore().set(self.db, defaults.MAINTENANCE_MODE, enabled, actor=actor)
             return await self.settings()
         elif key == "g":
@@ -697,7 +683,6 @@ class Console:
             self.access.require(
                 "settings.read",
                 "settings.write",
-                elevated=admin_content.requires_setting_step_up(setting),
             )
             await admin_content.set_setting(
                 self.db, setting, _SETTINGS[setting][1][int(desired)], actor
@@ -719,7 +704,7 @@ class Console:
         elif key == "z":
             if self.storefront is not None:
                 raise AuthorizationError("Installation updates use the main bot.")
-            self.require_owner(elevated=True)
+            self.require_owner()
             tag, _, revision = value.partition(" ")
             status = await release_updates.status()
             if (
@@ -752,7 +737,7 @@ class Console:
                 self.db,
                 item_id,
                 AdminUpdate(status="active" if enabled else "disabled"),
-                self.access.web_identity(),
+                self.access,
             )
             return await self.detail(key, item_id, 0)
         elif key == "r":
@@ -778,7 +763,7 @@ class Console:
         else:
             section = SECTIONS[key]
             section.require_read(self.access)
-            self.access.require(section.write, elevated=key == "j")
+            self.access.require(section.write)
             match key:
                 case "p":
                     await bot_management.set_plan(self.db, item_id, enabled, actor)
@@ -884,7 +869,7 @@ class Console:
                 return await self.text_detail(int(index), lang, edit=op == "e")
             case ["y", nonce]:
                 return await self.apply(nonce)
-            case ["x"]:
+            case ["x"] if self.access.active_until is not None:
                 return self.confirm("x:0:1", self.t("ta_logout"), "h")
             case _:
                 return await self.home(self.t("ta_stale"))

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { api, path, read, type Model } from "./api/client"
-import { can, useSecure, useSession } from "./auth"
+import { can, useSession } from "./auth"
 import { bytes, date, digits, integer, linkDelivery, money, num, optionalInteger, quotaBytes, quotaInput, rialsFromToman, string, toman, tomanInput } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { Button, Check, Dialog, Details, ErrorNote, Field, Form, Input, LinkDeliverySelect, Loading, PageHeader, Pager, Select, Status, Textarea, usePagination } from "./ui"
@@ -230,7 +230,6 @@ export function Panels() {
   const { offset, limit, setOffset } = usePagination()
   const [editor, edit] = useState<Model<"PanelOut"> | "new">()
   const cache = useQueryClient()
-  const secure = useSecure()
   const write = can(useSession(), "panels.write")
   const query = useQuery({ queryKey: ["panels", offset], queryFn: () => read(api.GET(path("/panels"), { params: { query: { offset, limit } } })) })
   const close = () => edit(undefined)
@@ -243,12 +242,12 @@ export function Panels() {
     ]} />
     {editor === "new" && <Dialog title="افزودن پنل 3x-ui" onClose={close}>
       <Form cancel={close} onSave={async data => {
-        await secure(() => read(api.POST(path("/panels"), { body: {
+        await read(api.POST(path("/panels"), { body: {
           name: string(data, "name"), base_url: string(data, "base"),
           username: string(data, "username") || null, password: String(data.get("password") ?? "") || null,
           session_cookie: string(data, "cookie") || null, totp_secret: string(data, "totp") || null,
           subscription_base_url: string(data, "subscription") || null, proxy_url: string(data, "proxy") || null, is_staging: data.has("staging"),
-        } })))
+        } }))
         await cache.invalidateQueries({ queryKey: ["panels"] })
         close()
       }}>
@@ -278,11 +277,10 @@ export function Panels() {
 }
 function SubscriptionForm({ panelId, cancel }: { panelId: number; cancel: () => void }) {
   const cache = useQueryClient()
-  const secure = useSecure()
   return <Form action="ذخیرهٔ نشانی اشتراک" cancel={cancel} onSave={async data => {
-    await secure(() => read(api.PATCH(path("/panels/{panel_id}/subscription"), {
+    await read(api.PATCH(path("/panels/{panel_id}/subscription"), {
       params: { path: { panel_id: panelId } }, body: { subscription_base_url: string(data, "subscription") },
-    })))
+    }))
     await Promise.all([cache.invalidateQueries({ queryKey: ["panels"] }), cache.invalidateQueries({ queryKey: ["locations"] }), cache.invalidateQueries({ queryKey: ["plans"] })])
     cancel()
   }}>
@@ -299,7 +297,6 @@ function PanelDetails({ panel, write, close }: { panel: Model<"PanelOut">; write
   const [mode, setMode] = useState<"resync" | "delete" | "subscription">()
   const { offset, limit, setOffset } = usePagination()
   const cache = useQueryClient()
-  const secure = useSecure()
   const detail = useQuery({ queryKey: ["panels", panel_id], queryFn: () => read(api.GET(path("/panels/{panel_id}"), { params })) })
   const health = useQuery({ queryKey: ["panels", panel_id, "health"], enabled: false, queryFn: () => read(api.GET(path("/panels/{panel_id}/health"), { params })) })
   const inbounds = useQuery({ queryKey: ["inbounds", panel_id, offset], queryFn: () => read(api.GET(path("/panels/{panel_id}/inbounds"), { params: { ...params, query: { offset, limit } } })) })
@@ -324,7 +321,7 @@ function PanelDetails({ panel, write, close }: { panel: Model<"PanelOut">; write
     {write && inbounds.data?.items.some(item => item.enabled && item.port === null) && <p className="muted">برای دریافت نام و پورت اینباندهای قدیمی، دوباره همگام‌سازی کنید.</p>}
     {mode === "subscription" && <SubscriptionForm panelId={panel_id} cancel={() => setMode(undefined)} />}
     {mode && mode !== "subscription" && <Form danger={mode === "delete"} action={mode === "delete" ? "تأیید حذف پنل" : "تأیید همگام‌سازی"} cancel={() => setMode(undefined)} onSave={async () => {
-      if (mode === "delete") await secure(() => read(api.DELETE(path("/panels/{panel_id}"), { params })))
+      if (mode === "delete") await read(api.DELETE(path("/panels/{panel_id}"), { params }))
       else await read(api.POST(path("/panels/{panel_id}/resync"), { params }))
       await Promise.all([cache.invalidateQueries({ queryKey: ["panels"] }), cache.invalidateQueries({ queryKey: ["inbounds", panel_id] }),
         cache.invalidateQueries({ queryKey: ["locations"] }), cache.invalidateQueries({ queryKey: ["plans"] })])
@@ -339,7 +336,6 @@ export function Cards() {
   const [editor, edit] = useState<Model<"CardOut"> | "new">()
   const [disable, setDisable] = useState(false)
   const cache = useQueryClient()
-  const secure = useSecure()
   const write = can(useSession(), "cards.write")
   const query = useQuery({ queryKey: ["cards", offset], queryFn: () => read(api.GET(path("/cards"), { params: { query: { offset, limit } } })) })
   const close = () => { edit(undefined); setDisable(false) }
@@ -354,19 +350,19 @@ export function Cards() {
     ]} />
     {editor && <Dialog title={card ? card.label : "افزودن کارت بانکی"} onClose={close}>
       {disable && card ? <Form danger action="غیرفعال‌کردن کارت" cancel={() => setDisable(false)} onSave={async () => {
-        await secure(() => read(api.DELETE(path("/cards/{card_id}"), { params: { path: { card_id: card.id } } })))
+        await read(api.DELETE(path("/cards/{card_id}"), { params: { path: { card_id: card.id } } }))
         await cache.invalidateQueries({ queryKey: ["cards"] })
         close()
       }}><p>این کارت برای پرداخت‌های جدید انتخاب نمی‌شود.</p></Form> : <>
         <Form cancel={close} onSave={async data => {
           const limits = { daily_limit: optionalInteger(data.get("limit")), priority: integer(data.get("priority")) }
-          if (card) await secure(() => read(api.PATCH(path("/cards/{card_id}"), {
+          if (card) await read(api.PATCH(path("/cards/{card_id}"), {
             params: { path: { card_id: card.id } }, body: { ...limits, active: data.has("active") },
-          })))
+          }))
           else {
             const number = digits(string(data, "number")).replace(/[\s-]/g, "")
             if (!/^\d{16}$/.test(number)) throw new Error("شمارهٔ کارت باید ۱۶ رقم باشد.")
-            await secure(() => read(api.POST(path("/cards"), { body: { ...limits, number, label: string(data, "label"), holder: string(data, "holder"), bank: string(data, "bank") } })))
+            await read(api.POST(path("/cards"), { body: { ...limits, number, label: string(data, "label"), holder: string(data, "holder"), bank: string(data, "bank") } }))
           }
           await cache.invalidateQueries({ queryKey: ["cards"] })
           close()

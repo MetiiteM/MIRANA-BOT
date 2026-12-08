@@ -6,7 +6,7 @@ import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react
 import "@fontsource-variable/vazirmatn"
 import { Backups, Broadcasts, OperationsCenter, Tickets } from "./AdminOperations"
 import { api, ApiError, currentSession, invalidBotSelection, path, read, rememberSession, resource, selectedBot, type Session } from "./api/client"
-import { Brand, can, LoginPage, SecureProvider, sessionKey, SessionProvider } from "./auth"
+import { Brand, can, LoginPage, sessionKey, SessionProvider } from "./auth"
 import { BotBuilder } from "./BotBuilder"
 import { Cards, Locations, Panels, Plans } from "./Catalog"
 import { label } from "./format"
@@ -143,7 +143,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
       } else setLogoutError(error)
     } finally { setLoggingOut(false) }
   }
-  return <SessionProvider value={session}><SecureProvider>
+  return <SessionProvider value={session}>
     <div className="workspace">
       <aside className="sidebar"><Brand /><Navigation session={session} /></aside>
       <div className="workspace-main">
@@ -171,7 +171,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
       </div>
       {menu && <Dialog title={word("منوی پنل", "Admin menu")} onClose={() => setMenu(false)}><div className="drawer-nav"><Navigation session={session} close={() => setMenu(false)} /></div></Dialog>}
     </div>
-  </SecureProvider></SessionProvider>
+  </SessionProvider>
 }
 function App() {
   const [language, changeLanguage] = useState<InterfaceLanguage>(() => localStorage.getItem("mirana-language") === "en" ? "en" : "fa")

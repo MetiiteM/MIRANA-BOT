@@ -276,7 +276,7 @@ temporarily restrict new card transfers.
 **Admin review UI:** receipt image (served through authenticated endpoint), extracted fields side by side with expected values, risk flags with explanations, one-click approve/reject with reason templates, bulk actions, history per user, "mark user as trusted/suspicious".
 
 ## 11. Wallet & ledger
-Append-only `wallet_ledger`; deposits, purchases, refunds, admin adjustments (step-up auth + reason + audit), referral rewards. `balance_cached` verified nightly; mismatch raises an alert. All operations idempotent with unique `idempotency_key`.
+Append-only `wallet_ledger`; deposits, purchases, refunds, admin adjustments (authorized session + reason + audit), referral rewards. `balance_cached` verified nightly; mismatch raises an alert. All operations idempotent with unique `idempotency_key`.
 
 Phase 1 derives the balance from the ledger under a user row lock, then updates
 the cached balance in the same transaction. The database rejects changes to
@@ -297,7 +297,7 @@ alert chats.
 
 ## 12. Web admin panel
 **Pages:** Dashboard (sales, revenue, active services, pending payments, panel health, errors) · Orders · Payments & receipt review queue · Users (profile, services, wallet, notes, block) · Plans & locations · Panels/servers (add, health, resync) · **Bot builder** (menu tree editor, texts/translations, welcome/rules/guides, preview) · Discounts & referrals · Broadcasts (segments, scheduling, progress) · Tickets · Jobs/queue monitor · Audit log · Settings (business rules, payment policy, cards, notifications, maintenance mode) · Admins & roles · Security (my passkeys, TOTP, sessions, recovery codes) · Backups.
-**Auth:** Argon2id password; second factor (TOTP and/or Passkey) required for enrolled accounts and hosted deployments; recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; step-up re-auth for dangerous actions; every sensitive change audited.
+**Auth:** Argon2id password; second factor (TOTP and/or Passkey) required for enrolled accounts and hosted deployments; recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; role checks on every operation; sensitive changes audited.
 The owner, manager, sales, support, viewer, and operator roles map to
 fine-grained RBAC permissions. Access is denied by default, and the owner
 role is protected from removal.
@@ -323,11 +323,10 @@ The Bot Builder's connection guide tab manages apps, platforms, descriptions
 and HTTPS download and documentation links. Customers can open it from the
 main menu or the subscription delivery message.
 Account settings use a browser preference for language and theme. Password
-changes require step-up and invalidate existing web and Telegram sessions.
+changes invalidate old web sessions and stale Telegram controls.
 
 Create an account with the Operator role from Admins, then assign users and
-configure optional limits from Operators. After step-up authentication, an
-administrator with admin management permission can set the per-order discount
+configure optional limits from Operators. An administrator with admin management permission can set the per-order discount
 cap, final price floor, and total discount budget. Each operator sees their own
 discount codes, discount activity, and assigned users. Customers can use an
 operator's codes while assigned to that operator.
@@ -338,13 +337,13 @@ challenge for TOTP, a verified WebAuthn assertion, or a one-time recovery
 code. Sessions are revocable, expire after 30 minutes idle or 12 hours
 absolute, use a secure HttpOnly same-site cookie, and require an exact
 origin and CSRF token on writes. Each resource checks the administrator's
-current role grants. Sensitive actions require a five-minute step-up.
+current role grants. Password and second-factor challenges occur at sign-in.
 Receipt JPEGs are decrypted only for authorized review requests. An SSE
 channel delivers receipt and alert identifiers to roles permitted to see
 each event type.
 
 On a loopback request to the localhost development panel, an unenrolled
-owner can sign in and confirm sensitive changes with their password.
+owner can sign in with their password while enrolling a second factor.
 Registering the first factor from Account Security revokes existing
 password-only sessions. Recovery codes are available after a factor is enrolled.
 The panel generates each authenticator setup QR locally from the time-based
@@ -467,49 +466,40 @@ Two layers, one binary:
 
 ### Private Telegram management
 
-Link a numeric Telegram ID to the administrator account. From **Telegram
-administration** in the web navigation, confirm identity and issue an
-`/admin CODE` command. The code
-expires within three minutes and is consumed once, in the linked account's
-private chat with the configured bot. `/admin` reopens the menu while access
-is active. An owner activates routine access once and keeps it until it is
-revoked. It survives web logout and expiry. The active account, owner role,
-second factor, Telegram ID, bot ID and security version are checked on every
-request. A password or identity change invalidates the grant. The owner
-explicitly chooses **Confirm sensitive actions** for up to five minutes of
-web-backed elevation. Other administrators' access expires within 30 minutes
-and follows the issuing web session. Access can be revoked from either interface.
-Database backups exclude Telegram grants so a restore cannot re-enable a
-revoked connection.
+The active installation owner can send `/admin` directly in the main
+bot's private chat after linking a numeric Telegram ID. Each additional bot
+can use its own assigned Telegram ID. When no separate ID is configured it
+uses the installation's linked owners. The owner's private console uses the
+current assigned identity and bot ID, without a one-time code, time limit,
+or per-user admin throttle. Signed buttons are bound to the Telegram ID,
+bot ID, and an authorization generation. Reassigning the owner or changing
+the linked account prevents the previous identity from using old controls.
 
-Linked active owners see a management shortcut in their private customer
-menu. It opens the same authenticated console. The console groups authorized
-actions under Customers and sales, Plans and connections, Bot and content,
-and Settings and system. The owner can open the full web dashboard from
-the console.
+Other authorized administrators of the main bot can create a single-use
+code from an active web session and consume it with `/admin CODE` within
+three minutes in the linked private chat. Their Telegram session follows the
+issuing web session and expires within 30 minutes. Database backups exclude
+these temporary grants. The owner assignment remains part of the installation.
 
-The menu checks current role permissions for each operation. It covers
-overview counts, plans and price changes, inbound sync, service browsing,
-customer menu visibility, the five bilingual bot messages, users and
-blocking, orders, receipt review, manual maintenance, and jobs.
-Routine language, currency and reminder changes use the active session.
-Maintenance changes and failed job retries require fresh web
-step-up. Writes show a confirmation and use the same application audit log.
-Owners can open web access instructions, browse administrator accounts, and
-with fresh web step-up enable or disable existing non-owner accounts. Software
-updates require fresh web step-up and explicit confirmation of the Git tag.
-The host must enable Telegram updates before it accepts these requests.
-The forum shortcut opens the private chat. Reports and notifications still
-use their configured topics.
+The owner console groups authorized operations under Customers and sales,
+Plans and connections, Bot and content, and Settings and system. The menu
+checks permissions on each request. Writes use the same application audit
+log and show action confirmations where applicable. Installation updates
+use the main bot and require an enabled host update service and confirmation
+of the version. The forum shortcut opens private chat.
 
 ### Additional Telegram sales bots
 
 An installation has one owner account and retains its original bot. The owner
 can register up to eight additional Telegram bots from **Sales bots** in the
-main web panel. Creation and activation require web step-up. Mirana verifies
+main web panel. The installation owner's session authorizes changes. Mirana verifies
 the Telegram identity, encrypts the token and webhook secret, and starts each
 bot disabled. The selector opens the dashboard for the chosen bot. Installation
-roles and administrator accounts are managed from the main dashboard.
+roles and administrator accounts are managed from the main dashboard. Edit
+an additional bot to change its panel label, Telegram display name, owner,
+or BotFather token. A replacement token must resolve to the same Telegram bot
+ID. Existing data and authenticated web sessions stay with the installation.
+Telegram-only owners have access in their assigned private bot console.
 
 Each bot has its own settings, catalog, locations, VPN panel configuration,
 texts, customer records, wallet, payments, receipts, support tickets, Telegram

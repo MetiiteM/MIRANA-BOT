@@ -205,14 +205,6 @@ def _payment_transaction[T](
     return _run_panel(run(), settings)
 
 
-def _credentials() -> tuple[str, SecretStr, SecretStr]:
-    return (
-        typer.prompt("Administrator username").strip(),
-        SecretStr(typer.prompt("Administrator password", hide_input=True)),
-        SecretStr(typer.prompt("Fresh authenticator code", hide_input=True).strip()),
-    )
-
-
 @app.command("create-owner")
 def create_owner() -> None:
     """Create the first owner. Local development supports enrollment from the web panel."""
@@ -295,10 +287,9 @@ def payments_bind_reviewer(
         != "1"
     ):
         return
-    username, password, code = _credentials()
 
     async def bind(session: AsyncSession, cipher: SecretBox) -> None:
-        proof = await payment_admins.authenticate(session, username, password, code, cipher)
+        proof = await payment_admins.local_owner(session)
         await payment_admins.bind_reviewer(session, proof, admin_id, telegram_id or None)
 
     _payment_transaction(settings, bind)
@@ -321,11 +312,10 @@ def payments_review_mode() -> None:
         or typer.prompt(f"Set receipt review to {mode}? 1 yes / 2 no", default="2") != "1"
     ):
         return
-    username, password, code = _credentials()
 
     async def change(session: AsyncSession, cipher: SecretBox) -> None:
-        proof = await payment_admins.authenticate(session, username, password, code, cipher)
-        actor = await payment_admins.authorize_step_up(session, proof, "settings.write")
+        proof = await payment_admins.local_owner(session)
+        actor = await payment_admins.authorize(session, proof, "settings.write")
         await SettingsStore().set(session, defaults.REVIEW_MODE, mode, actor=actor)
 
     _payment_transaction(settings, change)
@@ -350,11 +340,10 @@ def payments_risk_policy(path: Path | None = None) -> None:
     typer.echo(policy.model_dump_json(indent=2))
     if typer.prompt("Apply this receipt policy? 1 yes / 2 no", default="2") != "1":
         return
-    username, password, code = _credentials()
 
     async def write_policy(session: AsyncSession, cipher: SecretBox) -> None:
-        proof = await payment_admins.authenticate(session, username, password, code, cipher)
-        actor = await payment_admins.authorize_step_up(session, proof, "settings.write")
+        proof = await payment_admins.local_owner(session)
+        actor = await payment_admins.authorize(session, proof, "settings.write")
         await SettingsStore().set(session, defaults.RECEIPT_RISK, policy, actor=actor)
 
     _payment_transaction(settings, write_policy)
@@ -376,10 +365,9 @@ def cards_add(
     number = SecretStr(typer.prompt("Card number", hide_input=True))
     if typer.prompt("Add and enable this payment card? 1 yes / 2 no", default="2") != "1":
         return
-    username, password, code = _credentials()
 
     async def add_card(session: AsyncSession, cipher: SecretBox) -> int:
-        proof = await payment_admins.authenticate(session, username, password, code, cipher)
+        proof = await payment_admins.local_owner(session)
         return await bank_cards.add(
             session,
             proof=proof,
@@ -425,10 +413,9 @@ def change_card_status(card_id: int = typer.Argument(min=1, max=2**63 - 1)) -> N
         return
     if typer.prompt("Apply this card status? 1 yes / 2 no", default="2") != "1":
         return
-    username, password, code = _credentials()
 
     async def change(session: AsyncSession, cipher: SecretBox) -> None:
-        proof = await payment_admins.authenticate(session, username, password, code, cipher)
+        proof = await payment_admins.local_owner(session)
         await bank_cards.set_active(session, proof=proof, card_id=card_id, enabled=choice == "1")
 
     _payment_transaction(settings, change)

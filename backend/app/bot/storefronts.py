@@ -22,7 +22,7 @@ def webhook_url(settings: Settings, bot_id: int) -> str | None:
 class TelegramStorefronts:
     def __init__(self, registry: Storefronts) -> None:
         self.registry = registry
-        self.webhooks: dict[int, BotRuntime] = {}
+        self.webhooks: dict[int, tuple[BotRuntime, ScopeConnection]] = {}
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -45,7 +45,7 @@ class TelegramStorefronts:
         runtime = build_bot(settings, connection.sessions)
         bot_id = runtime.bot.id
         if settings.telegram_mode == "polling":
-            await self.poll(runtime, stop)
+            await self.poll(runtime, connection.credential_version, stop)
             return
         secret = settings.telegram_webhook_secret
         target = webhook_url(settings, bot_id)
@@ -57,7 +57,7 @@ class TelegramStorefronts:
             if info.url and info.url not in {target, previous}:
                 raise ConfigurationError("The storefront bot already uses a different webhook.")
             await runtime.dispatcher.emit_startup(bot=runtime.bot)
-            self.webhooks[bot_id] = runtime
+            self.webhooks[bot_id] = (runtime, connection)
             try:
                 await runtime.bot.set_webhook(
                     url=target,
@@ -75,7 +75,7 @@ class TelegramStorefronts:
                 self.webhooks.pop(bot_id, None)
                 await runtime.dispatcher.emit_shutdown(bot=runtime.bot)
 
-    async def poll(self, runtime: BotRuntime, stop: asyncio.Event) -> None:
+    async def poll(self, runtime: BotRuntime, version: int, stop: asyncio.Event) -> None:
         bot_id = runtime.bot.id
 
         async def enabled_only(
@@ -83,7 +83,7 @@ class TelegramStorefronts:
             event: TelegramObject,
             data: dict[str, Any],
         ) -> Any:
-            if await self.registry.enabled(bot_id):
+            if await self.registry.enabled_version(bot_id) == version:
                 return await handler(event, data)
             return None
 

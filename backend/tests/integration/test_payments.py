@@ -89,10 +89,8 @@ class Owner:
             self.clock += timedelta(seconds=30)
         return SecretStr(pyotp.TOTP(self.seed.get_secret_value()).at(self.clock))
 
-    async def authenticate(self, session: AsyncSession, cipher: SecretBox) -> payment_admins.StepUp:
-        return await payment_admins.authenticate(
-            session, "fixture-owner", _PASSWORD, self.code(advance=True), cipher
-        )
+    async def proof(self, session: AsyncSession) -> payment_admins.AdminProof:
+        return await payment_admins.local_owner(session)
 
 
 async def test_bootstrap_owner_without_telegram_id(
@@ -113,7 +111,7 @@ async def test_bootstrap_owner_without_telegram_id(
         )
     async with sessions.begin() as session:
         assert (await session.get_one(Admin, admin_id)).telegram_id is None
-        assert (await owner.authenticate(session, cipher)).admin_id == admin_id
+        assert (await owner.proof(session)).admin_id == admin_id
 
 
 async def setup(
@@ -136,11 +134,7 @@ async def setup(
             cipher=cipher,
         )
     async with sessions.begin() as session:
-        with pytest.raises(AuthorizationError, match="fresh"):
-            await payment_admins.authenticate(
-                session, "fixture-owner", _PASSWORD, owner.code(), cipher
-            )
-        proof = await owner.authenticate(session, cipher)
+        proof = await owner.proof(session)
         for index, limit in enumerate(limits):
             await bank_cards.add(
                 session,
@@ -262,7 +256,7 @@ async def test_review_after_deadline_rejects_duplicates_and_commits_once(
             )
         ).status == "approved"
         await orders.transition(session, order, "failed", audit.SYSTEM)
-        proof = await owner.authenticate(session, cipher)
+        proof = await owner.proof(session)
         first = await checkout.refund_failed_order(session, proof, payment_id, "Fixture refund")
         second_refund = await checkout.refund_failed_order(
             session, proof, payment_id, "Fixture refund"

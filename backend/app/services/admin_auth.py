@@ -33,7 +33,6 @@ from app.services import admin_passkeys, audit, payment_admins
 COOKIE = "__Host-mirana_admin"
 ABSOLUTE = timedelta(hours=12)
 IDLE = timedelta(minutes=30)
-_STEP_UP = timedelta(minutes=5)
 _CHALLENGE = timedelta(minutes=3)
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _RECOVERY = re.compile(r"[0-9a-f]{20}")
@@ -62,18 +61,17 @@ class Current:
     session: AdminSession
     role_key: str
     permissions: frozenset[str]
-    elevated: bool
     second_factor_enabled: bool
 
     @property
     def actor(self) -> audit.Actor:
         return audit.Actor("admin", self.admin.id)
 
-    def proof(self, db: AsyncSession) -> payment_admins.StepUp:
+    def proof(self, db: AsyncSession) -> payment_admins.AdminProof:
         transaction = db.get_transaction()
-        if not self.elevated or transaction is None:
-            raise AuthorizationError("Recent administrator authentication is required.")
-        return payment_admins.StepUp(self.admin.id, transaction)
+        if transaction is None:
+            raise AuthorizationError("Administrator actions require a transaction.")
+        return payment_admins.AdminProof(self.admin.id, transaction)
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +114,11 @@ async def current(
         await db.execute(
             select(Admin, Role.key)
             .join(Role, Role.id == Admin.role_id)
-            .where(Admin.id == active.admin_id, Admin.status == "active")
+            .where(
+                Admin.id == active.admin_id,
+                Admin.status == "active",
+                Admin.telegram_only.is_(False),
+            )
         )
     ).one_or_none()
     if row is None:
@@ -146,7 +148,6 @@ async def current(
         frozenset(permissions).intersection({"operator.scoped"})
         if role_key == "operator"
         else frozenset(permissions),
-        active.elevated_until is not None and active.elevated_until > now,
         second_factor_enabled,
     )
 
@@ -237,19 +238,13 @@ async def begin(
     client_ip: str,
     rp_id: str,
     *,
-    active: Current | None = None,
     allow_local_owner_password: bool = False,
-) -> Challenge | SignIn | None:
-    purpose = "step_up" if active is not None else "login"
-    await _take(db, f"{purpose}:ip:{client_ip}", limit=35, window=timedelta(minutes=5))
-    await _take(
-        db, f"{purpose}:account:{username.casefold()}", limit=8, window=timedelta(minutes=15)
-    )
-    admin = (
-        active.admin
-        if active is not None
-        else await db.scalar(
-            select(Admin).where(Admin.username == username, Admin.status == "active")
+) -> Challenge | SignIn:
+    await _take(db, f"login:ip:{client_ip}", limit=35, window=timedelta(minutes=5))
+    await _take(db, f"login:account:{username.casefold()}", limit=8, window=timedelta(minutes=15))
+    admin = await db.scalar(
+        select(Admin).where(
+            Admin.username == username, Admin.status == "active", Admin.telegram_only.is_(False)
         )
     )
     valid = await verify_password(password, admin.password_hash if admin is not None else None)
@@ -264,7 +259,7 @@ async def begin(
     if not factors:
         if not allow_local_owner_password:
             raise AuthorizationError("Invalid credentials.")
-        # Recheck under a lock before opening a session or granting step-up. An
+        # Recheck under a lock before opening a session. An
         # authenticator or a passkey may have been registered in another session.
         password_hash, security_version = admin.password_hash, admin.security_version
         admin = await db.get(Admin, admin.id, with_for_update=True, populate_existing=True)
@@ -277,21 +272,13 @@ async def begin(
             or await db.scalar(select(Role.key).where(Role.id == admin.role_id)) != "owner"
         ):
             raise AuthorizationError("Invalid credentials.")
-        return await _complete(
-            db, admin, client_ip, "password", await queue.database_now(db), active
-        )
+        return await _complete(db, admin, client_ip, "password", await queue.database_now(db))
     codes = await db.scalar(
         select(AdminRecoveryCode.code_hash).where(AdminRecoveryCode.admin_id == admin.id).limit(1)
     )
     if codes is not None:
         factors.append("recovery")
-    token, attempt = await issue(
-        db,
-        admin,
-        client_ip,
-        purpose,
-        session_hash=active.session.token_hash if active else None,
-    )
+    token, attempt = await issue(db, admin, client_ip, "login")
     public_key = (
         admin_passkeys.authentication_options(rp_id, attempt.challenge, keys) if keys else None
     )
@@ -355,23 +342,15 @@ async def finish(
     cipher: SecretBox,
     origin: str,
     rp_id: str,
-    active: Current | None = None,
-) -> SignIn | None:
-    purpose = "step_up" if active is not None else "login"
-    await _take(db, f"{purpose}:factor-ip:{client_ip}", limit=50, window=timedelta(minutes=5))
-    challenge = await consume(
-        db,
-        token,
-        client_ip,
-        purpose,
-        session_hash=active.session.token_hash if active else None,
-        admin_id=active.admin.id if active else None,
-    )
+) -> SignIn:
+    await _take(db, f"login:factor-ip:{client_ip}", limit=50, window=timedelta(minutes=5))
+    challenge = await consume(db, token, client_ip, "login")
     admin = await db.get(Admin, challenge.admin_id, with_for_update=True, populate_existing=True)
     now = await queue.database_now(db)
     if (
         admin is None
         or admin.status != "active"
+        or admin.telegram_only
         or admin.security_version != challenge.security_version
         or not await _factor(
             db,
@@ -387,7 +366,7 @@ async def finish(
         )
     ):
         raise AuthorizationError("Invalid authentication response.")
-    return await _complete(db, admin, client_ip, method, now, active)
+    return await _complete(db, admin, client_ip, method, now)
 
 
 async def _complete(
@@ -396,21 +375,16 @@ async def _complete(
     client_ip: str,
     method: Factor | Literal["password"],
     now: datetime,
-    active: Current | None,
-) -> SignIn | None:
-    purpose = "step_up" if active is not None else "login"
+) -> SignIn:
     await audit.log(
         db,
         actor=audit.Actor("admin", admin.id),
-        action=f"admin.{purpose}",
+        action="admin.login",
         entity="admin",
         entity_id=admin.id,
         after={"factor": method},
         ip=client_ip or None,
     )
-    if active is not None:
-        active.session.elevated_until = now + _STEP_UP
-        return None
     raw = token_urlsafe(32)
     admin.last_login = now
     db.add(
@@ -518,7 +492,6 @@ async def finish_totp(
     admin.security_version += 1
     if not first_factor:
         active.session.security_version = admin.security_version
-    active.session.elevated_until = None
     await db.delete(row)
     await audit.log(
         db, actor=active.actor, action="admin.totp_enrolled", entity="admin", entity_id=admin.id

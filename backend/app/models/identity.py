@@ -74,6 +74,7 @@ class Admin(IdentityMixin, CreatedMixin, Base):
     password_hash: Mapped[str] = mapped_column(Text)
     totp_secret_enc: Mapped[str | None] = mapped_column(Text)
     telegram_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    telegram_only: Mapped[bool] = mapped_column(server_default=text("false"))
     totp_last_counter: Mapped[int | None] = mapped_column(BigInteger)
     security_version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     role_id: Mapped[int] = mapped_column(ForeignKey(f"{IDENTITY_SCHEMA}.roles.id"), index=True)

@@ -6,22 +6,23 @@ from aiogram.exceptions import TelegramAPIError
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, Field, SecretStr
 
-from app.api.admin.deps import DB, Active, require, signed_in
+from app.api.admin.deps import DB, Active, signed_in
 from app.bot.dispatcher import make_session
 from app.bot.storefronts import webhook_url
 from app.core.config import Settings
 from app.core.security import SecretBox
 from app.models import Storefront
-from app.services import admin_auth, storefronts
+from app.services import storefronts
 
 router = APIRouter(tags=["admin storefronts"], dependencies=[Depends(signed_in)])
-Elevated = Annotated[admin_auth.Current, Depends(require(elevated=True))]
 
 
 class StorefrontOut(BaseModel):
     bot_id: int
     label: str
     username: str
+    telegram_name: str | None
+    owner_telegram_id: int | None
     enabled: bool
     created_at: datetime
 
@@ -30,10 +31,18 @@ class StorefrontAdd(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     token: SecretStr = Field(min_length=31, max_length=128)
     preset: storefronts.Preset = "standard"
+    owner_telegram_id: Annotated[int, Field(gt=0, le=2**52 - 1)] | None = None
 
 
 class StorefrontStatus(BaseModel):
     enabled: bool
+
+
+class StorefrontIdentity(BaseModel):
+    label: str = Field(min_length=1, max_length=80)
+    telegram_name: str | None = Field(default=None, min_length=1, max_length=64)
+    owner_telegram_id: Annotated[int, Field(gt=0, le=2**52 - 1)] | None = None
+    token: SecretStr | None = Field(default=None, min_length=31, max_length=128)
 
 
 def _primary(db: DB, ctx: Active) -> None:
@@ -46,6 +55,8 @@ def _out(row: Storefront) -> StorefrontOut:
         bot_id=row.bot_id,
         label=row.label,
         username=row.username,
+        telegram_name=row.telegram_name,
+        owner_telegram_id=row.owner_telegram_id,
         enabled=row.enabled,
         created_at=row.created_at,
     )
@@ -62,7 +73,7 @@ async def add_storefront(
     request: Request,
     data: StorefrontAdd,
     db: DB,
-    ctx: Elevated,
+    ctx: Active,
 ) -> StorefrontOut:
     _primary(db, ctx)
     settings: Settings = request.app.state.settings
@@ -88,8 +99,64 @@ async def add_storefront(
             username=identity.username,
             label=data.label,
             preset=data.preset,
+            owner_telegram_id=data.owner_telegram_id,
+            telegram_name=identity.first_name,
         )
     )
+
+
+@router.put("/storefronts/{bot_id}/identity")
+async def set_storefront_identity(
+    request: Request,
+    bot_id: Annotated[int, Path(gt=0, le=9_007_199_254_740_991)],
+    data: StorefrontIdentity,
+    db: DB,
+    ctx: Active,
+) -> StorefrontOut:
+    _primary(db, ctx)
+    row = await db.get(Storefront, bot_id, with_for_update=True)
+    if row is None:
+        raise HTTPException(404, "Storefront not found.")
+    label = data.label.strip()
+    telegram_name = data.telegram_name.strip() if data.telegram_name is not None else None
+    if (
+        not label
+        or not label.isprintable()
+        or (telegram_name is not None and not telegram_name.isprintable())
+    ):
+        raise HTTPException(400, "storefront_invalid_name")
+    if data.token is not None and storefronts.token_id(data.token) != bot_id:
+        raise HTTPException(400, "storefront_replacement_token")
+    settings: Settings = request.app.state.settings
+    username, effective_name = row.username, row.telegram_name
+    rename = telegram_name is not None and telegram_name != row.telegram_name
+    if data.token is not None or rename:
+        token = data.token or SecretBox(settings).decrypt(row.token_enc)
+        bot = Bot(token.get_secret_value(), session=make_session(settings))
+        try:
+            async with bot.session:
+                identity = await bot.get_me(request_timeout=10)
+                if identity.id != bot_id or not identity.is_bot or not identity.username:
+                    raise HTTPException(400, "storefront_replacement_token")
+                username, effective_name = identity.username, identity.first_name
+                if rename:
+                    if not await bot.set_my_name(name=telegram_name, request_timeout=10):
+                        raise HTTPException(400, "storefront_identity_unverified")
+                    effective_name = telegram_name
+        except (OSError, TimeoutError, TelegramAPIError):
+            raise HTTPException(400, "storefront_identity_unverified") from None
+    await storefronts.update_identity(
+        db,
+        settings,
+        row,
+        actor=ctx.actor,
+        label=label,
+        telegram_name=effective_name,
+        owner_telegram_id=data.owner_telegram_id,
+        token=data.token,
+        username=username,
+    )
+    return _out(row)
 
 
 @router.patch("/storefronts/{bot_id}")
@@ -98,7 +165,7 @@ async def set_storefront_status(
     bot_id: Annotated[int, Path(gt=0, le=9_007_199_254_740_991)],
     data: StorefrontStatus,
     db: DB,
-    ctx: Elevated,
+    ctx: Active,
 ) -> StorefrontOut:
     _primary(db, ctx)
     if data.enabled:

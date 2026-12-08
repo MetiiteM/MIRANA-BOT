@@ -101,9 +101,9 @@ TEXTS = {
         "fa": "این دکمه منقضی شده است. پنل را دوباره باز کنید.",
         "en": "This button has expired. Open the panel again.",
     },
-    "ta_denied": {
-        "fa": "برای این عملیات دسترسی یا تأیید هویت تازه لازم است.",
-        "en": "This action requires permission or recent identity confirmation.",
+    "ta_permission_denied": {
+        "fa": "حساب شما اجازهٔ انجام این عملیات را ندارد.",
+        "en": "Your account does not have permission for this action.",
     },
     "ta_failed": {
         "fa": "عملیات انجام نشد. وضعیت را بررسی کنید و دوباره تلاش کنید.",
@@ -114,11 +114,9 @@ TEXTS = {
         "fa": "دسترسی مالک در این گفت‌وگو تا زمان لغو فعال است.",
         "en": "Owner access in this chat stays active until revoked.",
     },
-    "ta_sensitive_owner": {
-        "fa": "این کار تأیید تازه می‌خواهد. در پنل وب «تأیید عملیات حساس» را بزنید.",
-        "en": "This action needs fresh confirmation. Choose Confirm sensitive actions on the web.",
-    },
-    "ta_confirm_sensitive": {"fa": "تأیید عملیات حساس", "en": "Confirm sensitive actions"},
+    "ta_link_delivery": {"fa": "نوع لینک اتصال", "en": "Connection link format"},
+    "ta_setting_subscription": {"fa": "لینک اشتراک", "en": "Subscription link"},
+    "ta_setting_config": {"fa": "فقط لینک تکی کانفیگ", "en": "Single config link only"},
     "ta_metrics": {
         "fa": "کاربران {{ users }}  ·  سرویس فعال {{ services }}\n"
         "رسید در انتظار {{ receipts }}  ·  کار ناموفق {{ jobs }}",
@@ -189,11 +187,6 @@ TEXTS = {
     "ta_cancel": {"fa": "انصراف", "en": "Cancel"},
     "ta_propose": {"fa": "{{ action }} · {{ name }}", "en": "{{ action }} · {{ name }}"},
     "ta_saved": {"fa": "تغییر ثبت شد.", "en": "Change saved."},
-    "ta_refresh_auth": {
-        "fa": "برای تغییر، در بخش امنیت پنل وب هویت خود را دوباره تأیید کنید و دسترسی تازه بگیرید.",
-        "en": "To make this change, confirm your identity in web account security "
-        "and open fresh access.",
-    },
     "ta_welcome": {"fa": "خوشامدگویی", "en": "Welcome"},
     "ta_rules": {"fa": "قوانین", "en": "Rules"},
     "ta_guide": {"fa": "راهنمای سرویس", "en": "Service guide"},

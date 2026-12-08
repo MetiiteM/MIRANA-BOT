@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser"
 import { ArrowDownLeft, Check, Eye, EyeOff, Fingerprint, KeyRound, LockKeyhole, ShieldCheck } from "lucide-react"
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
-import { api, ApiError, path, read, rememberSession, type Model, type Session } from "./api/client"
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react"
+import { api, path, read, rememberSession, type Model, type Session } from "./api/client"
 import { digits, string } from "./format"
 import { useWording } from "./preferences"
-import { Button, Dialog, Field, Form, Input } from "./ui"
+import { Button, Field, Form, Input } from "./ui"
 
 export const sessionKey = ["session"]
 const SessionContext = createContext<Session | null>(null)
@@ -28,28 +28,21 @@ const factorLabels = { totp: "برنامهٔ رمزساز", passkey: "کلید �
 const factorEnglish = { totp: "Authenticator app", passkey: "Passkey", recovery: "Recovery code" }
 type Challenge = Model<"ChallengeOut">
 
-function Credentials({ onSubmit, elevated, offerCode = false }: {
-  onSubmit: (password: string, username: string, code: string) => Promise<void>; elevated: boolean; offerCode?: boolean;
+function Credentials({ onSubmit }: {
+  onSubmit: (password: string, username: string) => Promise<void>;
 }) {
   const word = useWording()
   const [visible, setVisible] = useState(false)
   const passwordId = useId()
-  return <Form action={elevated ? word("ادامه", "Continue") : word("ادامهٔ ورود", "Sign in")} onSave={async data => {
-    const code = digits(string(data, "initial-code"))
-    if (code && !/^\d{6}$/.test(code)) throw new Error(word("کد شش‌رقمی را وارد کنید.", "Enter the six-digit code."))
-    await onSubmit(String(data.get("password")), string(data, "username"), code)
-  }}>
-    {!elevated && <Field label={word("نام کاربری", "Username")}><Input name="username" autoComplete="username" dir="ltr" required maxLength={64} /></Field>}
+  return <Form action={word("ادامهٔ ورود", "Sign in")}
+    onSave={data => onSubmit(String(data.get("password")), string(data, "username"))}>
+    <Field label={word("نام کاربری", "Username")}><Input name="username" autoComplete="username" dir="ltr" required maxLength={64} /></Field>
     <div className="field">
       <label htmlFor={passwordId}>{word("رمز عبور", "Password")}</label>
       <span className="password-input"><Input id={passwordId} name="password" type={visible ? "text" : "password"} autoComplete="current-password" dir="ltr" required maxLength={128} />
         <Button variant="ghost" size="icon" aria-label={visible ? word("پنهان‌کردن رمز", "Hide password") : word("نمایش رمز", "Show password")} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</Button>
       </span>
     </div>
-    {offerCode && <Field label={word("کد رمزساز (اختیاری)", "Authenticator code (optional)")}
-      hint={word("اگر از رمزساز استفاده می‌کنی، با وارد کردن کد اینجا تأیید در همین صفحه کامل می‌شود.", "Enter your authenticator code here to confirm in one step.")}>
-      <Input name="initial-code" autoComplete="one-time-code" inputMode="numeric" dir="ltr" maxLength={6} />
-    </Field>}
   </Form>
 }
 
@@ -101,7 +94,7 @@ export function LoginPage() {
           <p className="login-description">{challenge ? word("روش تأیید هویت خود را انتخاب کنید.", "Choose a verification method.") : word("برای مدیریت ربات و اشتراک‌ها وارد حساب مدیر شوید.", "Sign in to manage the bot and subscriptions.")}</p>
           {challenge ? <FactorForm challenge={challenge} back={() => setChallenge(undefined)} finish={async body => {
             signedIn(await read(api.POST(path("/auth/login/finish"), { body })))
-          }} /> : <Credentials elevated={false} onSubmit={async (password, username) => {
+          }} /> : <Credentials onSubmit={async (password, username) => {
             const result = await read(api.POST(path("/auth/login/start"), { body: { password, username } }))
             if ("token" in result) setChallenge(result)
             else signedIn(result)
@@ -120,51 +113,4 @@ export function LoginPage() {
       </aside>
     </div>
   </main>
-}
-
-const Secure = createContext<<T>(operation: () => Promise<T>) => Promise<T>>(operation => operation())
-export const useSecure = () => useContext(Secure)
-
-export function SecureProvider({ children }: { children: ReactNode }) {
-  const word = useWording()
-  const { totp_enabled } = useSession()
-  const [open, setOpen] = useState(false)
-  const [challenge, setChallenge] = useState<Challenge>()
-  const pending = useRef<{ result: Promise<boolean>; finish?: (success: boolean) => void } | null>(null)
-  useEffect(() => () => { pending.current?.finish?.(false) }, [])
-
-  function done(success: boolean) {
-    pending.current?.finish?.(success)
-    pending.current = null
-    setChallenge(undefined)
-    setOpen(false)
-  }
-  async function secure<T>(operation: () => Promise<T>) {
-    try { return await operation() } catch (error) {
-      if (!(error instanceof ApiError && error.elevated)) throw error
-      if (!pending.current) {
-        let finish: ((success: boolean) => void) | undefined
-        const result = new Promise<boolean>(resolve => { finish = resolve })
-        pending.current = { result, finish }
-        setOpen(true)
-      }
-      if (!await pending.current.result) throw new Error("تأیید هویت لغو شد.", { cause: error })
-      return operation()
-    }
-  }
-  async function finish(body: Model<"Answer">) {
-    await read(api.POST(path("/auth/step-up/finish"), { body }))
-    done(true)
-  }
-  return <Secure.Provider value={secure}>
-    {children}
-    {open && <Dialog title={word("تأیید دوبارهٔ هویت", "Confirm your identity")} onClose={() => done(false)}>
-      {challenge ? <FactorForm challenge={challenge} back={() => setChallenge(undefined)} finish={finish} /> : <Credentials elevated offerCode={totp_enabled} onSubmit={async (password, _username, code) => {
-        const result = await read(api.POST(path("/auth/step-up/start"), { body: { password } }))
-        if (!("token" in result)) done(true)
-        else if (code && result.factors.includes("totp")) await finish({ method: "totp", token: result.token, code })
-        else setChallenge(result)
-      }} />}
-    </Dialog>}
-  </Secure.Provider>
 }

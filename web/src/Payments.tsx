@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CheckCheck, ImageOff } from "lucide-react"
 import { useState } from "react"
 import { api, path, read, resource, type Model } from "./api/client"
-import { can, useSecure, useSession } from "./auth"
+import { can, useSession } from "./auth"
 import { date, money, num, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { StateFilter } from "./Operations"
@@ -124,7 +124,6 @@ function PaymentDetails({ payment_id, close }: { payment_id: number; close: () =
   const { offset, limit, setOffset } = usePagination()
   const session = useSession()
   const cache = useQueryClient()
-  const secure = useSecure()
   const reviewer = can(session, "payments.review")
   const params = { path: { payment_id } }
   const item = useQuery({ queryKey: ["payments", payment_id, "detail"], queryFn: () => read(api.GET(path("/payments/{payment_id}"), { params })) })
@@ -152,7 +151,7 @@ function PaymentDetails({ payment_id, close }: { payment_id: number; close: () =
       </div>}
       {decision && <Form key={decision} action={decision === "approve" ? "ثبت تأیید رسید" : decision === "reject" ? "ثبت رد رسید" : "ثبت بازپرداخت"} danger={decision !== "approve"} cancel={() => setDecision(undefined)} onSave={async data => {
         if (decision === "refund") {
-          await secure(() => read(api.POST(path("/payments/{payment_id}/refund"), { params, body: { reason: string(data, "reason") } })))
+          await read(api.POST(path("/payments/{payment_id}/refund"), { params, body: { reason: string(data, "reason") } }))
         } else {
           await read(api.POST(path("/payments/{payment_id}/review"), { params, body: reviewBody(decision, data) }))
         }

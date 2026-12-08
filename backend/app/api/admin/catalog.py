@@ -29,9 +29,9 @@ PanelRead = Annotated[
     admin_auth.Current, Depends(require("panels.read", "panels.write", any_of=True))
 ]
 PanelWrite = Annotated[admin_auth.Current, Depends(require("panels.write"))]
-PanelManage = Annotated[admin_auth.Current, Depends(require("panels.write", elevated=True))]
+PanelManage = Annotated[admin_auth.Current, Depends(require("panels.write"))]
 CardRead = Annotated[admin_auth.Current, Depends(require("cards.read"))]
-CardManage = Annotated[admin_auth.Current, Depends(require("cards.write", elevated=True))]
+CardManage = Annotated[admin_auth.Current, Depends(require("cards.write"))]
 
 
 def _panel_connection_error(error: PanelError) -> HTTPException:

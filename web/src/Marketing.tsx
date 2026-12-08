@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { api, path, read, type Model } from "./api/client"
-import { can, useSecure, useSession } from "./auth"
+import { can, useSession } from "./auth"
 import { date, integer, money, num, optionalInteger, string } from "./format"
 import { Listing } from "./Lists"
 import { Button, Check, Details, Dialog, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Status, Table, usePagination } from "./ui"
@@ -17,7 +17,6 @@ function localDate(instant?: string | null) {
 
 function DiscountEditor({ coupon, close }: { coupon?: Coupon; close: () => void }) {
   const cache = useQueryClient()
-  const secure = useSecure()
   const session = useSession()
   const scoped = session.role === "operator"
   const [kind, setKind] = useState(coupon?.kind ?? "percent")
@@ -35,7 +34,7 @@ function DiscountEditor({ coupon, close }: { coupon?: Coupon; close: () => void 
         welcome_only: !scoped && data.has("welcome"),
         expires_at: expiry ? new Date(expiry).toISOString() : null,
       }
-      await secure(() => coupon
+      await (coupon
         ? read(api.PUT(path("/discounts/{coupon_id}"), { params: { path: { coupon_id: coupon.id } }, body }))
         : read(api.POST(path("/discounts"), { body })))
       await cache.invalidateQueries({ queryKey: ["discounts"] })
@@ -63,7 +62,6 @@ function PolicyEditor({ value, close }: { value: Model<"Policy">; close: () => v
   const [campaigns, setCampaigns] = useState<Campaign[]>(value.campaigns ?? [])
   const [kind, setKind] = useState(value.referrals.kind ?? "off")
   const cache = useQueryClient()
-  const secure = useSecure()
   return <Dialog title="پیشنهاد خوشامد، معرفی و عضویت" onClose={close}>
     <Form cancel={close} onSave={async data => {
       const body: Model<"Policy"> = {
@@ -78,7 +76,7 @@ function PolicyEditor({ value, close }: { value: Model<"Policy">; close: () => v
           ends_at: new Date(item.ends_at).toISOString(),
         })),
       }
-      await secure(() => read(api.PUT(path("/marketing/policy"), { body })))
+      await read(api.PUT(path("/marketing/policy"), { body }))
       await cache.invalidateQueries({ queryKey: ["marketing-policy"] })
       await cache.invalidateQueries({ queryKey: ["menus"] })
       close()
@@ -183,7 +181,6 @@ export function Operators() {
   const [assigned, setAssigned] = useState(false)
   const write = can(useSession(), "admins.write")
   const cache = useQueryClient()
-  const secure = useSecure()
   return <>
     <PageHeader title="اپراتورها" description="حساب اپراتور را از بخش مدیران با نقش Operator بسازید." />
     <Section title="محدودیت قیمت"><ErrorNote error={query.error} />{query.isPending && <Loading />}
@@ -200,10 +197,10 @@ export function Operators() {
     </Section>
     {write && query.data && query.data.length > 0 && <Section title="واگذاری کاربر">
       <Form action="ثبت واگذاری" onSave={async data => {
-        await secure(() => read(api.PUT(path("/operators/assignment/{user_id}"), {
+        await read(api.PUT(path("/operators/assignment/{user_id}"), {
           params: { path: { user_id: integer(data.get("user")) } },
           body: { operator_id: optionalInteger(data.get("operator")) },
-        })))
+        }))
         setAssigned(true)
       }}>
         <div className="field-grid">
@@ -215,10 +212,10 @@ export function Operators() {
     </Section>}
     {target && <Dialog title={`محدودیت قیمت ${target.username}`} onClose={() => setTarget(undefined)}>
       <Form cancel={() => setTarget(undefined)} onSave={async data => {
-        await secure(() => read(api.PUT(path("/operators/{admin_id}/limits"), {
+        await read(api.PUT(path("/operators/{admin_id}/limits"), {
           params: { path: { admin_id: target.id } },
           body: { max_discount_rial: optionalInteger(data.get("max")), min_price_rial: optionalInteger(data.get("min")), budget_rial: optionalInteger(data.get("budget")) },
-        })))
+        }))
         await cache.invalidateQueries({ queryKey: ["operators"] })
         setTarget(undefined)
       }}>

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Activity, ClipboardList, HardDrive, LifeBuoy, Megaphone, RefreshCw } from "lucide-react"
 import { useState } from "react"
 import { api, path, read, type Model } from "./api/client"
-import { can, useSecure, useSession } from "./auth"
+import { can, useSession } from "./auth"
 import { date, digits, num, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { Button, Details, Dialog, Empty, ErrorNote, Field, Form, Input, Loading, PageHeader, Pager, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
@@ -185,7 +185,6 @@ function BroadcastEditor({ close }: { close: () => void }) {
   const [segment, setSegment] = useState<Segment>("all")
   const [filter, setFilter] = useState("")
   const [key] = useState(() => crypto.randomUUID())
-  const secure = useSecure()
   const cache = useQueryClient()
   const catalog = can(useSession(), "catalog.read", "catalog.write")
   const plans = useQuery({ queryKey: ["broadcast-plan-options"], enabled: catalog && segment === "plan",
@@ -206,9 +205,9 @@ function BroadcastEditor({ close }: { close: () => void }) {
   })
   return <Dialog title="زمان‌بندی پیام گروهی" onClose={close}>
     <Form cancel={close} action="ثبت زمان ارسال" onSave={async data => {
-      await secure(() => read(api.POST(path("/broadcasts"), { body: {
+      await read(api.POST(path("/broadcasts"), { body: {
         body: string(data, "body"), run_at: string(data, "run_at"), segment, filter_value: filterValue, key,
-      } })))
+      } }))
       await Promise.all([cache.invalidateQueries({ queryKey: ["broadcasts"] }), cache.invalidateQueries({ queryKey: ["operations"] })])
       close()
     }}>
@@ -234,7 +233,6 @@ function BroadcastDetails({ campaign, close, write }: { campaign: Campaign; clos
   const [cancelling, setCancelling] = useState(false)
   const { offset, limit, setOffset } = usePagination()
   const cache = useQueryClient()
-  const secure = useSecure()
   const params = { path: { broadcast_id: campaign.id } }
   const query = useQuery({ queryKey: ["broadcast-delivery", campaign.id, offset, filter],
     queryFn: async () => {
@@ -261,7 +259,7 @@ function BroadcastDetails({ campaign, close, write }: { campaign: Campaign; clos
       ]} />
     {write && ["scheduled", "sending"].includes(campaign.status) && (cancelling ?
       <Form danger action="لغو ارسال" cancel={() => setCancelling(false)} onSave={async () => {
-        await secure(() => read(api.POST(path("/broadcasts/{broadcast_id}/cancel"), { params })))
+        await read(api.POST(path("/broadcasts/{broadcast_id}/cancel"), { params }))
         await cache.invalidateQueries({ queryKey: ["broadcasts"] })
         close()
       }}><p>ارسال‌های باقی‌مانده از صف خارج می‌شوند.</p></Form> :
@@ -274,7 +272,6 @@ export function Backups() {
   const [confirm, setConfirm] = useState(false)
   const [job, setJob] = useState<number>()
   const [key, setKey] = useState(() => crypto.randomUUID())
-  const secure = useSecure()
   const cache = useQueryClient()
   const query = useQuery({ queryKey: ["backups"], queryFn: () => read(api.GET(path("/backups"))) })
   return <>
@@ -294,7 +291,7 @@ export function Backups() {
     </Section>
     {confirm && <Dialog title="ساخت نسخهٔ پشتیبان" onClose={() => setConfirm(false)}>
       <Form action="ثبت درخواست بکاپ" cancel={() => setConfirm(false)} onSave={async () => {
-        const result = await secure(() => read(api.POST(path("/backups"), { body: { key } })))
+        const result = await read(api.POST(path("/backups"), { body: { key } }))
         setJob(result.id)
         setConfirm(false)
         setKey(crypto.randomUUID())

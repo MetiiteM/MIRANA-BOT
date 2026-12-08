@@ -55,9 +55,6 @@ test("local owner signs in with a password and enables two-step verification in 
   await page.getByLabel("Interface language").selectOption("fa")
   await page.getByRole("button", { name: "فعال‌کردن رمزساز" }).click()
   await page.getByRole("button", { name: "ساخت کلید رمزساز" }).click()
-  const elevated = page.getByRole("dialog", { name: "تأیید دوبارهٔ هویت" })
-  await elevated.getByLabel("رمز عبور", { exact: true }).fill(password)
-  await elevated.getByRole("button", { name: "ادامه", exact: true }).click()
   const enrollment = page.getByRole("dialog", { name: "فعال‌کردن برنامهٔ رمزساز" })
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(enrollment.getByRole("img", { name: "QR راه‌اندازی رمزساز" })).toBeVisible()
@@ -89,10 +86,9 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
   test.setTimeout(120_000)
   const password = process.env.MIRANA_E2E_PASSWORD
   const secret = process.env.MIRANA_E2E_TOTP
-  const recovery = process.env.MIRANA_E2E_RECOVERY
   const errors: string[] = []
   const external = new Set<string>()
-  if (!baseURL || !password || !secret || !recovery) throw new Error("Run the isolated browser fixture from pytest.")
+  if (!baseURL || !password || !secret) throw new Error("Run the isolated browser fixture from pytest.")
   page.on("pageerror", error => errors.push(error.message))
   page.on("console", message => {
     if (message.type() === "error" && /Content Security Policy|violates|strict MIME type/i.test(message.text())) errors.push(message.text())
@@ -244,12 +240,6 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
     await capture(page, "plan-destination-subscription-setup")
     await setup.getByLabel("نشانی پایهٔ اشتراک").fill(process.env.MIRANA_E2E_SUBSCRIPTION!)
     await setup.getByRole("button", { name: "ذخیرهٔ نشانی اشتراک" }).click()
-    const elevated = page.getByRole("dialog", { name: "تأیید دوبارهٔ هویت" })
-    await elevated.getByLabel("رمز عبور", { exact: true }).fill(password)
-    await elevated.getByRole("button", { name: "ادامه", exact: true }).click()
-    await elevated.getByRole("button", { name: "کد بازیابی", exact: true }).click()
-    await elevated.getByLabel("کد بازیابی", { exact: true }).fill(recovery)
-    await elevated.getByRole("button", { name: "تأیید و ادامه" }).click()
     await expect(setup).toHaveCount(0)
     await expect(dialog.getByLabel("نام پلن")).toHaveValue("پلن تست مرورگر")
     await expect(dialog.getByLabel("قیمت به تومان")).toHaveValue("۵۰٬۰۰۰")
@@ -281,7 +271,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
     await page.setViewportSize({ width: 1440, height: 900 })
   })
 
-  await test.step("show the digits and reuse the previous confirmation when adding a bank card", async () => {
+  await test.step("show the digits and add a bank card without another sign-in", async () => {
     await navigate(page, "کارت‌های بانکی", "مدیریت ربات")
     await page.getByRole("button", { name: "افزودن کارت" }).click()
     const card = page.getByRole("dialog", { name: "افزودن کارت بانکی" })
@@ -373,7 +363,7 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
     await page.setViewportSize({ width: 1440, height: 900 })
   })
 
-  await test.step("re-authenticate, enroll a Passkey, and sign in with it", async () => {
+  await test.step("enroll a Passkey, verify direct owner access, and sign in with the Passkey", async () => {
     const cdp = await context.newCDPSession(page)
     await cdp.send("WebAuthn.enable")
     await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
@@ -392,14 +382,8 @@ test("admin signs in, reviews a private receipt and edits the bot main menu", as
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
       await capture(page, `telegram-access-${width}`)
     }
-    await page.getByRole("button", { name: "ساخت کد ورود", exact: true }).click()
-    const telegram = page.getByRole("dialog", { name: "ورود به مدیریت تلگرام" })
-    await telegram.getByRole("button", { name: "ساخت کد ورود", exact: true }).click()
-    await expect(telegram.locator("code")).toHaveText(/^\/admin [A-Za-z0-9_-]{32}$/)
-    await telegram.getByRole("button", { name: "بستن", exact: true }).last().click()
-    await page.getByRole("button", { name: "قطع دسترسی", exact: true }).click()
-    await page.getByRole("dialog", { name: "قطع دسترسی تلگرام" }).getByRole("button", { name: "قطع دسترسی", exact: true }).click()
-    await expect(page.getByRole("button", { name: "قطع دسترسی", exact: true })).toHaveCount(0)
+    await expect(page.getByText("در پیوی ربات /admin را بفرستید.")).toBeVisible()
+    await expect(page.getByRole("button", { name: "ساخت کد ورود", exact: true })).toHaveCount(0)
     await navigate(page, "تنظیمات ربات", "مدیریت ربات")
     const topics = page.getByRole("row").filter({ hasText: "تاپیک‌های گزارش تلگرام" })
     await page.setViewportSize({ width: 390, height: 844 })

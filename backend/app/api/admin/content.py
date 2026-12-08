@@ -32,8 +32,6 @@ async def settings(db: DB, _: SettingsRead) -> list[schema.SettingOut]:
 async def set_setting(
     key: KeyPath, data: schema.SettingValue, db: DB, ctx: SettingsWrite
 ) -> schema.SettingOut:
-    if admin_content.requires_setting_step_up(key) and not ctx.elevated:
-        raise HTTPException(403, "Recent administrator authentication required.")
     return await admin_content.set_setting(db, key, data.value, ctx.actor)
 
 

@@ -121,7 +121,6 @@ Active = Annotated[admin_auth.Current, Depends(signed_in)]
 
 def require(
     *permissions: str,
-    elevated: bool = False,
     any_of: bool = False,
 ) -> Callable[..., Coroutine[Any, Any, admin_auth.Current]]:
     async def authorize(ctx: Active) -> admin_auth.Current:
@@ -132,8 +131,6 @@ def require(
         )
         if not allowed:
             raise HTTPException(403, "Administrator permission required.")
-        if elevated and not ctx.elevated:
-            raise HTTPException(403, "Recent administrator authentication required.")
         return ctx
 
     return authorize

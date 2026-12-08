@@ -1,6 +1,6 @@
 from asyncio import to_thread
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
@@ -13,7 +13,6 @@ from app.api.admin.deps import (
     Client,
     Cookie,
     auth_error,
-    require,
     requirements,
     signed_in,
 )
@@ -28,7 +27,6 @@ public = APIRouter(
     prefix="/auth", tags=["admin authentication"], dependencies=[Depends(requirements)]
 )
 private = APIRouter(prefix="/auth", tags=["admin security"], dependencies=[Depends(signed_in)])
-Elevated = Annotated[admin_auth.Current, Depends(require(elevated=True))]
 
 
 class Input(BaseModel):
@@ -66,13 +64,8 @@ class SessionOut(BaseModel):
     role: str
     permissions: list[str]
     csrf_token: str
-    step_up: bool
     second_factor_enabled: bool
     totp_enabled: bool
-
-
-class StepUpOut(BaseModel):
-    step_up: Literal[True] = True
 
 
 class PasskeyOut(BaseModel):
@@ -181,7 +174,6 @@ def _session(ctx: admin_auth.Current, token: str | None) -> SessionOut:
         role=ctx.role_key,
         permissions=sorted(ctx.permissions),
         csrf_token=admin_auth.csrf_token(token),
-        step_up=ctx.elevated,
         second_factor_enabled=ctx.second_factor_enabled,
         totp_enabled=ctx.admin.totp_secret_enc is not None,
     )
@@ -201,7 +193,6 @@ class TelegramAccessOut(BaseModel):
     active_until: datetime | None
     pending_until: datetime | None
     persistent_owner: bool
-    elevated_until: datetime | None
 
 
 class TelegramGrantOut(BaseModel):
@@ -219,11 +210,15 @@ async def telegram_access(request: Request, db: DB, ctx: Active) -> TelegramAcce
     status = await telegram_admin.status(db, ctx, bot_id)
     return TelegramAccessOut(
         linked=ctx.admin.telegram_id is not None,
-        available=telegram_admin.eligible(ctx, bot_id),
+        available=status.persistent_owner
+        or (
+            ctx.role_key != "owner"
+            and db.info.get("storefront") is None
+            and telegram_admin.eligible(ctx, bot_id)
+        ),
         active_until=status.active_until,
         pending_until=status.pending_until,
         persistent_owner=status.persistent_owner,
-        elevated_until=status.elevated_until,
     )
 
 
@@ -232,8 +227,10 @@ async def issue_telegram(
     request: Request,
     response: Response,
     db: DB,
-    ctx: Elevated,
+    ctx: Active,
 ) -> TelegramGrantOut:
+    if ctx.role_key == "owner":
+        raise HTTPException(409, "The owner can open Telegram management directly.")
     try:
         grant = await telegram_admin.issue(db, ctx, _telegram_bot(request))
     except AuthorizationError as error:
@@ -242,16 +239,12 @@ async def issue_telegram(
     return TelegramGrantOut(code=grant.code, expires_at=grant.expires_at)
 
 
-@private.post("/telegram/confirm", status_code=204)
-async def confirm_telegram(request: Request, db: DB, ctx: Elevated) -> None:
-    try:
-        await telegram_admin.confirm_sensitive(db, ctx, _telegram_bot(request))
-    except AuthorizationError as error:
-        raise auth_error(error) from None
-
-
 @private.delete("/telegram", status_code=204)
 async def revoke_telegram(db: DB, ctx: Active) -> None:
+    if ctx.admin.telegram_id is not None and await telegram_admin.has_linked_owner(
+        db, ctx.admin.telegram_id
+    ):
+        raise HTTPException(409, "Change the bot owner assignment or the linked Telegram ID.")
     await telegram_admin.revoke(db, ctx.admin.id)
 
 
@@ -289,7 +282,7 @@ async def sessions(db: DB, ctx: Active) -> list[DeviceSessionOut]:
 async def revoke_session(
     session_id: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")],
     db: DB,
-    ctx: Elevated,
+    ctx: Active,
 ) -> None:
     devices = await db.scalars(
         select(AdminSession)
@@ -330,31 +323,8 @@ async def logout(response: Response, db: DB, ctx: Active) -> None:
     )
 
 
-@private.post("/step-up/start")
-async def step_start(
-    data: Password, db: DB, client: Client, ctx: Active
-) -> ChallengeOut | StepUpOut:
-    try:
-        result = await admin_auth.begin(
-            db,
-            ctx.admin.username,
-            data.password,
-            client.ip,
-            client.rp_id,
-            active=ctx,
-            allow_local_owner_password=client.allow_local_owner_password,
-        )
-    except AuthorizationError as error:
-        await db.commit()
-        raise auth_error(error) from None
-    if isinstance(result, admin_auth.Challenge):
-        return _challenge(result)
-    assert result is None
-    return StepUpOut()
-
-
 @private.put("/password", status_code=204)
-async def update_password(data: NewPassword, response: Response, db: DB, ctx: Elevated) -> None:
+async def update_password(data: NewPassword, response: Response, db: DB, ctx: Active) -> None:
     try:
         await admin_auth.change_password(db, ctx, data.password)
     except InvalidOperation:
@@ -364,35 +334,15 @@ async def update_password(data: NewPassword, response: Response, db: DB, ctx: El
     )
 
 
-@private.post("/step-up/finish", status_code=204)
-async def step_finish(data: Answer, db: DB, client: Client, ctx: Active) -> None:
-    try:
-        await admin_auth.finish(
-            db,
-            data.token,
-            client.ip,
-            data.method,
-            code=data.code,
-            credential=data.credential,
-            cipher=client.cipher,
-            origin=client.origin,
-            rp_id=client.rp_id,
-            active=ctx,
-        )
-    except AuthorizationError as error:
-        await db.commit()
-        raise auth_error(error) from None
-
-
 @private.post("/totp/start")
-async def totp_start(db: DB, client: Client, ctx: Elevated) -> TotpSetupOut:
+async def totp_start(db: DB, client: Client, ctx: Active) -> TotpSetupOut:
     token, secret = await admin_auth.begin_totp(db, ctx, client.ip, client.cipher)
     qr_rows = await to_thread(totp_qr_rows, secret, ctx.admin.username)
     return TotpSetupOut(token=token, secret=secret, qr_rows=qr_rows)
 
 
 @private.post("/totp/finish", status_code=204)
-async def totp_finish(data: TotpEnroll, db: DB, client: Client, ctx: Elevated) -> None:
+async def totp_finish(data: TotpEnroll, db: DB, client: Client, ctx: Active) -> None:
     try:
         await admin_auth.finish_totp(db, ctx, client.ip, data.token, data.code, client.cipher)
     except AuthorizationError as error:
@@ -405,7 +355,7 @@ async def totp_finish(data: TotpEnroll, db: DB, client: Client, ctx: Elevated) -
 
 
 @private.post("/recovery")
-async def recovery(db: DB, ctx: Elevated) -> dict[str, list[str]]:
+async def recovery(db: DB, ctx: Active) -> dict[str, list[str]]:
     return {"codes": await admin_auth.rotate_recovery(db, ctx)}
 
 
@@ -423,7 +373,7 @@ async def passkeys(db: DB, ctx: Active) -> list[PasskeyOut]:
 
 
 @private.post("/passkeys/start")
-async def passkey_start(db: DB, client: Client, ctx: Elevated) -> dict[str, JsonValue]:
+async def passkey_start(db: DB, client: Client, ctx: Active) -> dict[str, JsonValue]:
     keys = await admin_passkeys.descriptors(db, ctx.admin.id)
     token, challenge = await admin_auth.issue(
         db,
@@ -441,7 +391,7 @@ async def passkey_start(db: DB, client: Client, ctx: Elevated) -> dict[str, Json
 
 
 @private.post("/passkeys/finish", status_code=201)
-async def passkey_finish(data: PasskeyEnroll, db: DB, client: Client, ctx: Elevated) -> PasskeyOut:
+async def passkey_finish(data: PasskeyEnroll, db: DB, client: Client, ctx: Active) -> PasskeyOut:
     try:
         challenge = await admin_auth.consume(
             db,
@@ -476,7 +426,7 @@ async def passkey_finish(data: PasskeyEnroll, db: DB, client: Client, ctx: Eleva
 
 
 @private.delete("/passkeys/{credential_id}", status_code=204)
-async def passkey_delete(credential_id: str, db: DB, ctx: Elevated) -> None:
+async def passkey_delete(credential_id: str, db: DB, ctx: Active) -> None:
     if len(credential_id) > 1400:
         raise HTTPException(404, "Passkey not found.")
     try:
@@ -495,7 +445,6 @@ async def passkey_delete(credential_id: str, db: DB, ctx: Elevated) -> None:
     await db.delete(key)
     admin.security_version += 1
     ctx.session.security_version = admin.security_version
-    ctx.session.elevated_until = None
     await audit.log(
         db, actor=ctx.actor, action="admin.passkey_removed", entity="admin", entity_id=ctx.admin.id
     )

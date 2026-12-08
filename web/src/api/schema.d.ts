@@ -74,23 +74,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/auth/telegram/confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Confirm Telegram */
-        post: operations["confirm_telegram_api_admin_auth_telegram_confirm_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/auth/sessions": {
         parameters: {
             query?: never;
@@ -142,23 +125,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/auth/step-up/start": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Step Start */
-        post: operations["step_start_api_admin_auth_step_up_start_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/auth/password": {
         parameters: {
             query?: never;
@@ -170,23 +136,6 @@ export interface paths {
         /** Update Password */
         put: operations["update_password_api_admin_auth_password_put"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/auth/step-up/finish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Step Finish */
-        post: operations["step_finish_api_admin_auth_step_up_finish_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1426,6 +1375,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/storefronts/{bot_id}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Storefront Identity */
+        put: operations["set_storefront_identity_api_admin_storefronts__bot_id__identity_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/storefronts/{bot_id}": {
         parameters: {
             query?: never;
@@ -2470,14 +2436,6 @@ export interface components {
             /** Label */
             label: string;
         };
-        /** Password */
-        Password: {
-            /**
-             * Password
-             * Format: password
-             */
-            password: string;
-        };
         /** PaymentOut */
         PaymentOut: {
             /** Id */
@@ -2806,8 +2764,6 @@ export interface components {
             permissions: string[];
             /** Csrf Token */
             csrf_token: string;
-            /** Step Up */
-            step_up: boolean;
             /** Second Factor Enabled */
             second_factor_enabled: boolean;
             /** Totp Enabled */
@@ -2825,15 +2781,6 @@ export interface components {
         SettingValue: {
             value: components["schemas"]["JsonValue"];
         };
-        /** StepUpOut */
-        StepUpOut: {
-            /**
-             * Step Up
-             * @default true
-             * @constant
-             */
-            step_up: true;
-        };
         /** StorefrontAdd */
         StorefrontAdd: {
             /** Label */
@@ -2849,6 +2796,19 @@ export interface components {
              * @enum {string}
              */
             preset: "standard" | "femify";
+            /** Owner Telegram Id */
+            owner_telegram_id?: number | null;
+        };
+        /** StorefrontIdentity */
+        StorefrontIdentity: {
+            /** Label */
+            label: string;
+            /** Telegram Name */
+            telegram_name?: string | null;
+            /** Owner Telegram Id */
+            owner_telegram_id?: number | null;
+            /** Token */
+            token?: string | null;
         };
         /** StorefrontOut */
         StorefrontOut: {
@@ -2858,6 +2818,10 @@ export interface components {
             label: string;
             /** Username */
             username: string;
+            /** Telegram Name */
+            telegram_name: string | null;
+            /** Owner Telegram Id */
+            owner_telegram_id: number | null;
             /** Enabled */
             enabled: boolean;
             /**
@@ -2883,8 +2847,6 @@ export interface components {
             pending_until: string | null;
             /** Persistent Owner */
             persistent_owner: boolean;
-            /** Elevated Until */
-            elevated_until: string | null;
         };
         /** TelegramGrantOut */
         TelegramGrantOut: {
@@ -3229,24 +3191,6 @@ export interface operations {
             };
         };
     };
-    confirm_telegram_api_admin_auth_telegram_confirm_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     sessions_api_admin_auth_sessions_get: {
         parameters: {
             query?: never;
@@ -3314,39 +3258,6 @@ export interface operations {
             };
         };
     };
-    step_start_api_admin_auth_step_up_start_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Password"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChallengeOut"] | components["schemas"]["StepUpOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     update_password_api_admin_auth_password_put: {
         parameters: {
             query?: never;
@@ -3357,37 +3268,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["NewPassword"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    step_finish_api_admin_auth_step_up_finish_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Answer"];
             };
         };
         responses: {
@@ -6411,6 +6291,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorefrontOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_storefront_identity_api_admin_storefronts__bot_id__identity_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bot_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorefrontIdentity"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

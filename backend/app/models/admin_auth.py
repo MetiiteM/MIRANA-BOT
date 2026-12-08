@@ -29,7 +29,6 @@ class AdminSession(CreatedMixin, Base):
     security_version: Mapped[int] = mapped_column(BigInteger)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    elevated_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     request_window_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     request_count: Mapped[int] = mapped_column(server_default=text("0"))
 
@@ -108,6 +107,5 @@ class TelegramAdminAccess(Base):
     code_hash: Mapped[str | None] = mapped_column(String(64))
     code_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     active_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    confirmed_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     intent: Mapped[dict[str, str] | None] = mapped_column(JSONB(none_as_null=True))
     persistent_owner: Mapped[bool] = mapped_column(server_default=text("false"))

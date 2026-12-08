@@ -38,6 +38,9 @@ const requestErrors: ReadonlyMap<string, string> = new Map([
   ["card_invalid_number", "شمارهٔ کارت معتبر نیست. هر ۱۶ رقم را بررسی کنید."],
   ["card_duplicate", "این شماره کارت قبلاً در همین ربات ثبت شده است."],
   ["storefront_bad_token", "توکن یک ربات تلگرام دیگر را وارد کنید."],
+  ["storefront_replacement_token", "توکن جدید باید متعلق به همین ربات تلگرام باشد."],
+  ["storefront_invalid_name", "نام ربات را بررسی کنید."],
+  ["storefront_identity_unverified", "تلگرام تغییر نام یا توکن را تأیید نکرد. اطلاعات و اتصال را بررسی کنید."],
   ["storefront_token_unverified", "تلگرام توکن ربات را تأیید نکرد. توکن و اتصال را بررسی کنید."],
   ["storefront_duplicate", "این ربات قبلاً اضافه شده است."],
   ["storefront_webhook_conflict", "این ربات هنوز وب‌هوک سرویس دیگری دارد. ابتدا اتصال قبلی را در همان سرویس قطع کنید."],
@@ -64,9 +67,9 @@ const requestErrors: ReadonlyMap<string, string> = new Map([
 ])
 
 export class ApiError extends Error {
-  constructor(public status: number, public elevated: boolean, detail?: unknown) {
+  constructor(public status: number, detail?: unknown) {
     const message = typeof detail === "string" ? requestErrors.get(detail) : undefined
-    super(elevated ? "برای انجام این کار دوباره هویت خود را تأیید کنید." : message ?? ({
+    super(message ?? ({
       400: "اطلاعات درخواست پذیرفته نشد.",
       401: "اطلاعات ورود، کد یا نشست معتبر نیست.",
       403: "مجوز انجام این کار را ندارید.",
@@ -81,11 +84,11 @@ export class ApiError extends Error {
 
 export async function read<T>(result: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<NonNullable<T>> {
   let value
-  try { value = await result } catch { throw new ApiError(0, false) }
+  try { value = await result } catch { throw new ApiError(0) }
   const { data, error, response } = value
   if (!response.ok) {
     const detail = error && typeof error === "object" && "detail" in error ? error.detail : null
-    throw new ApiError(response.status, detail === "Recent administrator authentication required.", detail)
+    throw new ApiError(response.status, detail)
   }
   return data as NonNullable<T>
 }

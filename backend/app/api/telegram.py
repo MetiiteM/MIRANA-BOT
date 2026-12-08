@@ -29,15 +29,20 @@ async def storefront_webhook(
     request: Request, bot_id: Annotated[int, Path(gt=0, le=9_007_199_254_740_991)]
 ) -> Response:
     storefronts: TelegramStorefronts | None = request.app.state.telegram_storefronts
-    if storefronts is None or (runtime := storefronts.webhooks.get(bot_id)) is None:
+    if storefronts is None:
         return Response(status_code=404)
-    connection = await storefronts.registry.resolve(bot_id)
-    if connection is None or (secret := connection.settings.telegram_webhook_secret) is None:
+    version = await storefronts.registry.enabled_version(bot_id)
+    if version is None:
         return Response(status_code=404)
+    serving = storefronts.webhooks.get(bot_id)
+    if serving is None:
+        return Response(status_code=503)
+    runtime, connection = serving
+    secret = connection.settings.telegram_webhook_secret
+    if connection.credential_version != version or secret is None:
+        return Response(status_code=503)
     if not _authorized(request, secret):
         return Response(status_code=403)
-    if not await storefronts.registry.enabled(bot_id):
-        return Response(status_code=404)
     return await _deliver(request, runtime)
 
 

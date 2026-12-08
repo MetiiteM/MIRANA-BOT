@@ -10,13 +10,14 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.schema import CreateSchema
 
+from app.core.admin_credentials import hash_password
 from app.core.config import TOKEN_PATTERN, Settings
 from app.core.db import lock_key
 from app.core.errors import ConfigurationError, InvalidOperation, NotFound
 from app.core.security import SecretBox
 from app.core.storefront import IDENTITY_SCHEMA, MAX_STOREFRONTS, StorefrontScope
 from app.core.storefront_migrations import bind_shared_identity, set_search_path
-from app.models import Storefront
+from app.models import Admin, Role, Storefront
 from app.services import audit
 from app.services.seed import seed
 
@@ -88,6 +89,8 @@ async def create(
     username: str,
     label: str,
     preset: Preset,
+    owner_telegram_id: int | None = None,
+    telegram_name: str | None = None,
 ) -> Storefront:
     bot_id = token_id(token)
     label = label.strip()
@@ -108,11 +111,14 @@ async def create(
     if count is None or count >= MAX_STOREFRONTS:
         raise InvalidOperation("The installation has reached its storefront limit.")
 
+    await _register_owner(db, owner_telegram_id)
     cipher = SecretBox(settings)
     row = Storefront(
         bot_id=bot_id,
         label=label,
         username=username,
+        telegram_name=telegram_name,
+        owner_telegram_id=owner_telegram_id,
         token_enc=cipher.encrypt(token),
         webhook_secret_enc=cipher.encrypt(SecretStr(secrets.token_urlsafe(32))),
         enabled=False,
@@ -146,9 +152,77 @@ async def create(
         action="storefront.create",
         entity="storefront",
         entity_id=bot_id,
-        after={"label": label, "username": username, "preset": preset},
+        after={
+            "label": label,
+            "username": username,
+            "preset": preset,
+            "owner_assigned": owner_telegram_id is not None,
+        },
     )
     return row
+
+
+async def _register_owner(db: AsyncSession, telegram_id: int | None) -> None:
+    if telegram_id is None:
+        return
+    await lock_key(db, "storefronts", f"owner:{telegram_id}")
+    admin = await db.scalar(select(Admin).where(Admin.telegram_id == telegram_id))
+    if admin is not None:
+        if admin.status != "active":
+            raise InvalidOperation("Choose an active Telegram owner.")
+        return
+    role_id = await db.scalar(select(Role.id).where(Role.key == "operator"))
+    if role_id is None:
+        raise ConfigurationError("The operator role is unavailable.")
+    db.add(
+        Admin(
+            username=f"tg-owner-{secrets.token_hex(12)}",
+            telegram_id=telegram_id,
+            role_id=role_id,
+            telegram_only=True,
+            password_hash=await hash_password(SecretStr(secrets.token_urlsafe(32))),
+        )
+    )
+
+
+async def update_identity(
+    db: AsyncSession,
+    settings: Settings,
+    row: Storefront,
+    *,
+    actor: audit.Actor,
+    label: str,
+    telegram_name: str | None,
+    owner_telegram_id: int | None,
+    token: SecretStr | None,
+    username: str,
+) -> None:
+    label = label.strip()
+    if not label or len(label) > 80 or not label.isprintable():
+        raise InvalidOperation("Enter a storefront label.")
+    await _register_owner(db, owner_telegram_id)
+    row.label, row.telegram_name = label, telegram_name
+    row.owner_telegram_id, row.username = owner_telegram_id, username
+    if token is not None:
+        if token_id(token) != row.bot_id:
+            raise InvalidOperation("Replacement tokens must belong to the same Telegram bot.")
+        cipher = SecretBox(settings)
+        row.token_enc = cipher.encrypt(token)
+        row.webhook_secret_enc = cipher.encrypt(SecretStr(secrets.token_urlsafe(32)))
+        row.credential_version += 1
+    await audit.log(
+        db,
+        actor=actor,
+        action="storefront.identity",
+        entity="storefront",
+        entity_id=row.bot_id,
+        after={
+            "label": label,
+            "telegram_name": telegram_name,
+            "owner_assigned": owner_telegram_id is not None,
+            "credentials_changed": token is not None,
+        },
+    )
 
 
 async def configure(

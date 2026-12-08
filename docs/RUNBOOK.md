@@ -184,8 +184,7 @@ GitHub entry in its SSH known hosts. Run `sudo git ls-remote ORIGIN HEAD`
 to verify access before enabling unattended checks.
 
 To install from Telegram, first enable **Telegram update access** in that
-terminal menu. In the web panel, confirm your identity and open fresh Telegram
-administration access. From the bot’s private chat choose **Settings and
+terminal menu. In the web panel, link the installation owner's Telegram ID. From the bot’s private chat choose **Settings and
 system → Mirana updates**, then confirm the advertised version. Reopen that
 screen to see progress. The server checks for new tags every 30 minutes and
 processes confirmed requests about once a minute. During installation the bot
@@ -230,7 +229,7 @@ existing installation to populate names and ports. Create a location by
 choosing the panel and inbound, then select it under the plan's sale
 destinations. Enter the plan price in tomans.
 If the destination asks for a subscription base URL, set it from the panel
-details and confirm with administrator step-up.
+details and confirm the update.
 
 ## Back up or move to another host
 
@@ -292,24 +291,21 @@ Persian or English bot message. The confirmation shows the proposed change.
 
 ## Manage from Telegram
 
-1. Open **Administrators** in the web panel and set the administrator's
-   numeric Telegram ID.
-2. Open **Telegram administration → Create sign-in code** in web navigation and
-   complete the identity check.
-3. Paste the displayed `/admin CODE` command into the bot's private chat
-   within three minutes. Use **Manage the bot** in the owner's private menu
-   or `/admin` to reopen the active panel.
-4. Choose **End access** in Telegram or **Revoke access** in the web panel
-   to revoke the connection. After a one-time activation, the owner's routine
-   access remains active in the bot's private chat until revoked. Other roles
-   keep timed access linked to their web session.
-5. For sensitive actions, open **Telegram administration → Confirm sensitive
-   actions**. This grants a short web-backed authorization without issuing a new code.
-   Database archives omit Telegram grants. Reactivate access after a restore.
+- For the main bot, set the owner's numeric Telegram ID in **Administrators**.
+  For an additional bot, set it in **Sales bots → Edit bot**, or leave it blank
+  to use the installation's linked owners.
+- The owner opens the bot's private chat and sends `/admin`. Access follows the
+  configured Telegram identity. Change the owner assignment or linked ID to
+  replace or remove access.
+- Other permitted administrators of the main bot can open **Telegram
+  administration → Create sign-in code**, then send `/admin CODE` to the bot's
+  private chat within three minutes. Their access expires, and the web panel can
+  revoke it.
 
-Under **Bot and content → Bot settings** choose the language, display currency,
-plan button format, payment window or reminder thresholds. Payment window and
-maintenance changes require recent identity verification.
+Under **Bot and content → Bot settings** choose language, display currency,
+plan button format, payment window or reminder thresholds. Administrative
+operations use the active session and still request action confirmation
+where applicable.
 
 In a forum group, `/admin` offers a link to the bot's private chat. Continue
 to use **Telegram report topics** in Bot Settings for operational reports.
@@ -327,7 +323,9 @@ server and the topic receives a status message.
    additional bots without moving the original bot's records.
 2. Create a separate bot in BotFather. In the main web dashboard, open
    **Sales bots → Add bot**, enter the display name and token, and select
-   **Mirana** or **Femify**. Complete the web identity confirmation when asked.
+   **Mirana** or **Femify**. Enter a separate owner Telegram ID if needed.
+   Later, use **Edit bot** to change its names, owner or token. A new token
+   must belong to the same Telegram bot. The running bot reloads its token.
 3. Select **Manage** beside the new bot, or use the bot selector in the header.
    Configure its connection panels, locations, prices, payment card, and
    Telegram topics. You can register the same card in multiple bots. Payment
@@ -338,8 +336,7 @@ server and the topic receives a status message.
    mode, the Mirana server needs access to the panel's raw subscription URL.
 4. With Femify, review the bilingual copy and twelve subscription drafts.
    Enter a price and set at least one ready sales location before publishing
-   a plan. Link Telegram administration from the selected bot's page and send
-   its separate `/admin CODE` to that bot.
+   a plan. The assigned owner can send `/admin` to that bot in private.
 
    For a bot that is already registered, apply the updated Femify design by
    supplying its registered username. Customized text, menu edits and

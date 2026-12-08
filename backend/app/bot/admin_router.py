@@ -156,6 +156,15 @@ class AdminRouter:
             message, Page(Screen(copy("ta_title"), [copy("ta_private")])), bot, url=url
         )
 
+    async def private_throttle(self, user: User) -> tuple[bool, bool]:
+        allowed, notify = self.throttle.take(user.id)
+        if allowed:
+            return True, False
+        async with self.sessions() as db:
+            if await telegram_admin.has_linked_owner(db, user.id):
+                return True, False
+        return False, notify
+
     async def topic_id(self, message: Message, bot: Bot) -> None:
         user = message.from_user
         if (
@@ -185,7 +194,11 @@ class AdminRouter:
         if user is None or user.is_bot:
             return
         args = (command.args or "").strip() if command.command == "admin" else ""
-        allowed, notify = self.throttle.take(user.id)
+        allowed, notify = (
+            await self.private_throttle(user)
+            if _private(message, user)
+            else self.throttle.take(user.id)
+        )
         if not allowed:
             if notify and _private(message, user):
                 await self.deliver(message, await self.notice(user, "ta_rate"), bot)
@@ -198,7 +211,8 @@ class AdminRouter:
             return
         async with self.sessions.begin() as db:
             copy = await Copy.load(db, _language(user))
-            if args and not await telegram_admin.connect(db, user.id, bot.id, args):
+            owner = bool(args) and await telegram_admin.has_linked_owner(db, user.id)
+            if args and not owner and not await telegram_admin.connect(db, user.id, bot.id, args):
                 page = await self.locked(db, user, copy, "ta_invalid")
             else:
                 access = await telegram_admin.active(db, user.id, bot.id)
@@ -213,7 +227,11 @@ class AdminRouter:
 
     async def draft(self, message: Message, command: CommandObject, bot: Bot) -> None:
         user = message.from_user
-        if user is None or not _private(message, user) or not self.throttle.take(user.id)[0]:
+        if (
+            user is None
+            or not _private(message, user)
+            or not (await self.private_throttle(user))[0]
+        ):
             return
         page = await self.action(user, bot, draft=command.args or "")
         await self.deliver(message, page, bot)
@@ -223,7 +241,7 @@ class AdminRouter:
         if not isinstance(message, Message) or not _private(message, user):
             await query.answer()
             return
-        allowed, notify = self.throttle.take(user.id)
+        allowed, notify = await self.private_throttle(user)
         if notify:
             notice = await self.notice(user, "ta_rate")
             await query.answer(clip_text(notice.screen.lines[0], 200))
@@ -267,7 +285,7 @@ class AdminRouter:
                 await release_updates.request(*screen.update_request)
             return Page(screen, access)
         except AuthorizationError:
-            return await self.notice(user, "ta_denied")
+            return await self.notice(user, "ta_permission_denied")
         except AppError:
             return await self.notice(user, "ta_failed")
 

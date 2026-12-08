@@ -118,14 +118,14 @@ How to use:
 ## Phase 7: Web admin backend (API + auth)
 **Goal:** a secure admin API covering everything the bot has so far.
 **Tasks**
-- Admin auth: Argon2id password, TOTP enrollment/verify, Passkey (WebAuthn) registration/login, recovery codes, login throttling/lockout, sessions (httpOnly secure cookies, idle + absolute timeout), CSRF, optional IP allowlist, step-up re-auth endpoint and dependency.
+- Admin auth: Argon2id password, TOTP enrollment/verify, Passkey (WebAuthn) registration/login, recovery codes, login throttling/lockout, sessions (httpOnly secure cookies, idle + absolute timeout), CSRF, optional IP allowlist, login challenge and session dependencies.
 - RBAC with permissions per endpoint (deny by default); `cli create-owner` for the first admin.
 - REST endpoints (with pagination/filter/sort, OpenAPI): dashboard stats, users, services, orders, payments & receipt review (authenticated image streaming), plans, locations, panels (add/health/resync), bank cards, settings, texts, menu nodes (tree CRUD + reorder), discounts/referrals stubs, jobs monitor, audit log, admins/roles.
 - Realtime channel (SSE or WebSocket) for new receipts/alerts.
-- Every mutation writes an audit entry; dangerous ones require step-up.
+- Every mutation checks permissions and writes an audit entry where applicable.
 **Acceptance:** auth flow tests (password+TOTP, passkey, recovery, lockout, session expiry, CSRF); permission matrix tests; no endpoint reachable without auth; OpenAPI generated; security headers set.
 **Prompt**
-> [Common header] PHASE 7. Implement the admin API: authentication (password + TOTP + Passkey), RBAC, sessions/CSRF/throttling/step-up, all CRUD and review endpoints listed, realtime events and audit logging. Extensive tests for auth, permissions and audit. No frontend yet.
+> [Common header] PHASE 7. Implement the admin API: authentication (password + TOTP + Passkey), RBAC, sessions/CSRF/throttling, all CRUD and review endpoints listed, realtime events and audit logging. Extensive tests for auth, permissions and audit. No frontend yet.
 
 ---
 
