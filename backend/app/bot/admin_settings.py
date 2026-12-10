@@ -6,17 +6,19 @@ from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.admin_ui import Copy, Screen, confirmation
-from app.bot.service_media import compact_id
-from app.core.errors import InvalidOperation
+from app.bot.service_media import compact_id, jalali_time
+from app.core.errors import InvalidOperation, InvalidPaymentOffsets
 from app.core.money import format_money
 from app.models import Plan
-from app.services import admin_content, defaults, telegram_admin
+from app.services import defaults, telegram_admin
 from app.services import telegram_settings as cfg
 from app.services.bot_content import clip_text
 from app.services.settings import SettingsStore
 
 
 class SettingsConsole:
+    PAGE = 7
+
     def __init__(self, db: AsyncSession, copy: Copy, access: telegram_admin.Access) -> None:
         self.db = db
         self.t = copy
@@ -29,7 +31,7 @@ class SettingsConsole:
     async def label(self, code: str, value: JsonValue) -> str:
         if isinstance(value, bool):
             return self.t("ta_enabled" if value else "ta_disabled")
-        if value is None or value == []:
+        if value is None or value == [] or value == "":
             return self.t("ta_cfg_unset")
         if code == "trial" and isinstance(value, int):
             plan = await self.db.get(Plan, value)
@@ -44,51 +46,73 @@ class SettingsConsole:
                 for amount in value
                 if type(amount) is int
             )
+        if cfg.FIELDS[code].kind == "money" and type(value) is int:
+            return format_money(value, "toman", label=self.t("ta_setting_toman"))
+        if code == "families" and isinstance(value, list):
+            return "\n".join(
+                f"• {entry['title']} ({entry['key']})" for entry in value if isinstance(entry, dict)
+            )
+        if code == "campaigns" and isinstance(value, list):
+            campaigns = defaults.JOIN_CAMPAIGNS.validate(value)
+            return "\n".join(
+                self.t(
+                    "ta_cfg_campaign_summary",
+                    channel=entry.channel,
+                    start=jalali_time(entry.starts_at),
+                    end=jalali_time(entry.ends_at),
+                )
+                for entry in campaigns
+            )
         if isinstance(value, list):
             return " · ".join(str(entry) for entry in value)
-        if isinstance(value, str):
+        if isinstance(value, str) and f"ta_setting_{value}" in defaults.TEXTS:
             return self.t(f"ta_setting_{value}")
         return str(value)
 
     async def current(self, code: str) -> str:
-        return await self.label(
-            code, await admin_content.get_setting(self.db, cfg.FIELDS[code].key)
-        )
+        return await self.label(code, await cfg.read(self.db, code))
 
     def home(self) -> Screen:
-        screen = Screen(self.t("ta_settings"), [self.t("ta_cfg_intro")])
-        for code, (title, _) in cfg.GROUPS.items():
-            screen.add(self.t(title), f"s:g:{code}")
+        screen = Screen(self.t("ta_nav_settings"))
+        options = [
+            (self.t(f"ta_tab_{code}"), f"s:g:{code}") for code in cfg.GROUPS if code not in cfg.UP
+        ]
+        screen.rows.extend(options[index : index + 2] for index in range(0, len(options), 2))
         return self.back(screen, "h")
 
-    async def group(self, group: str) -> Screen:
+    def group_target(self, code: str) -> str:
+        group = cfg.PARENTS[code]
+        index = cfg.GROUPS[group][1].index(code)
+        offset = index // self.PAGE * self.PAGE
+        return f"s:g:{group}:{compact_id(offset)}" if offset else f"s:g:{group}"
+
+    def group(self, group: str, offset: int = 0) -> Screen:
         title, codes = cfg.GROUPS[group]
-        screen = Screen(self.t(title), [self.t(f"ta_cfg_about_{group}")])
+        about = "ta_cfg_about_bot_ops" if group == "system" else f"ta_cfg_about_{group}"
+        screen = Screen(self.t(title), [self.t(about)])
         if group == "reports":
             screen.add(self.t("ta_cfg_topics"), "s:topics")
-        for code in codes:
+        for code in codes[offset : offset + self.PAGE]:
             field = cfg.FIELDS[code]
-            setting = self.t(field.title)
-            stored = await admin_content.get_setting(self.db, field.key)
-            if isinstance(stored, list) and stored:
-                value = self.t(f"ta_cfg_count_{field.kind}", count=len(stored))
-            else:
-                value = await self.label(code, stored)
-                clipped = clip_text(value, 26)
-                if clipped != value:
-                    value = clipped.rstrip() + "…"
-            screen.add(self.t("ta_cfg_row", title=setting, value=value), f"s:f:{code}")
-        return self.back(screen, "s")
+            screen.add(self.t(field.title), f"s:f:{code}")
+        for child in cfg.SUBGROUPS.get(group, ()):
+            screen.add(self.t(f"ta_tab_{child}"), f"s:g:{child}")
+        if offset:
+            screen.add(self.t("ta_prev"), f"s:g:{group}:{compact_id(max(0, offset - self.PAGE))}")
+        if offset + self.PAGE < len(codes):
+            screen.add(self.t("ta_next"), f"s:g:{group}:{compact_id(offset + self.PAGE)}")
+        return self.back(screen, f"s:g:{cfg.UP[group]}" if group in cfg.UP else "s")
 
     async def field(self, code: str, notice: str = "", *, offset: int = 0) -> Screen:
         field = cfg.FIELDS[code]
-        stored = await admin_content.get_setting(self.db, field.key)
+        stored = await cfg.read(self.db, code)
         current = await self.label(code, stored)
+        hint = "ta_cfg_hint_weight" if code in cfg.WEIGHTS else f"ta_cfg_hint_{code}"
         screen = Screen(
             self.t(field.title),
             [
                 self.t("ta_setting_current", value=current),
-                self.t(f"ta_cfg_hint_{code}"),
+                self.t(hint),
             ],
         )
         if code == "maint" and await SettingsStore().get(self.db, defaults.AUTO_MAINTENANCE):
@@ -115,9 +139,9 @@ class SettingsConsole:
                         self.t("ta_cfg_custom" if field.kind == "number" else "ta_cfg_edit"),
                         f"s:e:{code}",
                     )
-                if field.kind in {"channels", "chats"} and stored:
+                if field.kind in cfg.EMPTY and stored:
                     screen.add(self.t("ta_cfg_clear"), f"s:clear:{code}")
-        return self.back(screen, f"s:g:{cfg.PARENTS[code]}")
+        return self.back(screen, self.group_target(code))
 
     async def choice_label(self, code: str, value: JsonValue) -> str:
         if isinstance(value, bool):
@@ -144,12 +168,12 @@ class SettingsConsole:
         field = cfg.FIELDS[code]
         self.access.stage(f"cfginput:{code}")
         prompt = self.t(f"ta_cfg_input_{field.kind}")
-        if field.bounds is not None:
+        if field.kind == "number" and field.bounds is not None:
             prompt = self.t("ta_cfg_range", low=field.bounds[0], high=field.bounds[1])
-        lines = [
-            self.t("ta_setting_current", value=await self.current(code)),
-            prompt,
-        ]
+        stored = await cfg.read(self.db, code)
+        lines = [self.t("ta_setting_current", value=await self.label(code, stored)), prompt]
+        if code in {"families", "campaigns"} and stored:
+            lines.append(self.t("ta_cfg_edit_existing", rows=cfg.editable_rows(code, stored)))
         if invalid:
             lines.insert(0, self.t("ta_cfg_invalid"))
         screen = Screen(self.t(field.title), lines)
@@ -253,6 +277,8 @@ class SettingsConsole:
             return await self.topic(code, self.t("ta_saved"))
         try:
             await cfg.save(self.db, code, loads(raw), self.access.actor)
+        except InvalidPaymentOffsets:
+            return await self.field(code, self.t("ta_cfg_offsets_invalid"))
         except InvalidOperation:
             return await self.field(code, self.t("ta_cfg_unavailable"))
         return await self.field(code, self.t("ta_saved"))
@@ -261,17 +287,17 @@ class SettingsConsole:
         self.access.require("settings.read")
         match parts:
             case ["s", "g", group] if group in cfg.GROUPS:
-                return await self.group(group)
+                return self.group(group)
+            case ["s", "g", group, offset] if group in cfg.GROUPS:
+                return self.group(group, int(offset, 36))
             case ["s", "m"]:
                 return await self.field("maint")
             case ["s", "f", code] if code in cfg.FIELDS:
                 return await self.field(code)
-            case ["s", "e", code] if code in cfg.FIELDS and cfg.FIELDS[code].kind in {
-                "number",
-                "amounts",
-                "channels",
-                "chats",
-            }:
+            case ["s", "e", code] if code in cfg.FIELDS and cfg.FIELDS[code].kind not in (
+                "choices",
+                "plan",
+            ):
                 return await self.edit(code)
             case ["s", "o", code, index] if (
                 code in cfg.FIELDS
@@ -279,10 +305,8 @@ class SettingsConsole:
                 and int(index) < len(cfg.FIELDS[code].choices)
             ):
                 return await self.propose(code, cfg.FIELDS[code].choices[int(index)])
-            case ["s", "clear", "trial"]:
-                return await self.propose("trial", None)
-            case ["s", "clear", ("join" | "alerts") as code]:
-                return await self.propose(code, [])
+            case ["s", "clear", code] if code in cfg.FIELDS and cfg.FIELDS[code].kind in cfg.EMPTY:
+                return await self.propose(code, cfg.EMPTY[cfg.FIELDS[code].kind])
             case ["s", "pg", offset]:
                 return await self.field("trial", offset=int(offset, 36))
             case ["s", "plan", value]:

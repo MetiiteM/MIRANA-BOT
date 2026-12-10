@@ -64,18 +64,23 @@ async def policy(db: AsyncSession) -> schema.Policy:
     )
 
 
-async def save_policy(db: AsyncSession, data: schema.Policy, actor: audit.Actor) -> schema.Policy:
-    if data.welcome_code:
-        data.welcome_code = discounts.normalized(data.welcome_code)
+async def validate_welcome_code(db: AsyncSession, value: str) -> str:
+    if value:
+        value = discounts.normalized(value)
         code = await db.scalar(
             select(DiscountCode.id).where(
-                DiscountCode.code == data.welcome_code,
+                DiscountCode.code == value,
                 DiscountCode.welcome_only,
                 DiscountCode.operator_id.is_(None),
             )
         )
         if code is None:
             raise InvalidOperation("Select a global first-purchase discount.")
+    return value
+
+
+async def save_policy(db: AsyncSession, data: schema.Policy, actor: audit.Actor) -> schema.Policy:
+    data.welcome_code = await validate_welcome_code(db, data.welcome_code)
     store = SettingsStore()
     await store.set(db, defaults.REFERRAL_PROGRAM, data.referrals, actor=actor)
     await store.set(db, defaults.WELCOME_DISCOUNT, data.welcome_code, actor=actor)

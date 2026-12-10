@@ -202,6 +202,9 @@ from the management home. Show current values and explanations, allow
 validated choices or typed input, and confirm before saving. Verify toman
 conversion, report topic configuration and test delivery requests, permission
 checks, and navigation with simulated Telegram and PostgreSQL.
+Verify short management navigation in Persian and English, a language
+preference isolated by administrator and bot, advanced setting validation,
+and audited role changes that preserve protected roles and storefront scope.
 
 **Additional sales bots follow-up.** Register, select, disable, and reactivate
 extra bots from the owner's dashboard. Preserve the existing installation and

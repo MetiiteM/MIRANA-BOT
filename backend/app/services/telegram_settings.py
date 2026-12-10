@@ -1,6 +1,10 @@
+import csv
 import re
 from dataclasses import dataclass
+from datetime import datetime
+from io import StringIO
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import JsonValue, ValidationError
 from sqlalchemy import Select, select
@@ -11,14 +15,29 @@ from app.core.errors import InvalidOperation
 from app.core.money import parse_toman
 from app.jobs import queue
 from app.models import Location, Panel, PanelInbound, Plan, PlanLocation
-from app.services import admin_content, audit, catalog, defaults, topic_reports
+from app.payments.verification.rules import Signal, default_weight
+from app.services import admin_content, admin_marketing, audit, catalog, defaults, topic_reports
 from app.services.settings import SettingsStore
 
-type Input = Literal["number", "amounts", "channels", "chats", "plan", "choices"]
+type Input = Literal[
+    "number",
+    "money",
+    "amounts",
+    "channels",
+    "chats",
+    "plan",
+    "choices",
+    "flags",
+    "code",
+    "families",
+    "campaigns",
+]
 _DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩−", "01234567890123456789-")
 _CHANNEL = re.compile(r"@[A-Za-z][A-Za-z0-9_]{4,31}|-[1-9][0-9]{0,14}")
 _CHAT = re.compile(r"-[1-9][0-9]{0,15}")
 _ALERT_CHAT = re.compile(r"-?[1-9][0-9]{0,15}")
+_FLAG = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_TEHRAN = ZoneInfo("Asia/Tehran")
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +47,20 @@ class Field:
     kind: Input = "choices"
     choices: tuple[JsonValue, ...] = ()
     bounds: tuple[int, int] | None = None
+    member: str | None = None
+
+
+def _number(key: str, title: str, member: str, low: int, high: int) -> Field:
+    return Field(key, title, "number", bounds=(low, high), member=member)
+
+
+def _money(key: str, title: str, member: str, low: int = 0) -> Field:
+    return Field(key, title, "money", bounds=(low, 2**63 - 1), member=member)
+
+
+_RISK = defaults.RECEIPT_RISK.key
+_REFERRAL = defaults.REFERRAL_PROGRAM.key
+WEIGHTS = {f"rw{index}": signal for index, signal in enumerate(Signal)}
 
 
 FIELDS: dict[str, Field] = {
@@ -59,17 +92,75 @@ FIELDS: dict[str, Field] = {
         "backup_retention_days", "ta_cfg_backups", "number", (7, 14, 30, 90), (1, 365)
     ),
     "maint": Field("maintenance_mode", "ta_maintenance", choices=(True, False)),
+    "tailmin": Field(
+        defaults.UNIQUE_AMOUNT_MIN.key, "ta_cfg_tailmin", "number", bounds=(1, 2**31 - 1)
+    ),
+    "tailmax": Field(
+        defaults.UNIQUE_AMOUNT_MAX.key, "ta_cfg_tailmax", "number", bounds=(1, 2**31 - 1)
+    ),
+    "flags": Field(defaults.BOT_FEATURE_FLAGS.key, "ta_cfg_flags", "flags"),
+    "welcome": Field(defaults.WELCOME_DISCOUNT.key, "ta_cfg_welcome", "code"),
+    "families": Field(defaults.PLAN_FAMILIES.key, "ta_cfg_families", "families"),
+    "campaigns": Field(defaults.JOIN_CAMPAIGNS.key, "ta_cfg_campaigns", "campaigns"),
+    "refkind": Field(_REFERRAL, "ta_cfg_refkind", choices=("off", "wallet", "days"), member="kind"),
+    "refwallet": _money(_REFERRAL, "ta_cfg_refwallet", "wallet_rial", 1),
+    "refdays": _number(_REFERRAL, "ta_cfg_refdays", "days", 1, 365),
+    "refmin": _money(_REFERRAL, "ta_cfg_refmin", "minimum_rial", 1),
+    "refcap": _number(_REFERRAL, "ta_cfg_refcap", "max_rewards", 1, 10000),
+    "riskconf": _number(_RISK, "ta_cfg_riskconf", "min_confidence", 80, 100),
+    "riskauto": _money(_RISK, "ta_cfg_riskauto", "auto_max_rial"),
+    "riskscore": _number(_RISK, "ta_cfg_riskscore", "auto_score_limit", 0, 30),
+    "riskhigh": _money(_RISK, "ta_cfg_riskhigh", "high_value_rial"),
+    "riskage": _number(_RISK, "ta_cfg_riskage", "min_account_days", 1, 365),
+    "riskmanual": _number(_RISK, "ta_cfg_riskmanual", "min_manual_approvals", 1, 1000),
+    "risktrust": _number(_RISK, "ta_cfg_risktrust", "min_trust", 0, 1000),
+    "riskimage": _number(_RISK, "ta_cfg_riskimage", "phash_distance", 0, 12),
+    "riskstrike": _number(_RISK, "ta_cfg_riskstrike", "strike_limit", 1, 100),
+    "riskhours": _number(_RISK, "ta_cfg_riskhours", "restriction_hours", 1, 720),
+    **{
+        code: _number(_RISK, f"receipt_flag_{signal}", signal.value, 0, 100)
+        for code, signal in WEIGHTS.items()
+    },
 }
 
 GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "shop": ("ta_cfg_shop", ("lang", "unit", "button", "link")),
-    "pay": ("ta_cfg_pay", ("topup", "window", "review", "receipts")),
+    "shop": ("ta_cfg_shop", ("lang", "unit", "button", "link", "families")),
+    "pay": ("ta_cfg_pay", ("topup", "window", "review", "receipts", "tailmin", "tailmax")),
     "access": ("ta_cfg_access", ("join", "trial", "cool")),
     "alerts": ("ta_cfg_notices", ("expiry", "usage", "alerts")),
     "reports": ("ta_cfg_reports", ("backups",)),
-    "system": ("ta_cfg_system", ("maint",)),
+    "system": ("ta_cfg_system", ("maint", "flags")),
+    "market": ("ta_cfg_market", ("welcome", "campaigns")),
+    "ref": ("ta_cfg_ref", ("refkind", "refwallet", "refdays", "refmin", "refcap")),
+    "risk": (
+        "ta_cfg_risk",
+        (
+            "riskconf",
+            "riskauto",
+            "riskscore",
+            "riskhigh",
+            "riskage",
+            "riskmanual",
+            "risktrust",
+            "riskimage",
+            "riskstrike",
+            "riskhours",
+        ),
+    ),
+    "weights": ("ta_cfg_weights", tuple(WEIGHTS)),
 }
+SUBGROUPS = {"pay": ("risk",), "market": ("ref",), "risk": ("weights",)}
+UP = {child: parent for parent, children in SUBGROUPS.items() for child in children}
 PARENTS = {code: group for group, (_, codes) in GROUPS.items() for code in codes}
+EMPTY: dict[Input, JsonValue] = {
+    "channels": [],
+    "chats": [],
+    "flags": [],
+    "families": [],
+    "campaigns": [],
+    "code": "",
+    "plan": None,
+}
 TOPICS: dict[str, defaults.TopicKind] = {
     "receipts": "receipts",
     "sales": "sales",
@@ -81,9 +172,20 @@ TRIAL_PAGE = 6
 
 
 def parse(field: Field, raw: str) -> JsonValue:
-    if len(raw) > 1500:
+    if len(raw) > 4000:
         raise InvalidOperation("The value is too long.")
     value = raw.strip()
+    if field.kind == "money" and field.bounds is not None:
+        money = parse_toman(value)
+        if field.bounds[0] <= money <= field.bounds[1]:
+            return money
+    if field.kind == "code":
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", value):
+            return value
+    if field.kind == "families":
+        return _parse_families(value)
+    if field.kind == "campaigns":
+        return _parse_campaigns(value)
     if field.kind == "amounts":
         parts = [part for part in re.split(r"[\s،;؛]+", value) if part]
         amounts = [parse_toman(part) for part in parts]
@@ -95,18 +197,91 @@ def parse(field: Field, raw: str) -> JsonValue:
         number = int(value)
         if field.bounds[0] <= number <= field.bounds[1]:
             return number
-    pattern = (
-        _CHANNEL if field.kind == "channels" else _ALERT_CHAT if field.kind == "chats" else None
-    )
+    pattern = {"channels": _CHANNEL, "chats": _ALERT_CHAT, "flags": _FLAG}.get(field.kind)
     if pattern is not None:
         parts = [part for part in re.split(r"[\s,،;؛]+", value) if part]
-        if 1 <= len(parts) <= 10 and all(pattern.fullmatch(part) for part in parts):
-            if field.kind == "channels":
+        if (
+            parts
+            and (field.kind == "flags" or len(parts) <= 10)
+            and all(pattern.fullmatch(part) for part in parts)
+        ):
+            if field.kind in {"channels", "flags"}:
                 return [*dict.fromkeys(parts)]
             ids = [int(part) for part in parts]
             if all(abs(chat_id) <= 2**52 for chat_id in ids):
                 return [*dict.fromkeys(ids)]
     raise InvalidOperation("Invalid settings input.")
+
+
+def _parse_families(raw: str) -> JsonValue:
+    records: list[JsonValue] = []
+    try:
+        rows = list(csv.reader(StringIO(raw), delimiter="|", skipinitialspace=True, strict=True))
+    except csv.Error:
+        raise InvalidOperation("Check the quotes around family text.") from None
+    for row in rows:
+        if not row:
+            continue
+        values = [part.strip() for part in row]
+        if len(values) not in {3, 4}:
+            raise InvalidOperation("Enter the family key, title and descriptions.")
+        key, title, description, *english = values
+        records.append(
+            {
+                "key": key,
+                "title": title,
+                "description": description,
+                "description_en": english[0] if english else "",
+            }
+        )
+    return defaults.PLAN_FAMILIES.encode(records)
+
+
+def _parse_campaigns(raw: str) -> JsonValue:
+    records: list[JsonValue] = []
+    for line in raw.translate(_DIGITS).splitlines():
+        values = [part.strip() for part in line.split("|")]
+        if len(values) != 3:
+            raise InvalidOperation("Enter the channel, start and end.")
+        channel, start, end = values
+        try:
+            times = [datetime.fromisoformat(value) for value in (start, end)]
+        except ValueError:
+            raise InvalidOperation("Enter valid dates and times.") from None
+        starts_at, ends_at = [
+            stamp if stamp.tzinfo else stamp.replace(tzinfo=_TEHRAN) for stamp in times
+        ]
+        records.append(
+            {"channel": channel, "starts_at": starts_at.isoformat(), "ends_at": ends_at.isoformat()}
+        )
+    return defaults.JOIN_CAMPAIGNS.encode(records)
+
+
+def editable_rows(code: str, value: JsonValue) -> str:
+    if code == "families":
+        rows = defaults.PLAN_FAMILIES.validate(value)
+        output = StringIO()
+        writer = csv.writer(output, delimiter="|", lineterminator="\n")
+        writer.writerows((row.key, row.title, row.description, row.description_en) for row in rows)
+        return output.getvalue().rstrip("\n")
+    campaigns = defaults.JOIN_CAMPAIGNS.validate(value)
+    return "\n".join(
+        f"{campaign.channel} | {campaign.starts_at.astimezone(_TEHRAN).isoformat(sep=' ')} | "
+        f"{campaign.ends_at.astimezone(_TEHRAN).isoformat(sep=' ')}"
+        for campaign in campaigns
+    )
+
+
+async def read(db: AsyncSession, code: str) -> JsonValue:
+    field = FIELDS[code]
+    value = await admin_content.get_setting(db, field.key)
+    if field.member is None or not isinstance(value, dict):
+        return value
+    if code in WEIGHTS:
+        weights = value.get("weights")
+        fallback = default_weight(WEIGHTS[code])
+        return weights.get(field.member, fallback) if isinstance(weights, dict) else fallback
+    return value[field.member]
 
 
 def parse_topic(raw: str) -> defaults.TopicDestination:
@@ -152,7 +327,23 @@ async def require_trial(db: AsyncSession, plan_id: int) -> Plan:
 async def save(db: AsyncSession, code: str, value: JsonValue, actor: audit.Actor) -> None:
     if code == "trial" and type(value) is int:
         await require_trial(db, value)
-    await admin_content.set_setting(db, FIELDS[code].key, value, actor)
+    if code == "welcome" and isinstance(value, str):
+        value = await admin_marketing.validate_welcome_code(db, value)
+    field = FIELDS[code]
+    if field.member is not None:
+        await lock_key(db, "settings", field.key)
+        record = await admin_content.get_setting(db, field.key)
+        if not isinstance(record, dict):
+            raise InvalidOperation("The policy setting is unavailable.")
+        if code in WEIGHTS:
+            weights = record.get("weights")
+            if not isinstance(weights, dict):
+                raise InvalidOperation("The weight policy is unavailable.")
+            weights[field.member] = value
+        else:
+            record[field.member] = value
+        value = record
+    await admin_content.set_setting(db, field.key, value, actor)
 
 
 async def save_topic(

@@ -10,6 +10,10 @@ class InvalidOperation(AppError):
     """Input violates a service invariant."""
 
 
+class InvalidPaymentOffsets(InvalidOperation):
+    """The configured minimum exceeds the maximum payment offset."""
+
+
 class IdempotencyConflict(AppError):
     """A key was already used for a different operation."""
 

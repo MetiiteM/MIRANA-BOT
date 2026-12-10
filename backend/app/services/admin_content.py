@@ -5,7 +5,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
-from app.core.errors import InvalidOperation, NotFound
+from app.core.errors import InvalidOperation, InvalidPaymentOffsets, NotFound
 from app.models import BotText, MenuLabel, MenuNode
 from app.schemas.admin import MenuReorder, MenuValue, SettingOut
 from app.services import audit, defaults
@@ -42,7 +42,16 @@ async def set_setting(
     if definition is None:
         raise NotFound("Setting not found.")
     valid = definition.validate(value)
-    await SettingsStore().set(db, definition, valid, actor=actor)
+    store = SettingsStore()
+    low, high = defaults.UNIQUE_AMOUNT_MIN, defaults.UNIQUE_AMOUNT_MAX
+    if key in {low.key, high.key}:
+        for bound in (low, high):
+            await lock_key(db, "settings", bound.key)
+        minimum = valid if key == low.key else await store.get(db, low)
+        maximum = valid if key == high.key else await store.get(db, high)
+        if minimum > maximum:
+            raise InvalidPaymentOffsets("The minimum payment offset cannot exceed the maximum.")
+    await store.set(db, definition, valid, actor=actor)
     return SettingOut(key=key, value=definition.encode(valid), type=definition.type_name)
 
 

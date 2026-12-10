@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot.admin_access import AccessConsole
 from app.bot.admin_settings import SettingsConsole
 from app.bot.admin_ui import Copy, Link, Screen, confirmation
 from app.bot.service_media import compact_id, gibibytes, jalali_time
@@ -25,6 +26,7 @@ from app.models import (
     Plan,
     Role,
     Service,
+    Storefront,
     User,
 )
 from app.panels.base import Capability
@@ -78,12 +80,11 @@ SECTIONS = {
     "a": Section("ta_admin_settings", "admins.read", Admin, "admins.write"),
 }
 GROUPS = {
-    "c": ("ta_group_sales", ("u", "c", "o", "r")),
-    "p": ("ta_group_catalog", ("p", "n")),
-    "b": ("ta_group_bot", ("m", "t")),
-    "s": ("ta_group_host", ("a", "z", "j", "w")),
+    "c": ("ta_nav_sales", ("o", "r", "u", "c")),
+    "p": ("ta_nav_catalog", ("p", "n")),
+    "b": ("ta_nav_content", ("m", "t")),
+    "s": ("ta_nav_system", ("z", "j", "w")),
 }
-_GROUP_WEB_PATH = {"c": "orders", "p": "locations", "b": "settings", "s": "operations"}
 
 
 def web_destination(origin: str, path: str = "", *, bot_id: int | None = None) -> str | None:
@@ -109,6 +110,7 @@ class Console:
         self.cipher = cipher
         self.origin = origin
         self.settings = SettingsConsole(db, copy, access)
+        self.access_menu = AccessConsole(db, copy, access)
         self.storefront = db.info.get("storefront")
 
     def back(self, screen: Screen, route: str = "h") -> Screen:
@@ -117,36 +119,34 @@ class Console:
 
     async def home(self, notice: str = "") -> Screen:
         deadline = self.access.active_until
-        access_label = (
-            self.t("ta_expiry", time=jalali_time(deadline))
-            if deadline is not None
-            else self.t("ta_owner_access_active")
-        )
-        screen = Screen(self.t("ta_title"), [access_label])
+        screen = Screen(self.t("ta_nav_title"))
+        if self.storefront is not None:
+            label = await self.db.scalar(
+                select(Storefront.label).where(Storefront.bot_id == self.storefront.bot_id)
+            )
+            if label:
+                screen.lines.append(clip_text(label, 80))
+        if deadline is not None:
+            screen.lines.append(self.t("ta_expiry", time=jalali_time(deadline)))
         if notice:
             screen.lines.insert(0, notice)
-        if self.access.allows("dashboard.read"):
+        if self.access.allows("dashboard.read", "payments.read"):
             counts = await admin_data.dashboard(self.db)
-            screen.lines.append(
-                self.t(
-                    "ta_metrics",
-                    users=counts.users,
-                    services=counts.active_services,
-                    receipts=counts.pending_reviews,
-                    jobs=counts.dead_letter_jobs,
-                )
-            )
+            if counts.pending_reviews:
+                screen.lines.append(self.t("ta_nav_receipt_count", count=counts.pending_reviews))
         groups = [
             (self.t(title), f"g:{key}")
             for key, (title, _) in GROUPS.items()
             if self.group_links(key)
         ]
-        screen.rows.extend(groups[index : index + 2] for index in range(0, len(groups), 2))
         if self.access.allows("settings.read"):
-            screen.add(self.t("ta_settings"), "s")
-        self.owner_web_link(screen, label="ta_open_full_panel")
+            groups.insert(min(3, len(groups)), (self.t("ta_nav_settings"), "s"))
+        groups.append((self.t("ta_nav_access"), "access"))
+        screen.rows.extend(groups[index : index + 2] for index in range(0, len(groups), 2))
+        screen.add(self.t("ta_nav_language"), "lang")
         if self.access.active_until is not None:
             screen.add(self.t("ta_logout"), "x")
+        self.owner_web_link(screen, label="ta_nav_web")
         return screen
 
     def group_links(self, group: str) -> list[Link]:
@@ -173,18 +173,13 @@ class Console:
         screen = Screen(self.t(GROUPS[group][0]))
         links = self.group_links(group)
         screen.rows.extend(links[index : index + 2] for index in range(0, len(links), 2))
-        self.owner_web_link(screen, _GROUP_WEB_PATH[group])
         return self.back(screen)
 
     def owner_web_link(
         self, screen: Screen, path: str = "", *, label: str = "ta_open_web_panel"
     ) -> None:
         bot_id = self.storefront.bot_id if self.storefront is not None else None
-        if (
-            self.access.role_key == "owner"
-            and not self.access.admin.telegram_only
-            and (url := web_destination(self.origin, path, bot_id=bot_id))
-        ):
+        if self.access.web_owner and (url := web_destination(self.origin, path, bot_id=bot_id)):
             screen.url = (self.t(label), url)
 
     def status(self, enabled: bool) -> str:
@@ -239,6 +234,9 @@ class Console:
                 query = query.where(
                     Payment.provider == CARD_PROVIDER, Payment.status.in_(REVIEW_STATES)
                 )
+            if key == "a":
+                self.access_menu.installation("admins.read")
+                query = query.where(Admin.telegram_only.is_(False))
             entries = [(cast(Rows, row), "") for row in await self.db.scalars(query)]
         if not entries:
             screen.lines.append(self.t("ta_empty"))
@@ -251,14 +249,22 @@ class Console:
             paging.append((self.t("ta_next"), f"l:{key}:{compact_id(offset + PAGE)}"))
         if paging:
             screen.rows.append(paging)
+        if key == "a":
+            return self.back(screen, "access")
         group = next(group for group, (_, keys) in GROUPS.items() if key in keys)
         return self.back(screen, f"g:{group}")
 
     async def record(self, key: str, item_id: int) -> Rows:
         section = SECTIONS[key]
         section.require_read(self.access)
+        if key == "a":
+            self.access_menu.installation("admins.read")
         row = cast(Rows | None, await self.db.get(section.model, item_id))
-        if row is None or (isinstance(row, MenuNode) and row.key == "main"):
+        if (
+            row is None
+            or (isinstance(row, MenuNode) and row.key == "main")
+            or (isinstance(row, Admin) and row.telegram_only)
+        ):
             raise NotFound("Record not found.")
         return row
 
@@ -324,7 +330,7 @@ class Console:
                 role = await self.db.get(Role, row.role_id)
                 if role is None:
                     raise NotFound("Administrator role not found.")
-                screen.lines.append(self.t("ta_admin_role", role=role.label))
+                screen.lines.append(self.t("ta_admin_role", role=self.access_menu.role_label(role)))
                 screen.lines.append(
                     self.t(
                         "ta_admin_linked" if row.telegram_id is not None else "ta_admin_unlinked"
@@ -332,6 +338,7 @@ class Console:
                 )
                 if self.access.role_key == "owner" and role.key != "owner":
                     if self.access.allows("admins.write"):
+                        screen.add(self.t("ta_access_change_role"), f"access:pick:{ref}:0")
                         screen.add(
                             self.t("ta_disable" if row.status == "active" else "ta_enable"),
                             f"q:a:{ref}:{int(row.status != 'active')}",
@@ -537,6 +544,8 @@ class Console:
         action, value = intent
         if action.startswith(("cfg:", "cfgtopic:")):
             return await self.settings.apply(action, value)
+        if action.startswith("roleperm:"):
+            return await self.access_menu.apply_permission(action)
         if action.startswith(("g:", "s:")):
             return await self.settings.follow(["s"])
         key, item, desired = action.split(":")
@@ -602,6 +611,17 @@ class Console:
                 self.access,
             )
             return await self.detail(key, item_id, 0)
+        elif key == "ar":
+            row = await self.record("a", item_id)
+            assert isinstance(row, Admin)
+            await self.require_admin_change(row)
+            role = await self.access_menu.role(int(desired))
+            if role.key == "owner":
+                raise AuthorizationError("The owner role is protected.")
+            await admin_identities.update_admin(
+                self.db, row.id, AdminUpdate(role_id=role.id), self.access
+            )
+            return await self.detail("a", item_id, 0)
         elif key == "r":
             self.access.require("payments.read", "payments.review")
             rejection = checkout.Rejection(desired) if desired != "approve" else None
@@ -680,6 +700,54 @@ class Console:
         match parts:
             case ["h"]:
                 return await self.home()
+            case ["lang"]:
+                screen = Screen(self.t("ta_nav_language"), [self.t("ta_admin_language_hint")])
+                screen.rows.append(
+                    [
+                        (self.t("ta_language_self_fa"), "lang:fa"),
+                        (self.t("ta_language_self_en"), "lang:en"),
+                    ]
+                )
+                return self.back(screen)
+            case ["lang", ("fa" | "en") as language]:
+                await telegram_admin.set_language(self.db, self.access, language)
+                copy = await Copy.load(self.db, language)
+                return await Console(self.db, copy, self.access, self.cipher, self.origin).home(
+                    copy("ta_saved")
+                )
+            case ["access"]:
+                return self.access_menu.home()
+            case ["access", "mine"]:
+                return self.access_menu.mine()
+            case ["access", "roles", offset]:
+                return await self.access_menu.roles(int(offset, 36))
+            case ["access", "role", role, offset]:
+                return await self.access_menu.role_page(int(role, 36), int(offset, 36))
+            case ["access", "perm", role, permission, offset]:
+                return await self.access_menu.permission_proposal(
+                    int(role, 36), int(permission, 36), int(offset, 36)
+                )
+            case ["access", "pick", ref, offset]:
+                row = await self.record("a", int(ref, 36))
+                assert isinstance(row, Admin)
+                await self.require_admin_change(row)
+                return await self.access_menu.roles(int(offset, 36), admin_id=row.id)
+            case ["access", "assign", ref, selected]:
+                row = await self.record("a", int(ref, 36))
+                assert isinstance(row, Admin)
+                await self.require_admin_change(row)
+                target_role = await self.access_menu.role(int(selected, 36))
+                if target_role.key == "owner":
+                    raise AuthorizationError("The owner role is protected.")
+                return self.confirm(
+                    f"ar:{row.id}:{target_role.id}",
+                    self.t(
+                        "ta_access_role_change",
+                        user=row.username,
+                        role=self.access_menu.role_label(target_role),
+                    ),
+                    f"access:pick:{ref}:0",
+                )
             case ["g", group] if group in GROUPS:
                 return self.group(group)
             case ["l", key, offset] if key in SECTIONS:

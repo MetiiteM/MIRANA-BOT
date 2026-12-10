@@ -481,20 +481,29 @@ three minutes in the linked private chat. Their Telegram session follows the
 issuing web session and expires within 30 minutes. Database backups exclude
 these temporary grants. The owner assignment remains part of the installation.
 
-The owner console groups authorized operations under Customers and sales,
-Plans and connections, Bot and content, and System and access. Bot settings
-opens from the first management screen and groups the storefront, payments
-and receipts, membership and trials, notifications, reports and backups,
-and bot status. Setting details show the current value, its effect, and the
-available choices. Numbers, wallet amounts in tomans, channel lists and
-report destinations can be sent directly in the chat while editing. Changes
-show a preview and require confirmation. The report screen can configure,
-clear, and queue a test for each saved forum destination. Each configuration
-uses the bot's own settings.
+The main screen has short entries for sales, plans and panels, content,
+settings, system, and access. The language shortcut switches immediately
+between Persian and English. Each administrator keeps a separate choice for
+each bot. Until they choose, the console uses that bot's default language.
+Changing the management language leaves the customer language setting intact.
 
-The menu checks permissions on each request. Writes use the application
-audit log. Advanced policies, such as receipt risk weights and marketing
-campaigns, are configured in the web dashboard. Installation updates use
+Settings are grouped by storefront, payments, membership, alerts, reports,
+bot status, and marketing. Details show the current value and its effect.
+Use choices or type values directly in the chat. Money inputs are in tomans,
+apart from the explicitly labelled payment offsets in rials. Editors cover
+receipt risk fields and signal weights, first-order offers, referral rewards,
+membership campaigns, plan families, feature flags, and report destinations.
+List editors show a copyable input format for existing entries. Edits use a
+preview and confirmation. The report screen can queue a test for each saved
+forum destination. Settings are stored in the selected bot's scope.
+
+The Access screen lists the administrator's effective permissions. In the
+main bot, authorized administrators can review installation roles and
+permissions. The owner can change non-owner administrator roles and status.
+Role permission changes are limited to grants the actor can delegate.
+The owner and scoped operator roles keep their protected permissions.
+New web administrator credentials and sales-bot owner assignments use the
+web panel. Writes use the application audit log. Installation updates use
 the main bot and require an enabled host update service and confirmation
 of the version. The forum shortcut opens private chat.
 

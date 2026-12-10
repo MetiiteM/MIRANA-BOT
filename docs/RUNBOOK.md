@@ -184,8 +184,9 @@ GitHub entry in its SSH known hosts. Run `sudo git ls-remote ORIGIN HEAD`
 to verify access before enabling unattended checks.
 
 To install from Telegram, first enable **Telegram update access** in that
-terminal menu. In the web panel, link the installation owner's Telegram ID. From the bot’s private chat choose **Settings and
-system → Mirana updates**, then confirm the advertised version. Reopen that
+terminal menu. In the web panel, link the installation owner's Telegram ID.
+In the bot’s private chat, send `/admin` and choose **System → Mirana updates**.
+Confirm the advertised version and reopen that
 screen to see progress. The server checks for new tags every 30 minutes and
 processes confirmed requests about once a minute. During installation the bot
 and web panel may briefly disconnect. Use

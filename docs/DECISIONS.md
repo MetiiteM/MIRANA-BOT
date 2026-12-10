@@ -469,5 +469,12 @@ operator-assigned prices, destinations, or edited copy.
 - Reuse the selected bot's settings, validation, audit log, and report queue.
   Keep the pending input and the confirmation bound to the signed private
   console. Edit the active settings message when typed input arrives.
-- Use purpose-built controls for common settings. Keep multi-field receipt
-  risk policies, plan families, and marketing campaigns in the web dashboard.
+- Store a private console language preference per administrator in the
+  selected bot's existing settings. Default to the bot's customer language
+  until the administrator selects a language from the console.
+- Edit individual receipt and referral policy fields under the setting's
+  transaction lock. Edit plan families and membership campaigns with
+  line-based forms validated by the existing settings models.
+- Give the main bot installation role controls backed by the same delegation
+  checks and audit log as the web panel. Additional bots show effective
+  permissions for their own scope.

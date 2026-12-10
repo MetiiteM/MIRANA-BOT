@@ -64,6 +64,12 @@ _WEIGHTS = {
     Signal.LOW_TRUST: 12,
     Signal.HIGH_VALUE: 16,
 }
+
+
+def default_weight(signal: Signal) -> int:
+    return _WEIGHTS[signal]
+
+
 IMAGE_SIGNALS = frozenset(
     {
         Signal.EDITING_SOFTWARE,

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Shortened the private Telegram management menu and added an independent
+  Persian or English preference for each administrator and bot.
+- Added editors for advanced Telegram bot settings, including receipt risk,
+  payment offsets, plan families, feature flags, and marketing policies.
+- Added a private access screen for viewing permissions and managing
+  role assignments and delegable permissions from the main bot.
+
 ## 0.5.15
 
 - Reworked private Telegram settings into six categories with current values,

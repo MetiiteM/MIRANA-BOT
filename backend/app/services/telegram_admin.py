@@ -1,11 +1,14 @@
 """Issue and check Telegram access using existing administrator authentication."""
 
+from __future__ import annotations
+
 import hmac
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from secrets import token_urlsafe
 
+from pydantic import TypeAdapter
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,11 +18,34 @@ from app.core.errors import AuthorizationError
 from app.jobs import queue
 from app.models import Admin, AdminSession, Role, Storefront, TelegramAdminAccess
 from app.services import admin_auth, admin_identities, audit, defaults
+from app.services.settings import Definition, SettingsStore
 
 CODE_TTL = timedelta(minutes=3)
 ACCESS_TTL = timedelta(minutes=30)
 _CODE = re.compile(r"[A-Za-z0-9_-]{32}")
 SETTINGS_INPUT = ("cfginput:", "cfgroute:")
+_LANGUAGE = TypeAdapter(defaults.Language | None)
+
+
+def _language_key(admin_id: int) -> Definition[defaults.Language | None]:
+    return Definition(f"telegram.admin.language.{admin_id}", "string", None, _LANGUAGE)
+
+
+async def language(db: AsyncSession, access: Access | None = None) -> defaults.Language:
+    store = SettingsStore()
+    if access is not None and (chosen := await store.get(db, _language_key(access.admin_id))):
+        return chosen
+    return await store.get(db, defaults.DEFAULT_LANGUAGE)
+
+
+async def set_language(
+    db: AsyncSession,
+    access: Access,
+    value: defaults.Language,
+) -> None:
+    await SettingsStore().set(db, _language_key(access.admin_id), value, actor=access.actor)
+
+
 CONSOLE_PERMISSIONS = frozenset(
     {
         "dashboard.read",
@@ -34,6 +60,7 @@ CONSOLE_PERMISSIONS = frozenset(
         "payments.read",
         "settings.read",
         "admins.read",
+        "roles.read",
         "jobs.read",
     }
 )
@@ -46,6 +73,7 @@ class Access:
     role_key: str
     permissions: frozenset[str]
     active_until: datetime | None
+    web_owner: bool
     _row: TelegramAdminAccess = field(repr=False)
 
     def stage(self, action: str, *, value: str = "") -> str:
@@ -138,7 +166,7 @@ def eligible(ctx: admin_auth.Current, bot_id: int | None) -> bool:
 
 async def _identity(
     db: AsyncSession, telegram_id: int, *, lock: bool = False
-) -> tuple[Admin, str] | None:
+) -> tuple[Admin, str, bool] | None:
     scope = db.info.get("storefront")
     assigned = None
     if scope is not None:
@@ -161,10 +189,10 @@ async def _identity(
         return None
     admin, role = result
     if assigned is not None:
-        return admin, "owner"
+        return admin, "owner", role == "owner" and not admin.telegram_only
     if admin.telegram_only or role == "operator" or (scope is not None and role != "owner"):
         return None
-    return admin, role
+    return admin, role, role == "owner"
 
 
 async def has_linked_owner(db: AsyncSession, telegram_id: int) -> bool:
@@ -287,7 +315,7 @@ async def _find(
     identity = await _identity(db, telegram_id, lock=True)
     if identity is None:
         return None
-    admin, role_key = identity
+    admin, role_key, _ = identity
     row = await db.get(TelegramAdminAccess, admin.id, with_for_update=True, populate_existing=True)
     now = await queue.database_now(db)
     if row is None or not _bound(row, admin, bot_id):
@@ -328,7 +356,7 @@ async def active(db: AsyncSession, telegram_id: int, bot_id: int) -> Access | No
     identity = await _identity(db, telegram_id, lock=True)
     if identity is None:
         return None
-    admin, role_key = identity
+    admin, role_key, web_owner = identity
     row = await db.get(TelegramAdminAccess, admin.id, with_for_update=True, populate_existing=True)
     now = await queue.database_now(db)
     if role_key == "owner":
@@ -346,7 +374,9 @@ async def active(db: AsyncSession, telegram_id: int, bot_id: int) -> Access | No
             row.active_until = None
             row.persistent_owner = True
             row.intent = None
-        return Access(admin, row.generation, role_key, defaults.OWNER_PERMISSIONS, None, row)
+        return Access(
+            admin, row.generation, role_key, defaults.OWNER_PERMISSIONS, None, web_owner, row
+        )
     if (
         row is None
         or row.persistent_owner
@@ -362,7 +392,7 @@ async def active(db: AsyncSession, telegram_id: int, bot_id: int) -> Access | No
     if not permissions & CONSOLE_PERMISSIONS:
         return None
     deadline = min(row.active_until, web.expires_at, web.last_seen_at + admin_auth.IDLE)
-    return Access(admin, row.generation, role_key, permissions, deadline, row)
+    return Access(admin, row.generation, role_key, permissions, deadline, web_owner, row)
 
 
 async def revoke(db: AsyncSession, admin_id: int) -> None:

@@ -352,6 +352,15 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
                 )
 
             scoped = await app.state.storefronts.resolve(bot_id)
+            async with scoped.sessions.begin() as db:
+                extra_owner = await telegram_admin.active(db, 75001, bot_id)
+                assert extra_owner is not None
+                await telegram_admin.set_language(db, extra_owner, "en")
+                assert await telegram_admin.language(db, extra_owner) == "en"
+            async with sessions.begin() as db:
+                main_owner = await telegram_admin.active(db, 75001, 123456)
+                assert main_owner is not None
+                assert await telegram_admin.language(db, main_owner) == "fa"
             assert scoped is not None
             provider = CardToCard(SecretBox(config))
 

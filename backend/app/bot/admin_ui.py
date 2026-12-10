@@ -51,17 +51,18 @@ class Copy:
                                 "service_status_",
                                 "payment_reason_",
                                 "payment_state_",
+                                "receipt_flag_",
                             )
                         )
                     ]
                 ),
-                BotText.lang.in_((language, "fa")),
+                BotText.lang == language,
             )
         )
         return cls(language, {(key, lang): value for key, lang, value in rows})
 
     def __call__(self, key: str, **values: str | int) -> str:
-        source = self.values.get((key, self.language)) or self.values.get((key, "fa"))
+        source = self.values.get((key, self.language))
         default = default_text(key, self.language)
         return format_text(source or default, values, html=False).strip() or format_text(
             default, values, html=False

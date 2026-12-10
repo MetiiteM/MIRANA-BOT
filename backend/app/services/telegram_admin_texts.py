@@ -1,4 +1,7 @@
+from app.services.telegram_console_texts import TEXTS as CONSOLE_TEXTS
+
 TEXTS = {
+    **CONSOLE_TEXTS,
     "ta_confirm_title": {"fa": "تأیید تغییر", "en": "Confirm change"},
     "ta_cfg_intro": {
         "fa": "یک بخش را انتخاب کن. مقدار فعلی کنار هر گزینه و توضیح آن در صفحهٔ خودش دیده می‌شود.",

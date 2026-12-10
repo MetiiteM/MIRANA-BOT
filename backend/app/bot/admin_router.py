@@ -24,10 +24,6 @@ from app.services import defaults, release_updates, telegram_admin
 from app.services.bot_content import clip_text
 
 
-def _language(user: User) -> defaults.Language:
-    return "en" if (user.language_code or "").split("-")[0] == "en" else "fa"
-
-
 def _private(message: Message, user: User) -> bool:
     return message.chat.type == ChatType.PRIVATE and message.chat.id == user.id and not user.is_bot
 
@@ -53,9 +49,9 @@ class AdminRouter:
         self.cipher = cipher
         self.origin = origin
 
-    async def notice(self, user: User, key: str) -> Page:
+    async def notice(self, key: str, language: defaults.Language | None = None) -> Page:
         async with self.sessions() as db:
-            copy = await Copy.load(db, _language(user))
+            copy = await Copy.load(db, language or await telegram_admin.language(db))
         return Page(Screen(copy("ta_title"), [copy(key)]))
 
     async def locked(self, db: AsyncSession, user: User, copy: Copy, key: str) -> Page:
@@ -78,8 +74,6 @@ class AdminRouter:
     ) -> None:
         rows: list[list[InlineKeyboardButton]] = []
         url = url or page.screen.url
-        if url:
-            rows.append([InlineKeyboardButton(text=clip_text(url[0], 64), url=url[1])])
         if page.access:
             for row in page.screen.rows:
                 rows.append(
@@ -98,6 +92,8 @@ class AdminRouter:
                         for label, action in row
                     ]
                 )
+        if url:
+            rows.append([InlineKeyboardButton(text=clip_text(url[0], 64), url=url[1])])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
         if page.screen.receipt_id is not None and page.access is not None:
             content = None
@@ -170,7 +166,7 @@ class AdminRouter:
 
     async def group(self, message: Message, user: User, bot: Bot) -> None:
         async with self.sessions() as db:
-            copy = await Copy.load(db, _language(user))
+            copy = await Copy.load(db, await telegram_admin.language(db))
         username = (await bot.me()).username
         url = (copy("ta_open"), f"https://t.me/{username}?start=manage") if username else None
         await self.deliver(
@@ -199,7 +195,7 @@ class AdminRouter:
         async with self.sessions() as db:
             if not await telegram_admin.has_linked_owner(db, user.id):
                 return
-            copy = await Copy.load(db, _language(user))
+            copy = await Copy.load(db, await telegram_admin.language(db))
         topic = message.message_thread_id if message.is_topic_message else 1
         if topic is None:
             return
@@ -222,7 +218,7 @@ class AdminRouter:
         )
         if not allowed:
             if notify and _private(message, user):
-                await self.deliver(message, await self.notice(user, "ta_rate"), bot)
+                await self.deliver(message, await self.notice("ta_rate"), bot)
             return
         if args:
             with suppress(TelegramBadRequest, TelegramForbiddenError):
@@ -231,12 +227,13 @@ class AdminRouter:
             await self.group(message, user, bot)
             return
         async with self.sessions.begin() as db:
-            copy = await Copy.load(db, _language(user))
             owner = bool(args) and await telegram_admin.has_linked_owner(db, user.id)
             if args and not owner and not await telegram_admin.connect(db, user.id, bot.id, args):
+                copy = await Copy.load(db, await telegram_admin.language(db))
                 page = await self.locked(db, user, copy, "ta_invalid")
             else:
                 access = await telegram_admin.active(db, user.id, bot.id)
+                copy = await Copy.load(db, await telegram_admin.language(db, access))
                 if access:
                     access.discard()
                     page = Page(
@@ -278,7 +275,7 @@ class AdminRouter:
             return
         allowed, notify = await self.private_throttle(user)
         if notify:
-            notice = await self.notice(user, "ta_rate")
+            notice = await self.notice("ta_rate")
             await query.answer(clip_text(notice.screen.lines[0], 200))
         else:
             await query.answer()
@@ -306,12 +303,14 @@ class AdminRouter:
         prompt: tuple[str, int] | None = None,
         source_id: int | None = None,
     ) -> Page:
+        language = None
         try:
             async with self.sessions.begin() as db:
-                copy = await Copy.load(db, _language(user))
                 if route.startswith("y:"):
                     await lock_key(db, "admin", "roles")
                 access = await telegram_admin.active(db, user.id, bot.id)
+                language = await telegram_admin.language(db, access)
+                copy = await Copy.load(db, language)
                 if prompt is not None and (
                     access is None or not access.allows("settings.read", "settings.write")
                 ):
@@ -337,9 +336,9 @@ class AdminRouter:
                 await release_updates.request(*screen.update_request)
             return Page(screen, access)
         except AuthorizationError:
-            return await self.notice(user, "ta_permission_denied")
+            return await self.notice("ta_permission_denied", language)
         except AppError:
-            return await self.notice(user, "ta_failed")
+            return await self.notice("ta_failed", language)
 
 
 def create_admin_router(

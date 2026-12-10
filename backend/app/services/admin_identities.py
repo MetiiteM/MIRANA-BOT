@@ -172,6 +172,43 @@ async def save_role(
     return role
 
 
+async def set_role_permission(
+    db: AsyncSession,
+    role_id: int,
+    permission_id: int,
+    enabled: bool,
+    ctx: Administrator,
+) -> None:
+    if "roles.write" not in ctx.permissions:
+        raise AuthorizationError("Role write access required.")
+    await lock_key(db, "admin", "roles")
+    role = await _delegable(db, role_id, ctx)
+    permission = await db.get(Permission, permission_id)
+    if (
+        role.key in {"owner", "operator"}
+        or permission is None
+        or permission.key == "operator.scoped"
+    ):
+        raise AuthorizationError("This permission or role is protected.")
+    if permission.key not in ctx.permissions:
+        raise AuthorizationError("This permission exceeds your delegation permissions.")
+    assignment = await db.get(RolePermission, (role_id, permission_id))
+    if enabled == (assignment is not None):
+        return
+    if assignment is None:
+        db.add(RolePermission(role_id=role_id, permission_id=permission_id))
+    else:
+        await db.delete(assignment)
+    await audit.log(
+        db,
+        actor=ctx.actor,
+        action="role.permission",
+        entity="role",
+        entity_id=role_id,
+        after={"permission": permission.key, "enabled": enabled},
+    )
+
+
 async def delete_role(db: AsyncSession, role_id: int, ctx: Current) -> None:
     await lock_key(db, "admin", "roles")
     role = await _delegable(db, role_id, ctx)
