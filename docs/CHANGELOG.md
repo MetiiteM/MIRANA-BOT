@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.15
 
 - Reworked private Telegram settings into six categories with current values,
   explanations, custom input, and confirmation. Configure wallet presets,
