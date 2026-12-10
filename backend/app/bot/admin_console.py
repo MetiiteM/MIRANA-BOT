@@ -1,22 +1,21 @@
 """Private, server-authorized Telegram administration screens."""
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from html import escape
-from typing import Self, cast
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import cast
 from urllib.parse import urlsplit
 
-from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot.admin_settings import SettingsConsole
+from app.bot.admin_ui import Copy, Link, Screen, confirmation
 from app.bot.service_media import compact_id, gibibytes, jalali_time
 from app.core.errors import AuthorizationError, InvalidOperation, NotFound
 from app.core.money import format_money, parse_toman
 from app.core.security import SecretBox
 from app.models import (
     Admin,
-    BotText,
     Job,
     MenuNode,
     Order,
@@ -34,7 +33,6 @@ from app.payments.card_to_card import REVIEW_STATES
 from app.schemas.admin import AdminUpdate, UserUpdate
 from app.services import (
     admin_catalog,
-    admin_content,
     admin_data,
     admin_identities,
     audit,
@@ -44,22 +42,11 @@ from app.services import (
     release_updates,
     telegram_admin,
 )
-from app.services.bot_content import clip_text, default_text, format_text
-from app.services.settings import SettingsStore
+from app.services.bot_content import clip_text
 
 type Rows = Plan | MenuNode | User | Order | Payment | Job | Admin | Panel | Service
-type Link = tuple[str, str]
 PAGE = bot_management.PAGE_SIZE
 _TEXT_KEYS = {"maintenance": "ta_text_maintenance"}
-_SETTINGS: dict[str, tuple[str, tuple[JsonValue, ...]]] = {
-    "default_language": ("ta_default_language", ("fa", "en")),
-    "currency_display": ("ta_currency", ("toman", "rial")),
-    "plan_button_style": ("ta_plan_button_style", ("name", "details", "both")),
-    "payment_window_minutes": ("ta_payment_window", (15, 30, 45, 60, 90)),
-    "expiry_warning_days": ("ta_expiry_days", (0, 1, 3, 5, 7)),
-    "traffic_warning_percent": ("ta_traffic_percent", (70, 80, 90, 95, 100)),
-    "link_delivery": ("ta_link_delivery", ("subscription", "config")),
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,8 +80,8 @@ SECTIONS = {
 GROUPS = {
     "c": ("ta_group_sales", ("u", "c", "o", "r")),
     "p": ("ta_group_catalog", ("p", "n")),
-    "b": ("ta_group_bot", ("m", "t", "s")),
-    "s": ("ta_group_system", ("a", "z", "j", "w")),
+    "b": ("ta_group_bot", ("m", "t")),
+    "s": ("ta_group_host", ("a", "z", "j", "w")),
 }
 _GROUP_WEB_PATH = {"c": "orders", "p": "locations", "b": "settings", "s": "operations"}
 
@@ -105,61 +92,6 @@ def web_destination(origin: str, path: str = "", *, bot_id: int | None = None) -
         return None
     search = f"?bot={bot_id}" if bot_id else ""
     return f"{origin}/{search}#/{path}"
-
-
-@dataclass(slots=True)
-class Screen:
-    title: str
-    lines: list[str] = field(default_factory=list)
-    rows: list[list[Link]] = field(default_factory=list)
-    receipt_id: int | None = None
-    url: Link | None = None
-    update_request: tuple[str, str] | None = None
-
-    def render(self) -> str:
-        body = clip_text("\n".join(self.lines), 3600)
-        return f"<b>{escape(clip_text(self.title, 120))}</b>\n\n{escape(body)}".strip()
-
-    def add(self, label: str, action: str) -> None:
-        self.rows.append([(label, action)])
-
-
-class Copy:
-    def __init__(self, language: defaults.Language, values: Mapping[tuple[str, str], str]) -> None:
-        self.language = language
-        self.values = values
-
-    @classmethod
-    async def load(cls, db: AsyncSession, language: defaults.Language) -> Self:
-        rows = await db.execute(
-            select(BotText.key, BotText.lang, BotText.value).where(
-                BotText.key.in_(
-                    [
-                        key
-                        for key in defaults.TEXTS
-                        if key.startswith(
-                            (
-                                "ta_",
-                                "currency_",
-                                "order_status_",
-                                "service_status_",
-                                "payment_reason_",
-                                "payment_state_",
-                            )
-                        )
-                    ]
-                ),
-                BotText.lang.in_((language, "fa")),
-            )
-        )
-        return cls(language, {(key, lang): value for key, lang, value in rows})
-
-    def __call__(self, key: str, **values: str | int) -> str:
-        source = self.values.get((key, self.language)) or self.values.get((key, "fa"))
-        default = default_text(key, self.language)
-        return format_text(source or default, values, html=False).strip() or format_text(
-            default, values, html=False
-        )
 
 
 class Console:
@@ -176,6 +108,7 @@ class Console:
         self.access = access
         self.cipher = cipher
         self.origin = origin
+        self.settings = SettingsConsole(db, copy, access)
         self.storefront = db.info.get("storefront")
 
     def back(self, screen: Screen, route: str = "h") -> Screen:
@@ -209,6 +142,8 @@ class Console:
             if self.group_links(key)
         ]
         screen.rows.extend(groups[index : index + 2] for index in range(0, len(groups), 2))
+        if self.access.allows("settings.read"):
+            screen.add(self.t("ta_settings"), "s")
         self.owner_web_link(screen, label="ta_open_full_panel")
         if self.access.active_until is not None:
             screen.add(self.t("ta_logout"), "x")
@@ -224,8 +159,6 @@ class Console:
                     links.append((self.t(section.title), f"l:{key}:0"))
             elif key == "t" and self.access.allows("menus.read"):
                 links.append((self.t("ta_texts"), "t"))
-            elif key == "s" and self.access.allows("settings.read"):
-                links.append((self.t("ta_settings"), "s"))
             elif key == "z" and self.access.role_key == "owner":
                 links.append((self.t("ta_updates"), key))
             elif (
@@ -431,65 +364,8 @@ class Console:
         return self.t(key) if key in defaults.TEXTS else status
 
     def confirm(self, action: str, summary: str, cancel: str, *, value: str = "") -> Screen:
-        nonce = self.access.stage(action, value=value)
-        screen = Screen(self.t("ta_title"), [summary])
-        screen.rows.append([(self.t("ta_confirm"), f"y:{nonce}"), (self.t("ta_cancel"), cancel)])
-        return screen
-
-    async def maintenance(self) -> Screen:
-        self.access.require("settings.read")
-        enabled = await SettingsStore().get(self.db, defaults.MAINTENANCE_MODE)
-        screen = Screen(self.t("ta_maintenance"), [self.status(enabled)])
-        if self.access.allows("settings.write"):
-            screen.add(
-                self.t("ta_disable" if enabled else "ta_enable"), f"q:s:0:{int(not enabled)}"
-            )
-        return self.back(screen, "s")
-
-    async def settings(self, index: int | None = None) -> Screen:
-        self.access.require("settings.read")
-        if index is None:
-            screen = Screen(self.t("ta_settings"))
-            screen.add(self.t("ta_maintenance"), "s:m")
-            for idx, (title, _) in enumerate(_SETTINGS.values()):
-                screen.add(self.t(title), f"s:{idx}")
-            return self.back(screen, "g:b")
-        key = tuple(_SETTINGS)[index]
-        title, values = _SETTINGS[key]
-        current = await admin_content.get_setting(self.db, key)
-        screen = Screen(
-            self.t(title), [self.t("ta_setting_current", value=self.setting_label(current))]
-        )
-        if self.access.allows("settings.write"):
-            for option, value in enumerate(values):
-                if value != current:
-                    screen.add(self.setting_label(value), f"s:{index}:{option}")
-        return self.back(screen, "s")
-
-    def setting_label(self, value: JsonValue) -> str:
-        if isinstance(value, str) and value in {
-            "fa",
-            "en",
-            "toman",
-            "rial",
-            "name",
-            "details",
-            "both",
-            "subscription",
-            "config",
-        }:
-            return self.t(f"ta_setting_{value}")
-        return str(value)
-
-    async def propose_setting(self, index: int, option: int) -> Screen:
-        self.access.require("settings.read", "settings.write")
-        title, values = tuple(_SETTINGS.values())[index]
-        return self.confirm(
-            f"g:{index}:{option}",
-            self.t(
-                "ta_setting_change", title=self.t(title), value=self.setting_label(values[option])
-            ),
-            f"s:{index}",
+        return confirmation(
+            self.t, self.access, action, summary, cancel, value=value, title="ta_title"
         )
 
     def require_owner(self) -> None:
@@ -545,21 +421,17 @@ class Console:
 
     async def proposal(self, key: str, item_id: int, enabled: bool) -> Screen:
         action = self.t("ta_enable" if enabled else "ta_disable")
-        if key == "s":
-            self.access.require("settings.read", "settings.write")
-            name, cancel = self.t("ta_maintenance"), "s:m"
-        else:
-            section = SECTIONS[key]
-            section.require_read(self.access)
-            self.access.require(section.write)
-            row = await self.record(key, item_id)
-            if isinstance(row, Admin):
-                await self.require_admin_change(row)
-            name, cancel = self.name(row), f"d:{key}:{compact_id(item_id)}:0"
-            if key == "u":
-                action = self.t("ta_unblock" if enabled else "ta_block")
-            if key == "j":
-                action = self.t("ta_retry")
+        section = SECTIONS[key]
+        section.require_read(self.access)
+        self.access.require(section.write)
+        row = await self.record(key, item_id)
+        if isinstance(row, Admin):
+            await self.require_admin_change(row)
+        name, cancel = self.name(row), f"d:{key}:{compact_id(item_id)}:0"
+        if key == "u":
+            action = self.t("ta_unblock" if enabled else "ta_block")
+        if key == "j":
+            action = self.t("ta_retry")
         summary = self.t("ta_propose", action=action, name=name)
         return self.confirm(f"{key}:{item_id}:{int(enabled)}", summary, cancel)
 
@@ -603,6 +475,8 @@ class Console:
         current = self.access.pending()
         if current is None:
             return await self.home(self.t("ta_stale"))
+        if current[0].startswith(telegram_admin.SETTINGS_INPUT):
+            return await self.settings.draft(current[0], value)
         if current[0].startswith("price:"):
             return await self.price_draft(int(current[0].split(":")[1]), value)
         self.access.require("menus.read", "menus.write")
@@ -661,6 +535,10 @@ class Console:
         if intent is None:
             return await self.home(self.t("ta_stale"))
         action, value = intent
+        if action.startswith(("cfg:", "cfgtopic:")):
+            return await self.settings.apply(action, value)
+        if action.startswith(("g:", "s:")):
+            return await self.settings.follow(["s"])
         key, item, desired = action.split(":")
         actor = self.access.actor
         item_id = int(item)
@@ -674,22 +552,6 @@ class Console:
                 value,
                 actor,
             )
-        elif key == "s":
-            self.access.require("settings.read", "settings.write")
-            await SettingsStore().set(self.db, defaults.MAINTENANCE_MODE, enabled, actor=actor)
-            return await self.settings()
-        elif key == "g":
-            setting = tuple(_SETTINGS)[item_id]
-            self.access.require(
-                "settings.read",
-                "settings.write",
-            )
-            await admin_content.set_setting(
-                self.db, setting, _SETTINGS[setting][1][int(desired)], actor
-            )
-            screen = await self.settings(item_id)
-            screen.lines.insert(0, self.t("ta_saved"))
-            return screen
         elif key == "pp":
             self.access.require("catalog.write")
             await admin_catalog.set_plan_price(self.db, item_id, int(value), actor)
@@ -834,7 +696,7 @@ class Console:
                     self.t("ta_panel_sync_confirm", name=self.name(panel)),
                     f"d:n:{item}:0",
                 )
-            case ["q", key, item, desired] if key in {"p", "m", "u", "j", "s", "a"}:
+            case ["q", key, item, desired] if key in {"p", "m", "u", "j", "a"}:
                 return await self.proposal(key, int(item, 36), desired == "1")
             case ["w"]:
                 return self.web_panel()
@@ -842,19 +704,11 @@ class Console:
                 return await self.updates()
             case ["z", "p"]:
                 return await self.updates(propose=True)
-            case ["s"]:
-                return await self.settings()
-            case ["s", "m"]:
-                return await self.maintenance()
-            case ["s", index] if index.isdigit() and int(index) < len(_SETTINGS):
-                return await self.settings(int(index))
-            case ["s", index, option] if (
-                index.isdigit()
-                and option.isdigit()
-                and int(index) < len(_SETTINGS)
-                and int(option) < len(tuple(_SETTINGS.values())[int(index)][1])
-            ):
-                return await self.propose_setting(int(index), int(option))
+            case ["s", *_]:
+                screen = await self.settings.follow(parts)
+                if parts == ["s", "g", "system"]:
+                    self.owner_web_link(screen, "settings", label="ta_cfg_advanced_web")
+                return screen
             case ["i", payment]:
                 return await self.review(int(payment, 36))
             case ["r", payment, decision] if decision in (

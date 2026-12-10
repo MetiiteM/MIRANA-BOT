@@ -482,10 +482,20 @@ issuing web session and expires within 30 minutes. Database backups exclude
 these temporary grants. The owner assignment remains part of the installation.
 
 The owner console groups authorized operations under Customers and sales,
-Plans and connections, Bot and content, and Settings and system. The menu
-checks permissions on each request. Writes use the same application audit
-log and show action confirmations where applicable. Installation updates
-use the main bot and require an enabled host update service and confirmation
+Plans and connections, Bot and content, and System and access. Bot settings
+opens from the first management screen and groups the storefront, payments
+and receipts, membership and trials, notifications, reports and backups,
+and bot status. Setting details show the current value, its effect, and the
+available choices. Numbers, wallet amounts in tomans, channel lists and
+report destinations can be sent directly in the chat while editing. Changes
+show a preview and require confirmation. The report screen can configure,
+clear, and queue a test for each saved forum destination. Each configuration
+uses the bot's own settings.
+
+The menu checks permissions on each request. Writes use the application
+audit log. Advanced policies, such as receipt risk weights and marketing
+campaigns, are configured in the web dashboard. Installation updates use
+the main bot and require an enabled host update service and confirmation
 of the version. The forum shortcut opens private chat.
 
 ### Additional Telegram sales bots

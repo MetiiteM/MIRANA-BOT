@@ -16,7 +16,7 @@ import numpy as np
 import pyotp
 import pytest
 import pytest_asyncio
-from aiogram.methods import SendPhoto
+from aiogram.methods import EditMessageText, SendPhoto
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import FastAPI
@@ -40,9 +40,12 @@ from app.models import (
     AdminSession,
     AuditLog,
     BankCard,
+    Job,
+    Location,
     PanelInbound,
     Payment,
     Plan,
+    PlanLocation,
     Role,
     Service,
     TelegramAdminAccess,
@@ -72,7 +75,7 @@ from tests.integration.test_bot_runtime import (
     feed,
     settings,
 )
-from tests.integration.test_commerce import Sessions
+from tests.integration.test_commerce import Sessions, configure
 from tests.integration.test_payments import CHAT, card_number, sample_image
 from tests.panel_fake import BASE_URL, FakeXui
 
@@ -1164,7 +1167,7 @@ async def test_owner_telegram_management_is_direct_private_and_bound(
     assert access_state["persistent_owner"] and access_state["active_until"] is None
     home_markup = home.reply_markup
     assert home_markup and home_markup.inline_keyboard[0][0].url == f"{ORIGIN}/#/"
-    assert [len(row) for row in home_markup.inline_keyboard[1:]] == [2, 2]
+    assert [len(row) for row in home_markup.inline_keyboard[1:]] == [2, 2, 1]
     await feed(runtime, command_payload(5, f"/admin {code}"))
     rejected_markup = stub.sends[-1].reply_markup
     assert rejected_markup and rejected_markup.inline_keyboard[1][0].callback_data
@@ -1197,8 +1200,8 @@ async def test_owner_telegram_management_is_direct_private_and_bound(
     await choose("سرویس‌ها")
     await choose(f"سرویس #{service_id}")
     assert "حجم 1 گیگابایت" in stub.screens[-1].text
-    await choose("", data=callback_for(home, "تنظیمات و سیستم"))
-    group_settings = callback_for(home, "تنظیمات و سیستم")
+    await choose("", data=callback_for(home, "🛡 سیستم و دسترسی"))
+    group_settings = callback_for(home, "🛡 سیستم و دسترسی")
     await choose("👤 حساب‌های ادمین")
     await choose("manager · فعال")
     assert "نقش" in stub.screens[-1].text
@@ -1224,9 +1227,9 @@ async def test_owner_telegram_management_is_direct_private_and_bound(
             )
             == 1
         )
-    await choose("", data=callback_for(home, "ربات و محتوا"))
-    await choose("⚙️ تنظیمات ربات")
-    await choose("واحد نمایش مبلغ")
+    await choose("", data=callback_for(home, "⚙️ تنظیمات ربات"))
+    await choose("🛍 ظاهر و فروشگاه")
+    await choose("واحد نمایش مبلغ · تومان")
     await choose("ریال")
     await choose("تأیید و اعمال")
     async with sessions() as db:
@@ -1305,9 +1308,9 @@ async def test_owner_telegram_management_is_direct_private_and_bound(
         assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 1
 
     await feed(runtime, command_payload(next(turns), "/admin"))
-    await choose("ربات و محتوا")
     await choose("⚙️ تنظیمات ربات")
-    await choose("حالت نگهداری")
+    await choose("🛠 وضعیت ربات")
+    await choose("حالت نگهداری · غیرفعال")
     await choose("فعال‌کردن")
     await choose("تأیید و اعمال")
     await feed(runtime, command_payload(next(turns), "/admin"))
@@ -1316,9 +1319,9 @@ async def test_owner_telegram_management_is_direct_private_and_bound(
         assert await SettingsStore().get(db, defaults.MAINTENANCE_MODE)
     assert (await case.client.get(path)).json()["persistent_owner"]
     case.clock.now += timedelta(minutes=6)
-    await choose("", data=callback_for(home, "ربات و محتوا"))
-    await choose("⚙️ تنظیمات ربات")
-    await choose("حالت نگهداری")
+    await choose("", data=callback_for(home, "⚙️ تنظیمات ربات"))
+    await choose("🛠 وضعیت ربات")
+    await choose("حالت نگهداری · فعال")
     assert callback_for(stub.screens[-1], "غیرفعال‌کردن")
     assert (await case.client.post(BASE + "/auth/logout", headers=headers)).status_code == 204
     case.clock.now += timedelta(days=2)
@@ -1370,3 +1373,115 @@ async def test_non_owner_telegram_access_still_expires(
     case.clock.now += timedelta(minutes=31)
     async with sessions.begin() as db:
         assert await telegram_admin.active(db, CHAT, bot_id) is None
+
+
+async def test_telegram_settings_save_tomans_and_topic_routes(
+    admin_case: Case, sessions: Sessions
+) -> None:
+    user_id = command_payload(1)["message"]["from"]["id"]
+    _, _, location_id, _ = await configure(sessions, admin_case.cipher)
+    async with sessions.begin() as db:
+        owner = (await db.scalars(select(Admin).where(Admin.username == "owner"))).one()
+        owner.telegram_id = user_id
+        trial = Plan(name="Available trial", duration_days=7, price=0, is_test=True)
+        unrouted = Plan(name="Unrouted trial", duration_days=7, price=0, is_test=True)
+        db.add_all((trial, unrouted))
+        await db.flush()
+        trial_id = trial.id
+        db.add(PlanLocation(plan_id=trial_id, location_id=location_id))
+    stub = StubTelegram()
+    runtime = build_bot(
+        admin_case.app.state.settings,
+        sessions,
+        session=stub,
+        throttle=Throttle(count(0, 2).__next__),
+    )
+    steps = count(1)
+
+    async def send(value: str) -> None:
+        update = command_payload(next(steps), value)
+        if not value.startswith("/"):
+            update["message"].pop("entities")
+        await feed(runtime, update)
+
+    async def choose(label: str) -> str:
+        screen = stub.screens[-1]
+        assert screen.reply_markup
+        button = next(
+            item
+            for row in screen.reply_markup.inline_keyboard
+            for item in row
+            if item.text.startswith(label)
+        )
+        assert button.callback_data
+        await feed(runtime, callback_payload(next(steps), button.callback_data))
+        return button.callback_data
+
+    await send("/admin")
+    await choose("⚙️ تنظیمات ربات")
+    await choose("💳 پرداخت و رسید")
+    await choose("مبالغ شارژ کیف پول")
+    await choose("✏️ تغییر مقدار")
+    messages_sent = len(stub.sends)
+    await send("مبلغ نامعتبر")
+    assert "مقدار معتبر نیست" in stub.screens[-1].text
+    screen = stub.screens[-1]
+    assert isinstance(screen, EditMessageText) and screen.message_id == 100
+    assert len(stub.sends) == messages_sent
+    await send("۶۰٬۰۰۰\n۱۲۰٬۰۰۰\n۲۴۰٬۰۰۰")
+    assert "مقدار جدید" in stub.screens[-1].text
+    assert "240,000 تومان" in stub.screens[-1].text
+    async with sessions() as db:
+        assert (
+            await SettingsStore().get(db, defaults.TOPUP_PRESETS) == defaults.TOPUP_PRESETS.default
+        )
+    confirmation = await choose("تأیید و اعمال")
+    assert "تغییر ثبت شد" in stub.screens[-1].text
+    await feed(runtime, callback_payload(next(steps), confirmation))
+    assert "منقضی شده" in stub.screens[-1].text
+
+    await choose("⚙️ تنظیمات ربات")
+    await choose("📬 گزارش‌ها و پشتیبان")
+    await choose("تاپیک‌های گزارش تلگرام")
+    await choose("رسیدها")
+    await choose("✏️ تنظیم مقصد")
+    await send("-۱۰۰۱۲۳۴۵۶۷۸۹۰ ۴۲")
+    await choose("تأیید و اعمال")
+    await choose("🧪 ارسال پیام آزمایشی")
+    assert "در صف ارسال" in stub.screens[-1].text
+    async with sessions() as db:
+        store = SettingsStore()
+        assert await store.get(db, defaults.TOPUP_PRESETS) == [600_000, 1_200_000, 2_400_000]
+        topic = (await store.get(db, defaults.ADMIN_TOPICS)).receipts
+        assert topic == defaults.TopicDestination(chat_id=-1001234567890, thread_id=42)
+        job = await db.scalar(select(Job).where(Job.type == "operations.topic_report"))
+        assert job is not None and job.payload["thread_id"] == 42
+        events = await db.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(AuditLog.entity_id == defaults.TOPUP_PRESETS.key)
+        )
+        assert events == 1
+    await choose("پاک کردن مقدار")
+    await choose("انصراف")
+    assert "42" in stub.screens[-1].text
+    await choose("پاک کردن مقدار")
+    await choose("تأیید و اعمال")
+    assert "تنظیم نشده" in stub.screens[-1].text
+
+    await send("/admin")
+    await choose("⚙️ تنظیمات ربات")
+    await choose("👥 عضویت و اشتراک آزمایشی")
+    await choose("پلن آزمایشی")
+    keyboard = stub.screens[-1].reply_markup
+    assert keyboard and all(
+        button.text != "Unrouted trial" for row in keyboard.inline_keyboard for button in row
+    )
+    await choose("Available trial")
+    async with sessions.begin() as db:
+        location = await db.get_one(Location, location_id)
+        location.enabled = False
+    await choose("تأیید و اعمال")
+    assert "دیگر قابل ذخیره نیست" in stub.screens[-1].text
+    async with sessions() as db:
+        assert await SettingsStore().get(db, defaults.TRIAL_PLAN_ID) is None

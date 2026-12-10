@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from secrets import token_urlsafe
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,7 @@ from app.services import admin_auth, admin_identities, audit, defaults
 CODE_TTL = timedelta(minutes=3)
 ACCESS_TTL = timedelta(minutes=30)
 _CODE = re.compile(r"[A-Za-z0-9_-]{32}")
+SETTINGS_INPUT = ("cfginput:", "cfgroute:")
 CONSOLE_PERMISSIONS = frozenset(
     {
         "dashboard.read",
@@ -93,6 +94,30 @@ class Status:
     persistent_owner: bool = False
     active_until: datetime | None = None
     pending_until: datetime | None = None
+
+
+async def settings_prompt(
+    db: AsyncSession, telegram_id: int, bot_id: int
+) -> tuple[str, int] | None:
+    intent = await db.scalar(
+        select(TelegramAdminAccess.intent)
+        .join(Admin, Admin.id == TelegramAdminAccess.admin_id)
+        .where(
+            Admin.telegram_id == telegram_id,
+            Admin.status == "active",
+            TelegramAdminAccess.telegram_id == telegram_id,
+            TelegramAdminAccess.bot_id == bot_id,
+            TelegramAdminAccess.security_version == Admin.security_version,
+            or_(
+                TelegramAdminAccess.persistent_owner,
+                TelegramAdminAccess.web_session_hash.is_not(None)
+                & (TelegramAdminAccess.active_until > func.now()),
+            ),
+        )
+    )
+    if intent and intent["action"].startswith(SETTINGS_INPUT) and intent["value"].isdecimal():
+        return intent["action"], int(intent["value"])
+    return None
 
 
 def configured_bot(settings: Settings) -> int | None:

@@ -1,9 +1,224 @@
 TEXTS = {
+    "ta_confirm_title": {"fa": "تأیید تغییر", "en": "Confirm change"},
+    "ta_cfg_intro": {
+        "fa": "یک بخش را انتخاب کن. مقدار فعلی کنار هر گزینه و توضیح آن در صفحهٔ خودش دیده می‌شود.",
+        "en": "Choose a category to see each setting, its current value and what it does.",
+    },
+    "ta_cfg_shop": {"fa": "🛍 ظاهر و فروشگاه", "en": "🛍 Storefront and display"},
+    "ta_cfg_pay": {"fa": "💳 پرداخت و رسید", "en": "💳 Payments and receipts"},
+    "ta_cfg_access": {"fa": "👥 عضویت و اشتراک آزمایشی", "en": "👥 Membership and trials"},
+    "ta_cfg_notices": {"fa": "🔔 هشدارها", "en": "🔔 Notifications"},
+    "ta_cfg_reports": {"fa": "📬 گزارش‌ها و پشتیبان", "en": "📬 Reports and backups"},
+    "ta_cfg_system": {"fa": "🛠 وضعیت ربات", "en": "🛠 Bot status"},
+    "ta_cfg_about_shop": {
+        "fa": "چیزی که مشتری در فروشگاه و هنگام دریافت لینک می‌بیند.",
+        "en": "What customers see while shopping and when they receive a connection link.",
+    },
+    "ta_cfg_about_pay": {
+        "fa": "شارژ کیف پول، مهلت پرداخت و روش رسیدگی به رسیدها.",
+        "en": "Wallet top-ups, payment time limits and receipt processing.",
+    },
+    "ta_cfg_about_access": {
+        "fa": "شرط عضویت و پلنی که برای آزمایش به مشتری داده می‌شود.",
+        "en": "Membership requirements and the plan offered for trials.",
+    },
+    "ta_cfg_about_alerts": {
+        "fa": "زمان هشدار به مشتری و مقصد هشدارهای عملیاتی مدیر.",
+        "en": "When to alert customers and where to send operational alerts.",
+    },
+    "ta_cfg_about_reports": {
+        "fa": "مقصد هر گزارش تلگرام را جداگانه مشخص کن.",
+        "en": "Set a separate Telegram destination for each report.",
+    },
+    "ta_cfg_about_system": {
+        "fa": "حالت نگهداری فروشگاه را موقتاً متوقف می‌کند. تنظیمات پیشرفته در پنل وب است.",
+        "en": "Use maintenance mode to pause the storefront. Advanced configuration is in "
+        "the web dashboard.",
+    },
+    "ta_cfg_row": {"fa": "{{ title }} · {{ value }}", "en": "{{ title }} · {{ value }}"},
+    "ta_cfg_count_amounts": {"fa": "{{ count }} مبلغ", "en": "{{ count }} amounts"},
+    "ta_cfg_count_channels": {"fa": "{{ count }} کانال", "en": "{{ count }} channels"},
+    "ta_cfg_count_chats": {"fa": "{{ count }} چت", "en": "{{ count }} chats"},
+    "ta_cfg_advanced_web": {"fa": "🌐 تنظیمات پیشرفته در وب", "en": "🌐 Advanced web settings"},
+    "ta_cfg_unset": {"fa": "تنظیم نشده", "en": "Not configured"},
+    "ta_cfg_edit": {"fa": "✏️ تغییر مقدار", "en": "✏️ Change value"},
+    "ta_cfg_custom": {"fa": "✏️ مقدار دلخواه", "en": "✏️ Custom value"},
+    "ta_cfg_clear": {"fa": "پاک کردن مقدار", "en": "Clear setting"},
+    "ta_cfg_invalid": {
+        "fa": "⛔ مقدار معتبر نیست. مطابق نمونه دوباره بفرست.",
+        "en": "⛔ That value is invalid. Follow the example and send it again.",
+    },
+    "ta_cfg_unavailable": {
+        "fa": "این مقدار دیگر قابل ذخیره نیست. یک گزینهٔ تازه انتخاب کن.",
+        "en": "This value is no longer available. Choose another option.",
+    },
+    "ta_cfg_verify": {
+        "fa": "{{ title }}\n\nمقدار فعلی\n{{ before }}\n\nمقدار جدید\n{{ after }}",
+        "en": "{{ title }}\n\nCurrent value\n{{ before }}\n\nNew value\n{{ after }}",
+    },
+    "ta_cfg_topup": {"fa": "مبالغ شارژ کیف پول", "en": "Wallet top-up amounts"},
+    "ta_cfg_review": {"fa": "روش بررسی رسید", "en": "Receipt review mode"},
+    "ta_cfg_receipts": {"fa": "نگهداری تصویر رسید (روز)", "en": "Receipt image retention (days)"},
+    "ta_cfg_join": {"fa": "کانال‌های عضویت اجباری", "en": "Required channels"},
+    "ta_cfg_trial": {"fa": "پلن آزمایشی", "en": "Trial plan"},
+    "ta_cfg_cool": {"fa": "فاصلهٔ دریافت آزمایشی (ساعت)", "en": "Time between trials (hours)"},
+    "ta_cfg_alerts": {"fa": "چت‌های دریافت هشدار مدیر", "en": "Administrator alert chats"},
+    "ta_cfg_backups": {"fa": "نگهداری نسخهٔ پشتیبان (روز)", "en": "Backup retention (days)"},
+    "ta_setting_manual": {"fa": "بررسی دستی", "en": "Manual review"},
+    "ta_setting_assisted": {"fa": "بررسی دستی با کمک OCR", "en": "OCR-assisted review"},
+    "ta_setting_auto_approve": {
+        "fa": "تأیید خودکار طبق سیاست ریسک",
+        "en": "Auto-approve under the risk policy",
+    },
+    "ta_cfg_hint_lang": {
+        "fa": "زبان اولیهٔ کاربران جدید. انتخاب کاربران فعلی حفظ می‌شود.",
+        "en": "New customers start with this language. Existing preferences are preserved.",
+    },
+    "ta_cfg_hint_unit": {
+        "fa": "واحد نمایش قیمت و مبلغ در فروشگاه.",
+        "en": "Controls the currency displayed in the storefront.",
+    },
+    "ta_cfg_hint_button": {
+        "fa": "مشخص کن نام یا مشخصات پلن روی دکمهٔ خرید دیده شود. قیمت همیشه نمایش داده می‌شود.",
+        "en": "Choose whether purchase buttons include the plan name or details. They always "
+        "show the price.",
+    },
+    "ta_cfg_hint_link": {
+        "fa": "پیش‌فرض تحویل اتصال. تنظیم اختصاصی پلن یا سرویس بر این مقدار اولویت دارد.",
+        "en": "Default connection delivery. A plan or service override takes priority.",
+    },
+    "ta_cfg_hint_window": {
+        "fa": "پس از ساخت درخواست پرداخت، مشتری این تعداد دقیقه فرصت پرداخت دارد.",
+        "en": "Customers have this many minutes to pay after a payment request is created.",
+    },
+    "ta_cfg_hint_topup": {
+        "fa": "دکمه‌های افزایش موجودی به تومان، به همان ترتیبی که وارد می‌کنی.",
+        "en": "Suggested wallet top-ups in tomans, displayed in the order you enter them.",
+    },
+    "ta_cfg_hint_review": {
+        "fa": "در حالت خودکار، فقط رسیدهای واجد شرایط سیاست ریسک خودکار تأیید می‌شوند.",
+        "en": "Automatic review approves only receipts that qualify under the risk policy.",
+    },
+    "ta_cfg_hint_receipts": {
+        "fa": "مدت نگهداری تصویر رسید در میرانا، برحسب روز.",
+        "en": "How many days Mirana keeps receipt images.",
+    },
+    "ta_cfg_hint_join": {
+        "fa": "مشتری برای ادامه باید عضو این کانال‌ها باشد. ربات باید بتواند عضویت را در هر "
+        "کانال بررسی کند.",
+        "en": "Customers must join these channels to continue. The bot must be able to check "
+        "membership in each channel.",
+    },
+    "ta_cfg_hint_trial": {
+        "fa": "یک پلن آزمایشی رایگان و فعال انتخاب کن. پلن باید مقصد فروش قابل استفاده داشته باشد.",
+        "en": "Choose an active, free trial plan. It needs an available sales destination.",
+    },
+    "ta_cfg_hint_cool": {
+        "fa": "حداقل فاصله بین دو درخواست آزمایشی برای یک مشتری.",
+        "en": "Minimum time between trial requests from the same customer.",
+    },
+    "ta_cfg_hint_expiry": {
+        "fa": "چند روز مانده به پایان اشتراک به مشتری هشدار داده شود. صفر یعنی خاموش.",
+        "en": "Days before expiry to notify the customer. Zero turns this reminder off.",
+    },
+    "ta_cfg_hint_usage": {
+        "fa": "هشدار مصرف وقتی فرستاده می‌شود که مصرف به این درصد از حجم اشتراک برسد.",
+        "en": "Warn the customer when they use this percentage of their service quota.",
+    },
+    "ta_cfg_hint_alerts": {
+        "fa": "شناسهٔ چت‌های خصوصی یا گروهی برای هشدار عملیاتی. مقصدهای تاپیک در «گزارش‌ها و "
+        "پشتیبان» تنظیم می‌شوند.",
+        "en": "Private or group chat IDs for operational alerts. Configure forum "
+        "destinations under Reports and backups.",
+    },
+    "ta_cfg_hint_backups": {
+        "fa": "مدت نگهداری نسخه‌های پشتیبان میرانا برحسب روز.",
+        "en": "How many days Mirana retains backups.",
+    },
+    "ta_cfg_hint_maint": {
+        "fa": "مشتری‌ها پیام نگهداری می‌بینند. منوی مدیریت برای مالک همچنان باز است.",
+        "en": "Customers see the maintenance message. Owners keep access to administration.",
+    },
+    "ta_cfg_automatic_maintenance": {
+        "fa": "نگهداری خودکار به‌دلیل وضعیت پنل اتصال فعال است.",
+        "en": "Automatic maintenance is active due to the connection panel status.",
+    },
+    "ta_cfg_input_amounts": {
+        "fa": "یک تا ده مبلغ به تومان همین‌جا بفرست. مبلغ‌ها را با فاصله یا خط جدید جدا "
+        "کن.\nنمونه: ۵۰٬۰۰۰ ۱۰۰٬۰۰۰ ۲۰۰٬۰۰۰",
+        "en": "Send one to ten amounts in tomans, separated by spaces or new "
+        "lines.\nExample: 50,000 100,000 200,000",
+    },
+    "ta_cfg_input_channels": {
+        "fa": "تا ده نام کاربری با @ یا شناسهٔ منفی کانال بفرست. با فاصله یا خط جدید جدا "
+        "کن.\nنمونه: @ExampleChannel",
+        "en": "Send up to ten @usernames or negative channel IDs, separated by spaces or new "
+        "lines.\nExample: @ExampleChannel",
+    },
+    "ta_cfg_input_chats": {
+        "fa": "تا ده شناسهٔ چت بفرست. شناسهٔ گروه منفی است. هر شناسه را با فاصله یا خط جدید جدا کن.",
+        "en": "Send up to ten chat IDs, separated by spaces or new lines. Group IDs are negative.",
+    },
+    "ta_cfg_range": {
+        "fa": "عدد بین {{ low }} تا {{ high }} را همین‌جا بفرست.",
+        "en": "Send a number from {{ low }} to {{ high }} in this chat.",
+    },
+    "ta_cfg_plan_missing": {
+        "fa": "پلن #{{ id }} در دسترس نیست",
+        "en": "Plan #{{ id }} is unavailable",
+    },
+    "ta_cfg_no_trials": {
+        "fa": "پلن آزمایشی رایگان و فعال با مقصد قابل استفاده پیدا نشد.",
+        "en": "No active free trial plan has an available sales destination.",
+    },
+    "ta_cfg_topics": {"fa": "تاپیک‌های گزارش تلگرام", "en": "Telegram report topics"},
+    "ta_cfg_topic_help": {
+        "fa": "ربات را به گروه اضافه کن. برای پیدا کردن شناسهٔ گروه و تاپیک، در همان تاپیک "
+        "/topic_id بزن. شناسهٔ تاپیک عمومی ۱ است.",
+        "en": "Add the bot to the group. Run /topic_id in the target topic to get both IDs. "
+        "General uses topic ID 1.",
+    },
+    "ta_cfg_topic_receipts": {"fa": "رسیدها", "en": "Receipts"},
+    "ta_cfg_topic_sales": {"fa": "خرید و تمدید", "en": "Sales and renewals"},
+    "ta_cfg_topic_errors": {"fa": "خطا و سلامت پنل", "en": "Errors and panel health"},
+    "ta_cfg_topic_daily": {"fa": "خلاصهٔ روزانه", "en": "Daily summary"},
+    "ta_cfg_topic_backups": {"fa": "نسخه‌های پشتیبان", "en": "Backups"},
+    "ta_cfg_topic_hint_receipts": {
+        "fa": "گزارش رسیدهای ثبت‌شده به این تاپیک می‌رود.",
+        "en": "Reports of submitted receipts go to this topic.",
+    },
+    "ta_cfg_topic_hint_sales": {
+        "fa": "گزارش خرید و تمدید موفق به این تاپیک می‌رود.",
+        "en": "Successful purchase and renewal reports go to this topic.",
+    },
+    "ta_cfg_topic_hint_errors": {
+        "fa": "گزارش خطاهای عملیاتی و وضعیت پنل به این تاپیک می‌رود.",
+        "en": "Operational errors and panel status reports go to this topic.",
+    },
+    "ta_cfg_topic_hint_daily": {
+        "fa": "خلاصهٔ فعالیت روزانهٔ ربات به این تاپیک می‌رود.",
+        "en": "The bot sends its daily activity summary to this topic.",
+    },
+    "ta_cfg_topic_hint_backups": {
+        "fa": "نسخهٔ پشتیبان رمزگذاری‌شدهٔ همین ربات به این تاپیک می‌رود.",
+        "en": "This bot’s encrypted backups go to this topic.",
+    },
+    "ta_cfg_destination": {"fa": "✏️ تنظیم مقصد", "en": "✏️ Set destination"},
+    "ta_cfg_topic_input": {
+        "fa": "اول شناسهٔ گروه و بعد شناسهٔ تاپیک را با فاصله بفرست.\nنمونه: ‎-1001234567890 42‎",
+        "en": "Send the group ID, a space, then the topic ID.\nExample: -1001234567890 42",
+    },
+    "ta_cfg_topic_test": {"fa": "🧪 ارسال پیام آزمایشی", "en": "🧪 Send a test message"},
+    "ta_cfg_topic_queued": {
+        "fa": "پیام آزمایشی برای مقصد ذخیره‌شده در صف ارسال است.",
+        "en": "A test message to the saved destination is queued.",
+    },
     "ta_owner_entry": {"fa": "🛠 مدیریت ربات", "en": "🛠 Manage the bot"},
     "ta_group_sales": {"fa": "کاربران و فروش", "en": "Customers and sales"},
     "ta_group_catalog": {"fa": "پلن‌ها و اتصال‌ها", "en": "Plans and connections"},
     "ta_group_bot": {"fa": "ربات و محتوا", "en": "Bot and content"},
     "ta_group_system": {"fa": "تنظیمات و سیستم", "en": "Settings and system"},
+    "ta_group_host": {"fa": "🛡 سیستم و دسترسی", "en": "🛡 System and access"},
     "ta_settings": {"fa": "⚙️ تنظیمات ربات", "en": "⚙️ Bot settings"},
     "ta_admin_settings": {"fa": "👤 حساب‌های ادمین", "en": "👤 Administrator accounts"},
     "ta_admin_role": {"fa": "نقش: {{ role }}", "en": "Role: {{ role }}"},

@@ -9,10 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.admin.deps import DB, require, signed_in
 from app.api.admin.query import PathId, Slice, page
 from app.api.admin.storefront_scope import current_settings
-from app.jobs import queue
 from app.models import BotText, MenuLabel, MenuNode
 from app.schemas import admin as schema
-from app.services import admin_auth, admin_content, audit, connection_guide, defaults, topic_reports
+from app.services import admin_auth, admin_content, connection_guide, defaults, telegram_settings
 from app.services.settings import SettingsStore
 
 router = APIRouter(dependencies=[Depends(signed_in)])
@@ -41,13 +40,8 @@ async def test_telegram_topic(
 ) -> None:
     if current_settings(request).telegram_bot_token is None:
         raise HTTPException(503, "topic_bot_not_configured")
-    now = await queue.database_now(db)
-    slot = int(now.timestamp()) // 60
-    if not await topic_reports.enqueue(db, topic, "topic_test", f"test:{slot}"):
+    if not await telegram_settings.test_topic(db, topic, ctx.actor):
         raise HTTPException(422, "topic_not_configured")
-    await audit.log(
-        db, actor=ctx.actor, action="topic.test", entity="telegram_topic", entity_id=topic
-    )
 
 
 @router.get("/connection-guide", tags=["admin bot content"])

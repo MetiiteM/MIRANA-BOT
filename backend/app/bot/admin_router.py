@@ -4,13 +4,15 @@ from contextlib import suppress
 from dataclasses import dataclass
 
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.enums import ChatType, ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, User
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.bot.admin_console import Console, Copy, Screen, web_destination
+from app.bot.admin_console import Console, web_destination
+from app.bot.admin_ui import Copy, Screen
 from app.bot.callbacks import CallbackSigner
 from app.bot.middleware import Throttle
 from app.bot.payment_delivery import review_content
@@ -71,6 +73,7 @@ class AdminRouter:
         bot: Bot,
         *,
         edit: bool = False,
+        edit_target: int | None = None,
         url: tuple[str, str] | None = None,
     ) -> None:
         rows: list[list[InlineKeyboardButton]] = []
@@ -131,6 +134,24 @@ class AdminRouter:
             with suppress(TelegramBadRequest):
                 await message.edit_reply_markup(reply_markup=None)
             edit = False
+        if edit_target is not None:
+            try:
+                await bot.edit_message_text(
+                    text=page.screen.render(),
+                    chat_id=message.chat.id,
+                    message_id=edit_target,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=keyboard,
+                )
+                return
+            except TelegramBadRequest as error:
+                if "message is not modified" in error.message:
+                    return
+                if (
+                    "message to edit not found" not in error.message
+                    and "message can't be edited" not in error.message
+                ):
+                    raise
         if edit:
             try:
                 await message.edit_text(
@@ -236,6 +257,20 @@ class AdminRouter:
         page = await self.action(user, bot, draft=command.args or "")
         await self.deliver(message, page, bot)
 
+    async def setting_text(self, message: Message, bot: Bot) -> None:
+        user = message.from_user
+        if user is None or not _private(message, user) or message.text is None:
+            raise SkipHandler
+        async with self.sessions() as db:
+            prompt = await telegram_admin.settings_prompt(db, user.id, bot.id)
+        if prompt is None:
+            raise SkipHandler
+        if (await self.private_throttle(user))[0]:
+            page = await self.action(
+                user, bot, draft=message.text, prompt=prompt, source_id=prompt[1]
+            )
+            await self.deliver(message, page, bot, edit_target=prompt[1])
+
     async def callback(self, query: CallbackQuery, bot: Bot) -> None:
         message, user = query.message, query.from_user
         if not isinstance(message, Message) or not _private(message, user):
@@ -255,7 +290,9 @@ class AdminRouter:
         if target is None or target.kind != "a":
             return
         generation, _, route = target.value.partition(":")
-        page = await self.action(user, bot, generation=generation, route=route)
+        page = await self.action(
+            user, bot, generation=generation, route=route, source_id=message.message_id
+        )
         await self.deliver(message, page, bot, edit=True)
 
     async def action(
@@ -266,6 +303,8 @@ class AdminRouter:
         generation: str = "",
         route: str = "",
         draft: str | None = None,
+        prompt: tuple[str, int] | None = None,
+        source_id: int | None = None,
     ) -> Page:
         try:
             async with self.sessions.begin() as db:
@@ -273,14 +312,27 @@ class AdminRouter:
                 if route.startswith("y:"):
                     await lock_key(db, "admin", "roles")
                 access = await telegram_admin.active(db, user.id, bot.id)
+                if prompt is not None and (
+                    access is None or not access.allows("settings.read", "settings.write")
+                ):
+                    raise SkipHandler
                 if access is None:
                     return await self.locked(db, user, copy, "ta_locked")
                 if draft is None and generation != access.generation:
                     return Page(Screen(copy("ta_title"), [copy("ta_stale")]))
+                if prompt is not None and access.pending() != (prompt[0], str(prompt[1])):
+                    return Page(Screen(copy("ta_title"), [copy("ta_stale")]), access)
                 console = Console(db, copy, access, self.cipher, self.origin)
                 screen = (
                     await console.follow(route) if draft is None else await console.draft(draft)
                 )
+                pending = access.pending()
+                if (
+                    source_id is not None
+                    and pending is not None
+                    and pending[0].startswith(telegram_admin.SETTINGS_INPUT)
+                ):
+                    access.stage(pending[0], value=str(source_id))
             if screen.update_request is not None:
                 await release_updates.request(*screen.update_request)
             return Page(screen, access)
@@ -303,5 +355,6 @@ def create_admin_router(
     router.message.register(handler.topic_id, Command("topic_id"))
     router.message.register(handler.open, CommandStart(deep_link=True, magic=F.args == "manage"))
     router.message.register(handler.draft, Command("admin_text"))
+    router.message.register(handler.setting_text, F.text, ~F.text.startswith("/"))
     router.callback_query.register(handler.callback, F.data.startswith("a."))
     return router

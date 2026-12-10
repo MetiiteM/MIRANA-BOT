@@ -463,3 +463,11 @@ operator-assigned prices, destinations, or edited copy.
 - Reconcile additional bot transports and workers against the credential
   version. Keep the same Telegram bot ID when rotating a token so shop data,
   queues, callbacks, and customer ownership stay scoped to the same bot.
+
+### Telegram settings
+
+- Reuse the selected bot's settings, validation, audit log, and report queue.
+  Keep the pending input and the confirmation bound to the signed private
+  console. Edit the active settings message when typed input arrives.
+- Use purpose-built controls for common settings. Keep multi-field receipt
+  risk policies, plan families, and marketing campaigns in the web dashboard.

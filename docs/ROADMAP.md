@@ -197,6 +197,12 @@ the numeric terminal menu. Refresh the stock customer menu and navigation,
 preserve customized layouts and copy, and exercise private access, receipts,
 telegram callbacks, and the mobile web preview in isolated tests.
 
+**Private Telegram settings follow-up.** Expose grouped settings directly
+from the management home. Show current values and explanations, allow
+validated choices or typed input, and confirm before saving. Verify toman
+conversion, report topic configuration and test delivery requests, permission
+checks, and navigation with simulated Telegram and PostgreSQL.
+
 **Additional sales bots follow-up.** Register, select, disable, and reactivate
 extra bots from the owner's dashboard. Preserve the existing installation and
 its original data. Verify independent Telegram identities, customer records,

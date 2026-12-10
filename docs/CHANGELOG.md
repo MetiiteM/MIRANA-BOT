@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Reworked private Telegram settings into six categories with current values,
+  explanations, custom input, and confirmation. Configure wallet presets,
+  trial access, alerts, and forum report destinations from the bot.
+
 ## 0.5.14
 
 - Require password and two-step verification at web sign-in. Administrative
