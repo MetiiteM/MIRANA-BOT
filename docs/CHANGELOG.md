@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.16
 
 - Shortened the private Telegram management menu and added an independent
   Persian or English preference for each administrator and bot.
