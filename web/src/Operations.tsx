@@ -5,9 +5,9 @@ import { Link } from "react-router-dom"
 import { useOperationsOverview } from "./AdminOperations"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSession } from "./auth"
-import { bytes, date, integer, label, linkDelivery, money, num, string } from "./format"
+import { bytes, date, digits, integer, label, linkDelivery, money, num, string } from "./format"
 import { EditButton, Listing } from "./Lists"
-import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, LinkDeliverySelect, Loading, PageHeader, Section, Select, Status, Textarea, usePagination } from "./ui"
+import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, LinkDeliverySelect, Loading, PageHeader, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
 
 export function Dashboard() {
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => read(api.GET(path("/dashboard"))) })
@@ -56,11 +56,23 @@ export function StateFilter({ value, onChange, states }: { value: string; onChan
 export function Orders() {
   const { offset, limit, setOffset } = usePagination()
   const [status, setStatus] = useState("")
+  const [search, setSearch] = useState("")
   const [selected, select] = useState<Model<"OrderOut">>()
-  const query = useQuery({ queryKey: ["orders", offset, status], queryFn: () => read(api.GET(path("/orders"), { params: { query: { offset, limit, status: status || undefined } } })) })
+  const query = useQuery({ queryKey: ["orders", offset, status, search], queryFn: () => read(api.GET(path("/orders"), { params: { query: { offset, limit, status: status || undefined, search: search || undefined } } })) })
   return <>
     <PageHeader title="سفارش‌ها" description="خریدها، تمدیدها و وضعیت پردازش سفارش" />
-    <Listing query={query} onPage={setOffset} filters={<StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["pending", "awaiting_payment", "paid", "provisioning", "provisioned", "failed", "expired", "cancelled"]} />} columns={[
+    <Listing query={query} onPage={setOffset} filters={<>
+      <form className="filter-form" onSubmit={event => {
+        event.preventDefault()
+        const term = string(new FormData(event.currentTarget), "search")
+        setSearch(/^[#۰-۹٠-٩\d]+$/.test(term) ? digits(term) : term)
+        setOffset(0)
+      }}>
+        <Input name="search" aria-label="جست‌وجوی سفارش" placeholder="شمارهٔ سفارش یا نام کانفیگ" maxLength={80} />
+        <Button type="submit" variant="secondary">جست‌وجو</Button>
+      </form>
+      <StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["created", "awaiting_payment", "paid", "provisioning", "completed", "failed", "expired", "cancelled"]} />
+    </>} columns={[
       { title: "سفارش", render: row => num(row.id) }, { title: "کاربر", render: row => num(row.user_id) },
       { title: "نوع", render: row => label(row.kind) }, { title: "مبلغ نهایی", render: row => money(row.final_amount) },
       { title: "وضعیت", render: row => <Status value={row.status} /> }, { title: "زمان ثبت", render: row => <DateText value={row.created_at} /> },
@@ -73,8 +85,37 @@ export function Orders() {
         ["تخفیف", money(selected.discount)], ["مبلغ نهایی", money(selected.final_amount)],
         ["ثبت سفارش", date(selected.created_at)], ["انقضا", date(selected.expires_at)],
       ]} />
+      <OrderTimeline orderId={selected.id} />
     </Dialog>}
   </>
+}
+
+const timelineKinds = {
+  order: "سفارش", payment: "پرداخت", topup: "شارژ کیف پول", job: "صف آماده‌سازی", service: "سرویس",
+}
+
+function OrderTimeline({ orderId }: { orderId: number }) {
+  const query = useQuery({
+    queryKey: ["order-timeline", orderId],
+    queryFn: () => read(api.GET(path("/orders/{order_id}/timeline"), { params: { path: { order_id: orderId } } })),
+  })
+  const data = query.data
+  return <Section title="تاریخچهٔ سفارش">
+    <ErrorNote error={query.error} />
+    {query.isPending && <Loading />}
+    {data && <>
+      <Details items={[
+        ["نام کانفیگ", data.config_name ?? "—"],
+        ["وضعیت سرویس", data.service_status ? <Status value={data.service_status} /> : "—"],
+        ["آماده‌سازی", data.job_status ? <><Status value={data.job_status} /> · {num(data.job_attempts ?? 0)} تلاش</> : "—"],
+      ]} />
+      <Table rows={data.events.map((event, index) => ({ ...event, id: index }))} columns={[
+        { title: "رویداد", render: event => <>{timelineKinds[event.kind]} <bdi>#{num(event.ref)}</bdi></> },
+        { title: "وضعیت", render: event => <Status value={event.status} /> },
+        { title: "زمان", render: event => <DateText value={event.at} /> },
+      ]} />
+    </>}
+  </Section>
 }
 
 export function Services() {

@@ -1,6 +1,7 @@
 PAYMENT_TEXTS = {
     "pay_card": {"fa": "کارت‌به‌کارت", "en": "Card transfer"},
     "pay_wallet": {"fa": "پرداخت از کیف پول", "en": "Pay from wallet"},
+    "payment_resume_order": {"fa": "باز کردن همان سفارش", "en": "Open this order"},
     "wallet_summary": {
         "fa": "💰 کیف پول\n\nموجودی قابل استفاده: {{ amount }}\n\n"
         "از اینجا موجودی‌تان را افزایش دهید یا پرداخت‌های قبلی را ببینید.",

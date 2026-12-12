@@ -38,8 +38,13 @@ root. Run `npm ci --prefix web` first on a fresh checkout.
 python scripts/check.py
 ```
 
-Commit the release changes. Build the panel in a separate checkout of that
-commit and attach the compiled assets to the release tag.
+Push the release commit to `main`. In the private GitHub repository, run
+**Verify and publish** from **Actions**, select `main`, and set **publish**.
+The workflow runs the checks with PostgreSQL before publishing the version
+tag with the compiled web panel.
+
+For the local release remote, build the panel in a separate checkout and
+attach the compiled assets to the release tag.
 
 ```powershell
 $version = (Get-Content VERSION -Raw).Trim()
@@ -196,7 +201,7 @@ To get the new menu on an older installation, update the existing checkout
 once. Run this from the directory containing `MIRANA-BOT`.
 
 ```bash
-git -C MIRANA-BOT fetch origin tag v0.5.16 && git -C MIRANA-BOT checkout --detach v0.5.16 && bash MIRANA-BOT/deploy/install.sh --setup
+git -C MIRANA-BOT fetch origin tag v0.5.17 && git -C MIRANA-BOT checkout --detach v0.5.17 && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer preserves host settings and uses the same encrypted backup

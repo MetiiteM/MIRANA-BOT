@@ -157,21 +157,32 @@ class PaymentView:
             ],
         )
 
-    async def choices(self) -> None:
+    async def choices(self, resume_order_id: int | None = None) -> None:
         async with self.views.sessions() as session:
             store = SettingsStore()
             amounts = await store.get(session, defaults.TOPUP_PRESETS)
             currency = await store.get(session, defaults.CURRENCY_DISPLAY)
+            if resume_order_id is not None:
+                user = await catalog.user_for(session, self.telegram_id)
+                order = await session.get(Order, resume_order_id)
+                if order is None or order.user_id != user.id:
+                    raise PaymentError("The order was not found.")
+        suffix = f":{compact_id(resume_order_id)}" if resume_order_id is not None else ""
         rows = [
             [
                 self.button(
                     await self.currency(amount, currency),
-                    f"u:{compact_id(amount)}:{token_urlsafe(6)}",
+                    f"u:{compact_id(amount)}:{token_urlsafe(6)}{suffix}",
                 )
             ]
             for amount in sorted(set(amounts))
         ]
-        await self.send("topup_amount", rows=[*rows, await self.action("back", "h")])
+        back = (
+            await self.order_back(resume_order_id)
+            if resume_order_id is not None
+            else await self.action("back", "h")
+        )
+        await self.send("topup_amount", rows=[*rows, back])
 
     async def page_rows(
         self, page: int, more: bool, command: str
@@ -251,9 +262,10 @@ class PaymentView:
             )
         await self.state.set_data({"payment_id": payment_id})
         await self.state.set_state(ReceiptInput.waiting)
+        return_order = info.order_id or info.resume_order_id
         back = (
-            await self.order_back(info.order_id)
-            if info.order_id is not None
+            await self.order_back(return_order)
+            if return_order is not None
             else await self.action("back", "l:0")
         )
         await self.send(
@@ -270,11 +282,18 @@ class PaymentView:
             [back],
         )
 
-    async def begin_payment(self, command: str, target: int, key: str) -> None:
+    async def begin_payment(
+        self, command: str, target: int, key: str, *, resume_order_id: int | None = None
+    ) -> None:
         async with self.views.sessions.begin() as session:
             if command == "u":
                 payment = await checkout.topup(
-                    session, self.telegram_id, target, key, self.views.cipher
+                    session,
+                    self.telegram_id,
+                    target,
+                    key,
+                    self.views.cipher,
+                    resume_order_id=resume_order_id,
                 )
             else:
                 payment = await checkout.bank_order(
@@ -310,7 +329,7 @@ class PaymentView:
                 "wallet_confirm_short",
                 {**amounts, "amount": await self.currency(order.final_amount, currency)},
                 [
-                    await self.action("wallet_topup", "t", style="primary"),
+                    await self.action("wallet_topup", f"t:{compact_id(order.id)}", style="primary"),
                     await self.order_back(order.id),
                 ],
             )
@@ -422,15 +441,18 @@ class PaymentView:
         try:
             if command == "h" and not args:
                 await self.wallet()
-            elif command == "t" and not args:
-                await self.choices()
+            elif command == "t" and len(args) <= 1:
+                await self.choices(_number(args[0]) if args else None)
             elif command == "v" and len(args) == 1:
                 await self.history(_number(args[0], zero=True))
             elif command == "l" and len(args) == 1:
                 await self.pending(_number(args[0], zero=True))
-            elif command in {"u", "b"} and len(args) == 2:
+            elif command in {"u", "b"} and (len(args) == 2 or command == "u" and len(args) == 3):
                 await self.begin_payment(
-                    command, _number(args[0]), f"bot-payment:{self.telegram_id}:{value}"
+                    command,
+                    _number(args[0]),
+                    f"bot-payment:{self.telegram_id}:{value}",
+                    resume_order_id=_number(args[2]) if len(args) == 3 else None,
                 )
             elif command == "i" and len(args) == 1:
                 await self.show_instructions(_number(args[0]))

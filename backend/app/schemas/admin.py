@@ -25,6 +25,23 @@ class Record(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class OrderTimelineEvent(BaseModel):
+    kind: Literal["order", "payment", "topup", "service", "job"]
+    ref: int
+    status: str
+    at: datetime
+
+
+class OrderTimeline(BaseModel):
+    config_name: str | None
+    service_id: int | None
+    service_status: str | None
+    job_id: int | None
+    job_status: str | None
+    job_attempts: int | None
+    events: list[OrderTimelineEvent]
+
+
 class Page[T](BaseModel):
     items: list[T]
     total: int

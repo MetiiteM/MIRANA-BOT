@@ -736,6 +736,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/orders/{order_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Order History */
+        get: operations["order_history_api_admin_orders__order_id__timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/services": {
         parameters: {
             query?: never;
@@ -1375,6 +1392,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/storefronts/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Health */
+        get: operations["health_api_admin_storefronts_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/storefronts/{bot_id}/identity": {
         parameters: {
             query?: never;
@@ -1558,6 +1592,29 @@ export interface components {
         BackupRequest: {
             /** Key */
             key: string;
+        };
+        /** BotHealth */
+        BotHealth: {
+            /** Bot Id */
+            bot_id: number | null;
+            /** Label */
+            label: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** @default unreachable */
+            transport: components["schemas"]["TransportHealth"];
+            /** Pending Updates */
+            pending_updates?: number | null;
+            /** Webhook Error At */
+            webhook_error_at?: string | null;
+            queue?: components["schemas"]["QueueHealth"] | null;
+            /** Panels */
+            panels?: components["schemas"]["PanelHealth"][] | null;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
         };
         /** BroadcastInput */
         BroadcastInput: {
@@ -2102,6 +2159,40 @@ export interface components {
              */
             created_at: string;
         };
+        /** OrderTimeline */
+        OrderTimeline: {
+            /** Config Name */
+            config_name: string | null;
+            /** Service Id */
+            service_id: number | null;
+            /** Service Status */
+            service_status: string | null;
+            /** Job Id */
+            job_id: number | null;
+            /** Job Status */
+            job_status: string | null;
+            /** Job Attempts */
+            job_attempts: number | null;
+            /** Events */
+            events: components["schemas"]["OrderTimelineEvent"][];
+        };
+        /** OrderTimelineEvent */
+        OrderTimelineEvent: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "order" | "payment" | "topup" | "service" | "job";
+            /** Ref */
+            ref: number;
+            /** Status */
+            status: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+        };
         /** Page[AdminOut] */
         Page_AdminOut_: {
             /** Items */
@@ -2355,6 +2446,19 @@ export interface components {
             /** Limit */
             limit: number;
         };
+        /** PanelHealth */
+        PanelHealth: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** State */
+            state: string;
+            /** Checked At */
+            checked_at: string | null;
+            /** Latency Ms */
+            latency_ms: number | null;
+        };
         /** PanelHealthOut */
         PanelHealthOut: {
             /** Healthy */
@@ -2589,6 +2693,15 @@ export interface components {
             created_at: string;
             /** Totp Secret */
             totp_secret: string;
+        };
+        /** QueueHealth */
+        QueueHealth: {
+            /** Due */
+            due: number;
+            /** Oldest Due Seconds */
+            oldest_due_seconds: number | null;
+            /** Failed */
+            failed: number;
         };
         /** Reason */
         Reason: {
@@ -2941,6 +3054,8 @@ export interface components {
             /** Qr Rows */
             qr_rows: string[];
         };
+        /** @enum {string} */
+        TransportHealth: "unconfigured" | "disabled" | "unreachable" | "polling" | "missing" | "mismatch" | "healthy" | "degraded";
         /** UserOut */
         UserOut: {
             /** Id */
@@ -4760,6 +4875,7 @@ export interface operations {
                 user_id?: number | null;
                 status?: string | null;
                 kind?: string | null;
+                search?: string | null;
                 offset?: number;
                 limit?: number;
                 sort?: "newest" | "oldest";
@@ -4808,6 +4924,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    order_history_api_admin_orders__order_id__timeline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderTimeline"];
                 };
             };
             /** @description Validation Error */
@@ -6305,6 +6452,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    health_api_admin_storefronts_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotHealth"][];
                 };
             };
         };

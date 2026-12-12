@@ -459,8 +459,6 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     assert "کسری موجودی: 50,000 تومان" in stub.screens[-1].text
     markup = stub.screens[-1].reply_markup
     assert markup and all(item.text != "تأیید" for row in markup.inline_keyboard for item in row)
-    await feed(runtime, command_payload(next(ids)))
-    await click(button("💰 کیف پول"))
     await click(button("افزایش موجودی"))
     charge = first_callback(stub.screens[-1])
     await click(charge)
@@ -471,7 +469,11 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     assert "\nشمارهٔ کارت مقصد\n" in stub.screens[-1].text
     await send_receipt("red")
     photo = await review_receipt()
-    await click(wallet)
+    resume = button("باز کردن همان سفارش")
+    await click(resume, CHAT + 1)
+    await click(resume)
+    assert "Wallet plan" in stub.screens[-1].text
+    await click(button("پرداخت از کیف پول"))
     assert "موجودی فعلی: 50,000.1 تومان" in stub.screens[-1].text
     assert "مانده پس از پرداخت: 0.1 تومان" in stub.screens[-1].text
     pay = button("تأیید")
@@ -485,11 +487,15 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     await click(button("کارت‌به‌کارت"))
     await send_receipt("orange")
     await review_receipt()
+    await click(button("باز کردن همان سفارش"))
+    assert "Card plan" in stub.screens[-1].text
     await harness.job(orders.PROVISION, harness.service.apply_order)
     async with sessions() as session:
         payments = list(await session.scalars(select(Payment).order_by(Payment.id)))
         assert [item.provider for item in payments] == ["card_to_card", "wallet", "card_to_card"]
         assert all(item.status == "approved" for item in payments)
+        assert payments[0].order_id is None and payments[0].resume_order_id == payments[1].order_id
+        assert payments[0].resume_order_id is not None
         images = list(await session.scalars(select(Receipt.image_enc).order_by(Receipt.id)))
         assert (
             len(images) == 2

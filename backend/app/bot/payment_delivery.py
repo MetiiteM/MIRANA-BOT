@@ -8,7 +8,7 @@ from app.bot.service_media import compact_id, jalali_time
 from app.core.errors import AuthorizationError
 from app.core.money import format_money
 from app.core.security import SecretBox
-from app.models import Admin, BankCard, Job, Payment, Receipt, User
+from app.models import Admin, BankCard, Job, Order, Payment, Receipt, User
 from app.payments.card_to_card import KEY, REVIEW_STATES
 from app.payments.verification.rules import Signal
 from app.services import checkout, defaults, payment_admins
@@ -201,4 +201,26 @@ class PaymentDelivery:
             },
             html=False,
         )
-        await self.bot.send_message(user.telegram_id, message, parse_mode=None)
+        markup = None
+        order_id = payment.order_id or payment.resume_order_id
+        if order_id is not None:
+            order = await session.get(Order, order_id)
+            if order is not None and order.user_id == user.id:
+                button = await render_text(session, "payment_resume_order", language, html=False)
+                callback = self.signer.sign(
+                    "c",
+                    f"o:{compact_id(order.id)}",
+                    bot_id=self.bot.id,
+                    chat_id=user.telegram_id,
+                    user_id=user.telegram_id,
+                )
+                markup = InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(
+                                text=clip_text(button, 64), callback_data=callback
+                            ),
+                        ]
+                    ]
+                )
+        await self.bot.send_message(user.telegram_id, message, parse_mode=None, reply_markup=markup)

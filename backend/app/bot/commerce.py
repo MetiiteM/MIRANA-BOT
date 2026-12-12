@@ -249,6 +249,8 @@ class CommerceView:
         }
         key = f"quote_{order.kind}" if order.kind in {"add_days", "add_traffic"} else "order_quote"
         rows = []
+        if order.service_id is not None and order.status in {"paid", "provisioning", "completed"}:
+            rows.append(await self.action("service_link_open", f"s:{compact_id(order.service_id)}"))
         if order.status == "awaiting_payment" and not order.is_trial:
             ref = compact_id(order.id)
             for label, command in (

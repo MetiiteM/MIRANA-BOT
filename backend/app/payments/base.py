@@ -19,6 +19,7 @@ class Checkout:
     key: str
     order_id: int | None = None
     deadline: datetime | None = None
+    resume_order_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

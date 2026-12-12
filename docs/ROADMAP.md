@@ -99,6 +99,8 @@ How to use:
 - Wallet: balance view, top-up, pay-from-wallet, history; refunds to wallet (service layer).
 - Follow-up: show the ledger balance, post-payment balance or shortfall before
   wallet confirmation. Refresh the preview when the order amount changes.
+- Follow-up: retain the source order for a top-up and link to it from the
+  receipt decision. Verify that a forwarded control cannot open another user's order.
 **Acceptance:** full real-money-like flow with manual approval; unique amounts never collide; expired payments handled; approve is idempotent (double click safe); ledger consistent; receipts never publicly accessible.
 **Prompt**
 > [Common header] PHASE 5. Implement the payment provider abstraction, card-to-card provider with unique amounts and expiry, receipt submission and secure storage, temporary admin approval inside Telegram, and the wallet. No OCR yet. Heavy tests on amount uniqueness, expiry, double-approve and ledger consistency.

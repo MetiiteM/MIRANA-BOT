@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.5.17
 
 - Ask for a configuration name on new Telegram orders and trials. Add
   per-bot prefix and suffix settings, and show the saved name on delivery.
 - Show the wallet balance, expected remainder, or shortfall before checkout.
+- Return customers to the original order from a linked top-up or receipt notice.
+- Add order search and a support timeline for payment and provisioning events.
+- Add per-bot webhook, queue, and panel health to the sales-bot dashboard.
+- Verify a release with PostgreSQL and build the panel before publishing its tag.
 
 ## 0.5.16
 

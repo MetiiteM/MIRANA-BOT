@@ -287,6 +287,10 @@ Wallet checkout displays the ledger balance and the expected remaining
 balance before confirmation. A shortfall is shown with a top-up action.
 The confirmation is signed for the displayed order amount. Checkout
 rechecks the amount and the available funds inside the payment transaction.
+Top-ups started from an order store its ID separately from direct order
+payment. Receipt decisions offer a signed button to open the original order.
+Opening an order does not charge the wallet. Orders keep their payment
+deadline and show their current status when reopened.
 Append-only `wallet_ledger`; deposits, purchases, refunds, admin adjustments (authorized session + reason + audit), referral rewards. `balance_cached` verified nightly; mismatch raises an alert. All operations idempotent with unique `idempotency_key`.
 
 Phase 1 derives the balance from the ledger under a user row lock, then updates
@@ -307,6 +311,12 @@ and reports discrepancies to the audit log and configured administrator
 alert chats.
 
 ## 12. Web admin panel
+
+Orders can be searched by order ID or configuration name. The order details
+show a merged timeline of order, related payment and top-up, provisioning
+queue, and service events. Each related record uses its existing permission.
+The main owner's Sales bots health view checks each Telegram webhook and
+shows that bot's due and failed jobs, queue age, and last panel checks.
 **Pages:** Dashboard (sales, revenue, active services, pending payments, panel health, errors) · Orders · Payments & receipt review queue · Users (profile, services, wallet, notes, block) · Plans & locations · Panels/servers (add, health, resync) · **Bot builder** (menu tree editor, texts/translations, welcome/rules/guides, preview) · Discounts & referrals · Broadcasts (segments, scheduling, progress) · Tickets · Jobs/queue monitor · Audit log · Settings (business rules, payment policy, cards, notifications, maintenance mode) · Admins & roles · Security (my passkeys, TOTP, sessions, recovery codes) · Backups.
 **Auth:** Argon2id password; second factor (TOTP and/or Passkey) required for enrolled accounts and hosted deployments; recovery codes; login rate-limit and lockout; short sessions with idle timeout; CSRF tokens; secure cookies; optional IP allowlist; role checks on every operation; sensitive changes audited.
 The owner, manager, sales, support, viewer, and operator roles map to

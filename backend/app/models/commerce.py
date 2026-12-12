@@ -132,6 +132,7 @@ class Payment(IdentityMixin, CreatedMixin, Base):
     __table_args__ = (
         CheckConstraint("kind IN ('order', 'wallet_topup')", name="kind"),
         CheckConstraint("(kind = 'order') = (order_id IS NOT NULL)", name="order_reference"),
+        CheckConstraint("resume_order_id IS NULL OR kind = 'wallet_topup'", name="resume_topup"),
         CheckConstraint(
             "amount > 0 AND (unique_amount IS NULL OR unique_amount >= amount)", name="amounts"
         ),
@@ -155,6 +156,9 @@ class Payment(IdentityMixin, CreatedMixin, Base):
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    resume_order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("orders.id", ondelete="SET NULL"), index=True
+    )
     bank_card_id: Mapped[int | None] = mapped_column(ForeignKey("bank_cards.id"))
     kind: Mapped[str] = mapped_column(String(24))
     provider: Mapped[str] = mapped_column(String(32))

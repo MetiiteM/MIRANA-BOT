@@ -62,6 +62,8 @@ from app.services import (
     audit,
     checkout,
     defaults,
+    ledger,
+    orders,
     payment_admins,
     release_updates,
     telegram_admin,
@@ -1586,3 +1588,42 @@ async def test_telegram_admin_language_permissions_and_advanced_settings(
             select(func.count()).select_from(AuditLog).where(AuditLog.action == "role.permission")
         )
         assert event_count == 1
+
+
+async def test_order_timeline_masks_related_records_by_permission(
+    admin_case: Case, sessions: Sessions
+) -> None:
+    _, plan, location, harness = await configure(sessions, admin_case.cipher)
+    async with sessions.begin() as db:
+        user = User(telegram_id=CHAT)
+        db.add(user)
+        await db.flush()
+        await ledger.credit(
+            db, user.id, 500_000, reason="fixture", idempotency_key="timeline-fixture"
+        )
+        order = await orders.quote_new(
+            db, CHAT, plan, location, "timeline-fixture", requested_name="Timeline config"
+        )
+        order_id = order.id
+        await checkout.pay_wallet(db, CHAT, order_id)
+    await harness.job(orders.PROVISION, harness.service.apply_order)
+
+    await admin_case.login()
+    url = f"{BASE}/orders/{order_id}/timeline"
+    response = await admin_case.client.get(url)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["config_name"] == "Timeline config"
+    assert result["service_status"] == "active" and result["job_status"] == "completed"
+    assert {item["kind"] for item in result["events"]} == {"order", "payment", "service", "job"}
+    for search in (f"#{order_id}", "timeline"):
+        result = (await admin_case.client.get(f"{BASE}/orders", params={"search": search})).json()
+        assert [item["id"] for item in result["items"]] == [order_id]
+
+    admin_case.client.cookies.clear()
+    await admin_case.login("viewer")
+    response = await admin_case.client.get(url)
+    assert response.status_code == 200
+    limited = response.json()
+    assert limited["service_status"] is None and limited["job_status"] is None
+    assert {item["kind"] for item in limited["events"]} == {"order"}

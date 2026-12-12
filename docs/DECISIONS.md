@@ -487,9 +487,13 @@ operator-assigned prices, destinations, or edited copy.
 - Bind wallet confirmation to the expected order amount and recheck the
   ledger under the existing payment transaction at debit time.
 
-## Ideas
+## Checkout recovery, support timeline and bot health
 
-- Let customers resume an open checkout after a wallet top-up or receipt review.
-- Combine order, payment, and provisioning events into one searchable support timeline.
-- Show webhook status, worker queue age, and panel checks for each bot in one view.
-- Run checkout and migration smoke tests in CI before publishing a release tag.
+- Keep the checkout reference on a top-up separate from its financial order
+  link. Reopen through a signed Telegram button and check ownership again.
+- Build the order timeline from existing state transitions, related payments,
+  service events and the provisioning job. Apply each resource's read permissions.
+- Query Telegram for webhook metadata and use recorded panel checks and
+  scoped queue age. Keep identities and secrets out of health responses.
+- Publish the private version tag only after the release workflow's PostgreSQL
+  checks pass. Build the web assets into the tagged package commit.

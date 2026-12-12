@@ -119,7 +119,7 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
         async with scope.sessions.begin() as db:
             assert (
                 await db.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0021_service_config_name"
+                == "0022_payment_resume_order"
             )
             assert (await db.get_one(Admin, owner_id)).username == "local-owner"
             rows = list(await db.scalars(select(Plan)))
@@ -401,6 +401,7 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
             client.cookies.set(admin_auth.COOKIE, cookies["operator"])
             assert (await client.get(path + "/plans")).status_code == 403
             assert (await client.get("/api/admin/storefronts")).status_code == 403
+            assert (await client.get("/api/admin/storefronts/health")).status_code == 403
             client.cookies.set(admin_auth.COOKIE, cookies["owner"])
 
             def hook(secret: str) -> dict[str, str]:
@@ -417,6 +418,22 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
             await asyncio.wait_for(extra_api.live.wait(), timeout=14)
             assert extra_api.webhook == origin + target and main_api.webhook == ""
             scope = await app.state.storefronts.resolve(bot_id)
+            async with scope.sessions.begin() as db:
+                await queue.enqueue(
+                    db,
+                    "fixture.health",
+                    {},
+                    dedupe_key="fixture.health",
+                    run_at=await queue.database_now(db) - timedelta(seconds=120),
+                )
+            response = await client.get("/api/admin/storefronts/health")
+            assert response.status_code == 200
+            primary, additional = response.json()
+            assert primary["transport"] == "missing"
+            assert additional["bot_id"] == bot_id and additional["transport"] == "healthy"
+            assert additional["queue"]["due"] > primary["queue"]["due"]
+            assert additional["queue"]["oldest_due_seconds"] >= 120
+            assert extra_token not in response.text and origin not in response.text
             assert scope.settings.telegram_webhook_secret is not None
             secret = hook(scope.settings.telegram_webhook_secret.get_secret_value())
             wrong = await client.post(

@@ -44,6 +44,7 @@ class Instructions:
     bank: str
     amount: int
     expires_at: datetime
+    resume_order_id: int | None = None
 
 
 async def _lock_order(session: AsyncSession, order_id: int, user_id: int) -> Order:
@@ -141,13 +142,21 @@ async def topup(
     amount: int,
     key: str,
     cipher: SecretBox,
+    *,
+    resume_order_id: int | None = None,
 ) -> Payment:
     user = await catalog.user_for(session, telegram_id)
+    if resume_order_id is not None:
+        order = await session.get(Order, resume_order_id)
+        if order is None or order.user_id != user.id:
+            raise PaymentError("The order was not found.")
     if amount not in await SettingsStore().get(session, defaults.TOPUP_PRESETS):
         raise PaymentError("Select an available top-up amount.")
     await _require_reviewers(session)
     await receipt_abuse.require_checkout(session, user.id)
-    return await provider_for(KEY, cipher).create(session, Checkout(user.id, amount, key))
+    return await provider_for(KEY, cipher).create(
+        session, Checkout(user.id, amount, key, resume_order_id=resume_order_id)
+    )
 
 
 async def instructions(
@@ -184,6 +193,7 @@ async def instructions(
         card.bank,
         payment.unique_amount,
         payment.expires_at,
+        payment.resume_order_id,
     )
 
 

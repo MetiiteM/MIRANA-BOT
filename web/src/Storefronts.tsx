@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { api, path, read, selectedBot, type Model } from "./api/client"
-import { digits, string } from "./format"
+import { date, digits, num, string } from "./format"
 import { useWording } from "./preferences"
-import { Button, Dialog, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Table } from "./ui"
+import { Button, Details, Dialog, ErrorNote, Field, Form, Input, Loading, PageHeader, Section, Select, Table } from "./ui"
 
 type Storefront = Model<"StorefrontOut">
 const registryKey = ["storefronts"] as const
@@ -55,12 +55,17 @@ export function Storefronts() {
   const [creating, setCreating] = useState(false)
   const [changing, setChanging] = useState<Storefront>()
   const [editing, setEditing] = useState<Storefront>()
+  const [showHealth, setShowHealth] = useState(false)
   const refresh = () => queries.invalidateQueries({ queryKey: registryKey })
 
   return <>
     <PageHeader title={word("ربات‌های فروش", "Sales bots")}
       description={word("هر ربات توکن، پلن‌ها و مشتریان خودش را دارد.", "Each bot has its own token, plans and customers.")}
-      actions={<Button onClick={() => setCreating(true)}>{word("افزودن ربات", "Add bot")}</Button>} />
+      actions={<>
+        <Button variant="secondary" onClick={() => setShowHealth(true)}>{word("سلامت ربات‌ها", "Bot health")}</Button>
+        <Button onClick={() => setCreating(true)}>{word("افزودن ربات", "Add bot")}</Button>
+      </>} />
+    {showHealth && <StorefrontHealth onClose={() => setShowHealth(false)} />}
     <Section>
       <ErrorNote error={registry.error} />
       {registry.isPending ? <Loading /> : <Table rows={(registry.data ?? []).map(row => ({ ...row, id: row.bot_id }))} columns={[
@@ -129,4 +134,53 @@ export function Storefronts() {
       </Form>
     </Dialog>}
   </>
+}
+
+const transportLabels = {
+  unconfigured: ["توکن تنظیم نشده", "Token unavailable"],
+  disabled: ["متوقف", "Disabled"],
+  unreachable: ["تلگرام در دسترس نیست", "Telegram unreachable"],
+  polling: ["پولینگ", "Polling"],
+  missing: ["وب‌هوک ثبت نشده", "Webhook missing"],
+  mismatch: ["وب‌هوک مغایر با تنظیمات", "Unexpected webhook"],
+  healthy: ["وب‌هوک فعال", "Webhook active"],
+  degraded: ["خطای اخیر وب‌هوک", "Recent webhook error"],
+} as const
+const panelLabels: Record<string, readonly [string, string]> = {
+  healthy: ["سالم", "Healthy"], degraded: ["اختلال", "Degraded"],
+  down: ["قطع", "Down"], unknown: ["نامشخص", "Unknown"],
+}
+
+function StorefrontHealth({ onClose }: { onClose: () => void }) {
+  const word = useWording()
+  const query = useQuery({
+    queryKey: ["storefront-health"], staleTime: 15_000,
+    queryFn: () => read(api.GET(path("/storefronts/health"))),
+  })
+  return <Dialog title={word("سلامت ربات‌ها", "Bot health")} onClose={onClose}>
+    <Button variant="secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>{word("بررسی دوباره", "Refresh checks")}</Button>
+    <ErrorNote error={query.error} />
+    {query.isPending && <Loading />}
+    {query.data?.map(bot => <Section key={bot.bot_id ?? "primary"} title={bot.label ?? word("ربات اصلی", "Main bot")}>
+      <Details items={[
+        [word("دریافت پیام", "Message delivery"), word(transportLabels[bot.transport][0], transportLabels[bot.transport][1])],
+        [word("پیام‌های منتظر تلگرام", "Pending Telegram updates"), bot.pending_updates == null ? "—" : num(bot.pending_updates)],
+        [word("کارهای آماده اجرا", "Due jobs"), bot.queue ? num(bot.queue.due) : "—"],
+        [word("قدیمی‌ترین کار معوق", "Oldest overdue job"), bot.queue?.oldest_due_seconds == null
+          ? "—" : word(`${num(bot.queue.oldest_due_seconds)} ثانیه`, `${bot.queue.oldest_due_seconds} seconds`)],
+        [word("کارهای ناموفق", "Failed jobs"), bot.queue ? num(bot.queue.failed) : "—"],
+        [word("زمان بررسی", "Checked at"), date(bot.checked_at)],
+        [word("آخرین خطای وب‌هوک", "Last webhook error"), date(bot.webhook_error_at)],
+      ]} />
+      {bot.panels?.length ? <Table rows={bot.panels} columns={[
+        { title: word("پنل", "Panel"), render: panel => panel.name },
+        { title: word("وضعیت", "Status"), render: panel => {
+          const state = panelLabels[panel.state]
+          return state ? word(state[0], state[1]) : word("نامشخص", "Unknown")
+        } },
+        { title: word("آخرین بررسی", "Last checked"), render: panel => date(panel.checked_at) },
+        { title: word("تأخیر (ms)", "Latency (ms)"), render: panel => panel.latency_ms == null ? "—" : num(panel.latency_ms) },
+      ]} /> : <p>{bot.panels ? word("پنل اتصالی ثبت نشده است.", "No connection panel configured.") : word("اطلاعات پنل در دسترس نیست.", "Panel status unavailable.")}</p>}
+    </Section>)}
+  </Dialog>
 }

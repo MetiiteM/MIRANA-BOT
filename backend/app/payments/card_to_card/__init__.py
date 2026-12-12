@@ -116,7 +116,7 @@ class CardToCard:
                 request.user_id,
                 request.amount,
                 request.order_id,
-            ):
+            ) or existing.resume_order_id != request.resume_order_id:
                 raise IdempotencyConflict("The payment key belongs to another checkout.")
             return existing
         settings = SettingsStore()
@@ -141,6 +141,7 @@ class CardToCard:
             status="pending",
             user_id=request.user_id,
             order_id=request.order_id,
+            resume_order_id=request.resume_order_id,
             kind="order" if request.order_id is not None else "wallet_topup",
             bank_card_id=card.id,
             amount=request.amount,

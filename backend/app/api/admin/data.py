@@ -10,7 +10,7 @@ from app.core.errors import InvalidOperation, NotFound
 from app.core.money import MAX_RIAL
 from app.models import AuditLog, BankCard, Job, Order, Payment, Receipt, Service, User, WalletEntry
 from app.schemas import admin as schema
-from app.services import admin_auth, admin_data, checkout, subscriptions
+from app.services import admin_auth, admin_data, checkout, order_timeline, subscriptions
 
 router = APIRouter(dependencies=[Depends(signed_in)])
 DashboardRead = Annotated[admin_auth.Current, Depends(require("dashboard.read"))]
@@ -100,6 +100,7 @@ async def orders(
     user_id: UserFilter = None,
     status: Status = None,
     kind: Annotated[str | None, Query(max_length=24)] = None,
+    search: Annotated[str | None, Query(max_length=80)] = None,
 ) -> schema.Page[schema.OrderOut]:
     query = select(Order)
     if user_id is not None:
@@ -108,12 +109,32 @@ async def orders(
         query = query.where(Order.status == status)
     if kind is not None:
         query = query.where(Order.kind == kind)
+    if search and (term := search.strip()):
+        name = Order.intent["config_name"].astext.icontains(term, autoescape=True)
+        identifier = term.removeprefix("#")
+        query = query.where(
+            or_(name, Order.id == int(identifier))
+            if identifier.isascii() and identifier.isdecimal() and int(identifier) <= MAX_RIAL
+            else name
+        )
     return await page(db, query, Order.id, schema.OrderOut, options)
 
 
 @router.get("/orders/{order_id}", tags=["admin orders"])
 async def order(order_id: PathId, db: DB, _: OrdersRead) -> schema.OrderOut:
     return schema.OrderOut.model_validate(await one(db, Order, order_id))
+
+
+@router.get("/orders/{order_id}/timeline", tags=["admin orders"])
+async def order_history(order_id: PathId, db: DB, ctx: OrdersRead) -> schema.OrderTimeline:
+    order = await one(db, Order, order_id)
+    return await order_timeline.trace(
+        db,
+        order,
+        can_read_payments="payments.read" in ctx.permissions,
+        can_read_services="services.read" in ctx.permissions,
+        can_read_jobs="jobs.read" in ctx.permissions,
+    )
 
 
 @router.get("/services", tags=["admin services"])
