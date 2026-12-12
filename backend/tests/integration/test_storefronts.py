@@ -28,7 +28,18 @@ from app.core.security import SecretBox
 from app.core.storefront import StorefrontScope
 from app.core.storefront_runtime import Storefronts
 from app.jobs import queue
-from app.models import Admin, AdminSession, BotText, Job, Plan, PlanLocation, Role, Ticket, User
+from app.models import (
+    Admin,
+    AdminSession,
+    BotText,
+    Job,
+    Panel,
+    Plan,
+    PlanLocation,
+    Role,
+    Ticket,
+    User,
+)
 from app.payments.base import Checkout, ReceiptImage
 from app.payments.card_to_card import CardToCard
 from app.services import (
@@ -421,20 +432,39 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
             assert extra_api.webhook == origin + target and main_api.webhook == ""
             scope = await app.state.storefronts.resolve(bot_id)
             async with scope.sessions.begin() as db:
+                now = await queue.database_now(db)
                 await queue.enqueue(
                     db,
                     "fixture.health",
                     {},
                     dedupe_key="fixture.health",
-                    run_at=await queue.database_now(db) - timedelta(seconds=120),
+                    run_at=now - timedelta(hours=1),
+                )
+                db.add(
+                    Panel(
+                        name="Scoped panel",
+                        type="xui",
+                        base_url="https://panel.example.invalid",
+                        auth_mode="cookie",
+                        credentials_enc="fixture",
+                        health_state="healthy",
+                        health_at=now,
+                        health_latency_ms=22,
+                    )
                 )
             response = await client.get("/api/admin/storefronts/health")
             assert response.status_code == 200
             primary, additional = response.json()
             assert primary["transport"] == "missing"
             assert additional["bot_id"] == bot_id and additional["transport"] == "healthy"
-            assert additional["queue"]["due"] > primary["queue"]["due"]
-            assert additional["queue"]["oldest_due_seconds"] >= 120
+            assert additional["queue"]["due"] >= 1
+            assert additional["queue"]["oldest_due_seconds"] >= 3600
+            assert (primary["queue"]["oldest_due_seconds"] or 0) < 3600
+            assert not primary["panels"]
+            assert [
+                (panel["name"], panel["state"], panel["latency_ms"])
+                for panel in additional["panels"]
+            ] == [("Scoped panel", "healthy", 22)]
             assert extra_token not in response.text and origin not in response.text
             assert scope.settings.telegram_webhook_secret is not None
             secret = hook(scope.settings.telegram_webhook_secret.get_secret_value())
