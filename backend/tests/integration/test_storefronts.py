@@ -247,6 +247,17 @@ class MockBotAPI(StubTelegram):
         return await super().make_request(bot, method, timeout)
 
 
+class BotAPIRouter(StubTelegram):
+    def __init__(self, bots: dict[int, MockBotAPI]) -> None:
+        super().__init__()
+        self.bots = bots
+
+    async def make_request(
+        self, bot: Bot, method: TelegramMethod[Any], timeout: int | None = None
+    ) -> Any:
+        return await self.bots[bot.id].make_request(bot, method, timeout)
+
+
 async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
     sessions: Sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -267,7 +278,9 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
         storefront_bots, "build_bot", lambda cfg, db: build_bot(cfg, db, session=extra_api)
     )
     monkeypatch.setattr(
-        storefront_api, "make_session", lambda cfg: extra_api if cfg.storefront else main_api
+        storefront_api,
+        "make_session",
+        lambda _: BotAPIRouter({123456: main_api, bot_id: extra_api}),
     )
 
     async with sessions.begin() as db:
