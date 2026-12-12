@@ -255,7 +255,9 @@ async def test_owner_can_switch_and_only_enabled_bot_delivers_its_webhook(
     monkeypatch.setattr(
         storefront_bots, "build_bot", lambda cfg, db: build_bot(cfg, db, session=extra_api)
     )
-    monkeypatch.setattr(storefront_api, "make_session", lambda _: extra_api)
+    monkeypatch.setattr(
+        storefront_api, "make_session", lambda cfg: extra_api if cfg.storefront else main_api
+    )
 
     async with sessions.begin() as db:
         await seed(db)
