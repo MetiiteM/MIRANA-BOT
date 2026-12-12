@@ -1,0 +1,61 @@
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+
+from app.bot.commerce import CommerceView
+from app.core.config_name import CUSTOMER_LIMIT, customer_name
+from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
+
+
+class ConfigNameInput(StatesGroup):
+    waiting = State()
+
+
+def _back(command: str) -> str:
+    prefix, _, rest = command.partition(":")
+    return f"p:{rest.partition(':')[0]}:0" if prefix == "n" else "h"
+
+
+async def _prompt(
+    view: CommerceView, command: str, message_id: int, *, invalid: bool = False
+) -> None:
+    await view.send(
+        "config_name_invalid" if invalid else "config_name_prompt",
+        {"limit": CUSTOMER_LIMIT},
+        [await view.action("back", _back(command))],
+        edit_message_id=message_id,
+    )
+
+
+async def ask(view: CommerceView, command: str, state: FSMContext) -> None:
+    await state.set_data(
+        {"config_name_command": command, "config_name_message": view.message.message_id}
+    )
+    await state.set_state(ConfigNameInput.waiting)
+    await _prompt(view, command, view.message.message_id)
+
+
+async def submit(view: CommerceView, state: FSMContext) -> None:
+    draft = await state.get_data()
+    command, message_id = draft.get("config_name_command"), draft.get("config_name_message")
+    if not isinstance(command, str) or type(message_id) is not int:
+        await state.clear()
+        await view.send("unavailable", rows=[await view.action("back", "h")])
+        return
+    try:
+        name = customer_name(view.message.text or "")
+    except InvalidOperation:
+        await _prompt(view, command, message_id, invalid=True)
+        return
+    try:
+        await view.mutate(command, requested_name=name, edit_message_id=message_id)
+    except TrialCooldown:
+        await view.send(
+            "trial_cooldown", rows=[await view.action("back", "h")], edit_message_id=message_id
+        )
+    except (CommerceError, IdempotencyConflict, InvalidOperation, ValueError):
+        await view.send(
+            "unavailable",
+            rows=[await view.action("back", _back(command))],
+            edit_message_id=message_id,
+        )
+    await state.clear()

@@ -89,6 +89,7 @@ class CreateClient:
     device_limit: int | None = None
     enabled: bool = True
     flow: str = ""
+    config_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

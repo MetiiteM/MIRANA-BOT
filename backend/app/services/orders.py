@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.config import Settings
+from app.core.config_name import full_name
 from app.core.db import lock_key
 from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
 from app.core.money import require_amount
@@ -42,6 +43,7 @@ class Intent(BaseModel):
     target_expiry: datetime | None = None
     target_traffic: int | None = None
     staging_only: bool = False
+    config_name: str | None = None
 
 
 def intent_for(order: Order) -> Intent:
@@ -206,9 +208,19 @@ async def _quote(
     key: str,
     kind: OrderKind,
     service_id: int | None = None,
+    *,
+    requested_name: str | None = None,
 ) -> Order:
     now = await queue.database_now(session)
-    minutes = await SettingsStore().get(session, defaults.PAYMENT_WINDOW)
+    store = SettingsStore()
+    minutes = await store.get(session, defaults.PAYMENT_WINDOW)
+    config_name = None
+    if requested_name is not None:
+        config_name = full_name(
+            await store.get(session, defaults.CONFIG_PREFIX),
+            requested_name,
+            await store.get(session, defaults.CONFIG_SUFFIX),
+        )
     order = Order(
         user_id=user_id,
         plan_id=offer.plan_id,
@@ -219,7 +231,7 @@ async def _quote(
         is_trial=offer.is_trial,
         expires_at=now + timedelta(minutes=minutes),
         idempotency_key=key,
-        intent=Intent(offer=offer).model_dump(mode="json"),
+        intent=Intent(offer=offer, config_name=config_name).model_dump(mode="json"),
     )
     session.add(order)
     await session.flush()
@@ -228,7 +240,13 @@ async def _quote(
 
 
 async def quote_new(
-    session: AsyncSession, telegram_id: int, plan_id: int, location_id: int, key: str
+    session: AsyncSession,
+    telegram_id: int,
+    plan_id: int,
+    location_id: int,
+    key: str,
+    *,
+    requested_name: str | None = None,
 ) -> Order:
     user = await catalog.user_for(session, telegram_id)
     existing = await _existing_order(session, key, user.id)
@@ -247,7 +265,9 @@ async def quote_new(
     )
     if not available:
         raise CommerceError("The selected offer is no longer available.")
-    order = await _quote(session, user.id, available[0], key, OrderKind.NEW)
+    order = await _quote(
+        session, user.id, available[0], key, OrderKind.NEW, requested_name=requested_name
+    )
     welcome = await SettingsStore().get(session, defaults.WELCOME_DISCOUNT)
     if welcome:
         try:
@@ -361,6 +381,7 @@ async def _confirm(
             location_id=offer.location_id,
             remote_ref=f"pending:{order.id}",
             plan_snapshot=offer.model_dump(mode="json"),
+            config_name=snapshot.config_name,
             expires_at=expiry,
             traffic_total=traffic,
         )
@@ -382,11 +403,12 @@ async def _confirm(
                 raise CommerceError("This service has no finite traffic limit to extend.")
             else:
                 traffic = None
-    order.intent = Intent(
-        offer=offer,
-        target_expiry=expiry,
-        target_traffic=traffic,
-        staging_only=staging_only,
+    order.intent = snapshot.model_copy(
+        update={
+            "target_expiry": expiry,
+            "target_traffic": traffic,
+            "staging_only": staging_only,
+        }
     ).model_dump(mode="json")
     await transition(session, order, "paid", actor)
     await queue.enqueue(
@@ -424,7 +446,12 @@ async def gift_adjustment(
 
 
 async def claim_trial(
-    session: AsyncSession, telegram_id: int, key: str, *, development: bool
+    session: AsyncSession,
+    telegram_id: int,
+    key: str,
+    *,
+    development: bool,
+    requested_name: str | None = None,
 ) -> Order:
     user = await catalog.user_for(session, telegram_id)
     existing = await _existing_order(session, key, user.id)
@@ -465,6 +492,6 @@ async def claim_trial(
     panel = await session.get(Panel, offer.panel_id)
     if panel is None or development and not panel.is_staging:
         raise CommerceError("Development trials require a staging panel.")
-    order = await _quote(session, user.id, offer, key, OrderKind.NEW)
+    order = await _quote(session, user.id, offer, key, OrderKind.NEW, requested_name=requested_name)
     await _confirm(session, order, now, audit.Actor("user", user.id), staging_only=development)
     return order

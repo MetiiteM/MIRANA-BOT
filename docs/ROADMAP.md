@@ -75,6 +75,9 @@ How to use:
 - Provisioning job: creates the client through the panel driver, stores `services` row, sends link + QR + connection guide; retries on failure; admin alert after max attempts; never loses a paid order.
 - My services: list, details (usage, expiry, link, QR), renew, add traffic, add days, regenerate link (if supported), delete (with confirmation).
 - Follow-up: link an externally purchased 3x-ui subscription by update link or UUID, with ownership and duplicate checks and read-only panel access.
+- Follow-up: collect the new config name before ordering. Apply a bot-specific
+  prefix and suffix, preserve the final label on retry, and show it in the
+  delivered config and service details.
 - Test/trial account with abuse protection (per user, cooldown, configurable plan).
 - Usage sync job (panel -> DB cache), expiry/traffic warning jobs with one-tap renew button.
 - Dev-only command to mark an order paid (disabled in production config) to test the flow before real payments exist.
@@ -94,6 +97,8 @@ How to use:
 - Secure receipt storage (type/size validation, re-encode, outside web root, sha256 stored).
 - Admin review inside Telegram (temporary): notification with receipt + approve/reject buttons, reasons, user notified. Approve -> ledger/order -> provisioning.
 - Wallet: balance view, top-up, pay-from-wallet, history; refunds to wallet (service layer).
+- Follow-up: show the ledger balance, post-payment balance or shortfall before
+  wallet confirmation. Refresh the preview when the order amount changes.
 **Acceptance:** full real-money-like flow with manual approval; unique amounts never collide; expired payments handled; approve is idempotent (double click safe); ledger consistent; receipts never publicly accessible.
 **Prompt**
 > [Common header] PHASE 5. Implement the payment provider abstraction, card-to-card provider with unique amounts and expiry, receipt submission and secure storage, temporary admin approval inside Telegram, and the wallet. No OCR yet. Heavy tests on amount uniqueness, expiry, double-approve and ledger consistency.

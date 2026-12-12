@@ -478,3 +478,18 @@ operator-assigned prices, destinations, or edited copy.
 - Give the main bot installation role controls backed by the same delegation
   checks and audit log as the web panel. Additional bots show effective
   permissions for their own scope.
+
+### Configuration names and wallet confirmation
+
+- Snapshot the final customer label at order creation and copy it to the
+  service. Use the label with the existing deterministic suffix for 3x-ui
+  client names. Keep UUIDs and subscription identifiers derived independently.
+- Bind wallet confirmation to the expected order amount and recheck the
+  ledger under the existing payment transaction at debit time.
+
+## Ideas
+
+- Let customers resume an open checkout after a wallet top-up or receipt review.
+- Combine order, payment, and provisioning events into one searchable support timeline.
+- Show webhook status, worker queue age, and panel checks for each bot in one view.
+- Run checkout and migration smoke tests in CI before publishing a release tag.

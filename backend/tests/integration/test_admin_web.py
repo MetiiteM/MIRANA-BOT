@@ -266,6 +266,9 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
     assert "پلن تست مرورگر" not in catalog.inline_keyboard[0][0].text
     for update_id in (3, 4):
         await feed(runtime, callback_payload(update_id, first_callback(stub.screens[-1])))
+    name = command_payload(30, "Browser config")
+    del name["message"]["entities"]
+    await feed(runtime, name)
     assert "40,000 تومان" in stub.screens[-1].text
     assert "10,000 تومان" in stub.screens[-1].text
     await feed(runtime, callback_payload(5, callback_for(stub.screens[-1], "پرداخت از کیف پول")))

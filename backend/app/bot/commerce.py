@@ -74,8 +74,12 @@ class CommerceView:
         key: str,
         values: Mapping[str, str | int] | None = None,
         rows: list[list[InlineKeyboardButton]] | None = None,
+        *,
+        edit_message_id: int | None = None,
     ) -> None:
-        await self.views.send(self.message, self.ctx, key, values, rows)
+        await self.views.send(
+            self.message, self.ctx, key, values, rows, edit_message_id=edit_message_id
+        )
 
     async def page_rows(
         self, page: int, more: bool, command: Callable[[int], str]
@@ -227,8 +231,11 @@ class CommerceView:
         rows = await self.plan_rows(matches, page, currency, buttons, selected.key)
         await self.send(template, values, rows)
 
-    async def quote(self, order: Order, currency: defaults.Currency) -> None:
-        offer = orders.intent_for(order).offer
+    async def quote(
+        self, order: Order, currency: defaults.Currency, *, edit_message_id: int | None = None
+    ) -> None:
+        intent = orders.intent_for(order)
+        offer = intent.offer
         quota = await self.quota(offer.traffic_bytes)
         values: dict[str, str | int] = {
             "id": order.id,
@@ -267,6 +274,11 @@ class CommerceView:
         elif order.kind == orders.OrderKind.NEW and not order.is_trial:
             back = f"p:{compact_id(offer.plan_id)}:0"
         rows.append(await self.action("back", back))
+        if intent.config_name:
+            values["config_name"] = intent.config_name
+            body = await self.text(key, values)
+            key = "named_quote"
+            values = {"quote": body, "config_name": intent.config_name}
         if order.discount:
             await self.send(
                 "discounted_quote",
@@ -275,9 +287,10 @@ class CommerceView:
                     "discount": await self.price(order.discount, currency),
                 },
                 rows,
+                edit_message_id=edit_message_id,
             )
         else:
-            await self.send(key, values, rows)
+            await self.send(key, values, rows, edit_message_id=edit_message_id)
 
     async def discount_prompt(self, order_id: int, *, invalid: bool = False) -> None:
         rows = [await self.action("back", f"o:{compact_id(order_id)}")]
@@ -301,7 +314,8 @@ class CommerceView:
         rows = []
         for service in items[:_PAGE]:
             label = await self.text(
-                "service_name", {"id": service.id, "plan": await self.plan_name(service)}
+                "service_name",
+                {"id": service.id, "plan": service.config_name or await self.plan_name(service)},
             )
             rows.append([self.button(label, f"s:{compact_id(service.id)}:{page}")])
         rows.extend(await self.page_rows(page, len(items) > _PAGE, lambda index: f"v:{index}"))
@@ -446,20 +460,27 @@ class CommerceView:
             if service.plan_snapshot.get("starts_on_first_use")
             else "unlimited"
         )
-        await self.send(
-            "service_summary",
-            {
-                "id": service.id,
-                "plan": await self.plan_name(service),
-                "location": str(service.plan_snapshot.get("location") or "—"),
-                "status": await self.text(f"service_status_{status}"),
-                "expires": jalali_date(expiry) if expiry else await self.text(expiry_label),
-                "used": await self.quota(service.traffic_used_cached),
-                "total": await self.quota(service.traffic_total),
-                "remaining": await self.quota(remaining),
-            },
-            rows,
-        )
+        values: dict[str, str | int] = {
+            "id": service.id,
+            "plan": await self.plan_name(service),
+            "location": str(service.plan_snapshot.get("location") or "—"),
+            "status": await self.text(f"service_status_{status}"),
+            "expires": jalali_date(expiry) if expiry else await self.text(expiry_label),
+            "used": await self.quota(service.traffic_used_cached),
+            "total": await self.quota(service.traffic_total),
+            "remaining": await self.quota(remaining),
+        }
+        if service.config_name:
+            await self.send(
+                "named_service",
+                {
+                    "summary": await self.text("service_summary", values),
+                    "name": service.config_name,
+                },
+                rows,
+            )
+        else:
+            await self.send("service_summary", values, rows)
 
     async def close_qr(self) -> None:
         message = self.message
@@ -494,13 +515,20 @@ class CommerceView:
             ],
         )
 
-    async def mutate(self, value: str) -> None:
+    async def mutate(
+        self, value: str, *, requested_name: str | None = None, edit_message_id: int | None = None
+    ) -> None:
         command, *args = value.split(":")
         key = f"bot:{self.telegram_id}:{value}"
         async with self.views.sessions.begin() as session:
             if command == "n" and len(args) == 3:
                 order = await orders.quote_new(
-                    session, self.telegram_id, _id(args[0]), _id(args[1]), key
+                    session,
+                    self.telegram_id,
+                    _id(args[0]),
+                    _id(args[1]),
+                    key,
+                    requested_name=requested_name,
                 )
             elif command in _KINDS and len(args) == 2:
                 order = await orders.quote_adjustment(
@@ -508,12 +536,16 @@ class CommerceView:
                 )
             elif command == "t" and len(args) == 1:
                 order = await orders.claim_trial(
-                    session, self.telegram_id, key, development=self.views.development
+                    session,
+                    self.telegram_id,
+                    key,
+                    development=self.views.development,
+                    requested_name=requested_name,
                 )
             else:
                 raise CommerceError("Invalid order action.")
             currency = await SettingsStore().get(session, defaults.CURRENCY_DISPLAY)
-        await self.quote(order, currency)
+        await self.quote(order, currency, edit_message_id=edit_message_id)
 
     async def callback(self, value: str) -> None:
         command, *args = value.split(":")

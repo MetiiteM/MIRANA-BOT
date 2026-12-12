@@ -11,6 +11,7 @@ from uuid import UUID
 import httpx
 from pydantic import JsonValue
 
+from app.core.config_name import panel_label, valid_panel_label
 from app.panels.base import (
     Capability,
     ClientPatch,
@@ -125,9 +126,10 @@ class XuiDriver:
         )
         sub_id = hmac.digest(key, f"sub:{service}".encode(), "sha256")[:16].hex()
         label = hmac.digest(key, f"email:{service}".encode(), "sha256")[:12].hex()
-        return ClientRef(
-            str(_inbound_id(request.inbound_id)), str(credential), f"mirana-{label}", sub_id
+        email = (
+            panel_label(request.config_name, label) if request.config_name else f"mirana-{label}"
         )
+        return ClientRef(str(_inbound_id(request.inbound_id)), str(credential), email, sub_id)
 
     async def _inbound(self, ref: ClientRef) -> dict[str, JsonValue]:
         _validate_ref(ref)
@@ -173,7 +175,7 @@ class XuiDriver:
                 "limitIp": _limit(request.device_limit, 2**31 - 1),
                 "reset": 0,
                 "tgId": 0,
-                "comment": "",
+                "comment": request.config_name or "",
                 "security": "auto" if protocol == "vmess" else "",
             }
             if request.flow:
@@ -577,7 +579,10 @@ def _validate_ref(ref: ClientRef) -> None:
     _inbound_id(ref.inbound_id)
     if (
         not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", ref.client_id)
-        or not re.fullmatch(r"[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,127}", ref.email)
+        or not (
+            re.fullmatch(r"[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,127}", ref.email)
+            or valid_panel_label(ref.email)
+        )
         or not re.fullmatch(r"[A-Za-z0-9_-]{0,128}", ref.subscription_id)
     ):
         raise PanelConfigurationError("Invalid 3x-ui client reference.")

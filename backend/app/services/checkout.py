@@ -7,7 +7,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
-from app.core.errors import PaymentError, ReceiptError
+from app.core.errors import PaymentError, ReceiptError, WalletQuoteChanged
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import BankCard, Order, Payment, Receipt, WalletEntry
@@ -187,7 +187,9 @@ async def instructions(
     )
 
 
-async def pay_wallet(session: AsyncSession, telegram_id: int, order_id: int) -> Order:
+async def pay_wallet(
+    session: AsyncSession, telegram_id: int, order_id: int, *, expected_amount: int | None = None
+) -> Order:
     user = await catalog.user_for(session, telegram_id)
     order = await _lock_order(session, order_id, user.id)
     key = f"wallet-order:{order.id}"
@@ -197,6 +199,8 @@ async def pay_wallet(session: AsyncSession, telegram_id: int, order_id: int) -> 
     if order.final_amount == 0 and order.status in {*orders.ACTIVE_ADJUSTMENT, "completed"}:
         return order
     _check_window(order, now)
+    if expected_amount is not None and expected_amount != order.final_amount:
+        raise WalletQuoteChanged("The order amount changed. Review it before confirming.")
     if await _open_payment(session, order.id, now) is not None:
         raise PaymentError("A card payment is still active or being reviewed.")
     actor = audit.Actor("user", user.id)

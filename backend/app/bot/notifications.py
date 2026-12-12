@@ -111,6 +111,15 @@ class TelegramDelivery:
             return
         url = None
         if kind == "ready":
+            if service.config_name:
+                name = await render_text(
+                    session,
+                    "config_name_display",
+                    language,
+                    {"name": service.config_name},
+                    html=False,
+                )
+                message = f"{name}\n{message}"
             mode = await subscriptions.link_delivery(session, service)
             url = await subscriptions.connection_link(service, self.cipher, mode)
             if mode == "config" and url is None:

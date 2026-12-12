@@ -1,6 +1,15 @@
-from base64 import b64encode
+import json
+from base64 import b64decode, b64encode
 
-from app.panels.xui.share_links import config_from_subscription
+from app.panels.xui.share_links import config_from_subscription, with_display_name
+
+
+def test_vmess_name_does_not_change_connection_fields() -> None:
+    fields = {"id": "fixture", "ps": "Original", "add": "example.invalid", "port": "443"}
+    link = "vmess://" + b64encode(json.dumps(fields).encode()).decode()
+    renamed = with_display_name(link, "ربات-نام")
+    data = json.loads(b64decode(renamed.removeprefix("vmess://")))
+    assert data == {**fields, "ps": "ربات-نام"}
 
 
 def test_only_the_users_raw_or_encoded_config_is_delivered() -> None:

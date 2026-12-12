@@ -87,6 +87,9 @@ async def test_bot_discount_is_applied_before_checkout_and_welcome_is_automatic(
     await feed(runtime, callback_payload(2, callback_for(telegram.screens[-1], "🛒 خرید اشتراک")))
     await feed(runtime, callback_payload(3, first_callback(telegram.screens[-1])))
     await feed(runtime, callback_payload(4, first_callback(telegram.screens[-1])))
+    name = command_payload(10, "Promo config")
+    del name["message"]["entities"]
+    await feed(runtime, name)
     assert "تخفیف" in telegram.screens[-1].text
     await feed(
         runtime, callback_payload(5, callback_for(telegram.screens[-1], "وارد کردن کد تخفیف"))

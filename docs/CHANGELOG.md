@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Ask for a configuration name on new Telegram orders and trials. Add
+  per-bot prefix and suffix settings, and show the saved name on delivery.
+- Show the wallet balance, expected remainder, or shortfall before checkout.
+
 ## 0.5.16
 
 - Shortened the private Telegram management menu and added an independent

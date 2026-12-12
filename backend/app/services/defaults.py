@@ -13,6 +13,8 @@ from pydantic import (
 )
 
 from app.core.config import LinkDelivery
+from app.core.config_name import affix
+from app.core.errors import InvalidOperation
 from app.payments.verification.rules import RiskPolicy
 from app.services.operations_texts import TEXTS as OPERATIONS_TEXTS
 from app.services.payment_texts import PAYMENT_TEXTS
@@ -86,6 +88,21 @@ PLAN_BUTTON_STYLE = Definition[PlanButtonStyle](
 )
 LINK_DELIVERY = Definition[LinkDelivery](
     "link_delivery", "string", "subscription", TypeAdapter(LinkDelivery)
+)
+
+
+def _config_affix(value: str) -> str:
+    try:
+        return affix(value)
+    except InvalidOperation as error:
+        raise ValueError(str(error)) from None
+
+
+CONFIG_PREFIX = Definition(
+    "config_name_prefix", "string", "", TypeAdapter(Annotated[str, AfterValidator(_config_affix)])
+)
+CONFIG_SUFFIX = Definition(
+    "config_name_suffix", "string", "", TypeAdapter(Annotated[str, AfterValidator(_config_affix)])
 )
 
 
@@ -204,6 +221,8 @@ SETTINGS = (
     CURRENCY_DISPLAY,
     PLAN_BUTTON_STYLE,
     LINK_DELIVERY,
+    CONFIG_PREFIX,
+    CONFIG_SUFFIX,
     PLAN_FAMILIES,
     FORCE_JOIN,
     BOT_FEATURE_FLAGS,
@@ -224,6 +243,24 @@ TEXTS = {
     **PAYMENT_TEXTS,
     **RECEIPT_TEXTS,
     **TELEGRAM_ADMIN_TEXTS,
+    "config_name_prompt": {
+        "fa": "نام کانفیگ\n\nچه اسمی روی کانفیگ بگذاریم؟ نام را در همین چت بفرستید.",
+        "en": "Configuration name\n\nWhat would you like to call this config? Send its name here.",
+    },
+    "config_name_invalid": {
+        "fa": "نام کانفیگ\n\nتا {{ limit }} نویسه. حرف، عدد، فاصله، نقطه، خط تیره و زیرخط مجازند.",
+        "en": "Configuration name\n\nUse up to {{ limit }} characters. "
+        "Letters, digits, spaces, dots, hyphens and underscores are allowed.",
+    },
+    "named_quote": {
+        "fa": "{{ quote }}\n\nنام کانفیگ: {{ config_name }}",
+        "en": "{{ quote }}\n\nConfig name: {{ config_name }}",
+    },
+    "config_name_display": {"fa": "نام کانفیگ: {{ name }}", "en": "Config name: {{ name }}"},
+    "named_service": {
+        "fa": "{{ summary }}\n\nنام کانفیگ: {{ name }}",
+        "en": "{{ summary }}\n\nConfig name: {{ name }}",
+    },
     "discount_enter": {"fa": "وارد کردن کد تخفیف", "en": "Enter discount code"},
     "discount_prompt": {
         "fa": "🏷 کد تخفیف\n\nکد را همین‌جا بفرستید تا مبلغ سفارش به‌روز شود.",

@@ -187,6 +187,12 @@ quotes. Trial availability depends on a configured, published trial plan and
 the member's cooldown. The worker syncs usage about every five minutes and
 queues expiry or traffic notifications with a signed renewal button.
 
+New purchases and trials ask for a configuration name in Telegram. The
+bot combines it with the selected storefront's optional prefix and suffix.
+The final label is saved with the order and service and is reused after a
+retry or renewal. Direct config links carry that label. The 3x-ui client
+label includes a deterministic unique suffix for panel-side matching.
+
 In My services, Add an existing subscription links a 3x-ui VLESS or VMess
 client by its subscription update link or UUID. The bot matches the input
 against clients in configured panels, honors a configured Telegram owner,
@@ -276,6 +282,11 @@ temporarily restrict new card transfers.
 **Admin review UI:** receipt image (served through authenticated endpoint), extracted fields side by side with expected values, risk flags with explanations, one-click approve/reject with reason templates, bulk actions, history per user, "mark user as trusted/suspicious".
 
 ## 11. Wallet & ledger
+
+Wallet checkout displays the ledger balance and the expected remaining
+balance before confirmation. A shortfall is shown with a top-up action.
+The confirmation is signed for the displayed order amount. Checkout
+rechecks the amount and the available funds inside the payment transaction.
 Append-only `wallet_ledger`; deposits, purchases, refunds, admin adjustments (authorized session + reason + audit), referral rewards. `balance_cached` verified nightly; mismatch raises an alert. All operations idempotent with unique `idempotency_key`.
 
 Phase 1 derives the balance from the ledger under a user row lock, then updates

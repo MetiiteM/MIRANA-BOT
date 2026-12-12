@@ -22,7 +22,13 @@ from app.bot.callbacks import CallbackSigner
 from app.bot.dispatcher import build_bot
 from app.bot.middleware import Throttle
 from app.bot.payment_delivery import PaymentDelivery
-from app.core.errors import AuthorizationError, InsufficientFunds, PaymentError, ReceiptError
+from app.core.errors import (
+    AuthorizationError,
+    InsufficientFunds,
+    PaymentError,
+    ReceiptError,
+    WalletQuoteChanged,
+)
 from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Admin, BankCard, Job, Order, Payment, Receipt, Service, User, WalletEntry
@@ -49,6 +55,7 @@ from tests.integration.test_bot_runtime import (
     command_payload,
     feed,
     settings,
+    text_payload,
 )
 from tests.integration.test_commerce import CHAT, Sessions, configure, first_callback
 
@@ -323,6 +330,9 @@ async def test_wallet_checkout_retries_without_partial_debit_and_topup_replays(
     async with sessions() as session:
         assert await ledger.balance(session, user_id) == 0
     assert await asyncio.gather(approve(), approve()) == ["approved", "approved"]
+    with pytest.raises(WalletQuoteChanged):
+        async with sessions.begin() as session:
+            await checkout.pay_wallet(session, CHAT, order_id, expected_amount=400_000)
 
     async def buy() -> str:
         async with sessions.begin() as session:
@@ -439,6 +449,17 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
 
     await feed(runtime, command_payload(next(ids)))
     buy = button("🛒 خرید اشتراک")
+    await click(buy)
+    await click(first_callback(stub.screens[-1]))
+    await click(first_callback(stub.screens[-1]))
+    await feed(runtime, text_payload(next(ids), "Wallet plan"))
+    wallet = button("پرداخت از کیف پول")
+    await click(wallet)
+    assert "موجودی فعلی: 0 تومان" in stub.screens[-1].text
+    assert "کسری موجودی: 50,000 تومان" in stub.screens[-1].text
+    markup = stub.screens[-1].reply_markup
+    assert markup and all(item.text != "تأیید" for row in markup.inline_keyboard for item in row)
+    await feed(runtime, command_payload(next(ids)))
     await click(button("💰 کیف پول"))
     await click(button("افزایش موجودی"))
     charge = first_callback(stub.screens[-1])
@@ -450,10 +471,9 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     assert "\nشمارهٔ کارت مقصد\n" in stub.screens[-1].text
     await send_receipt("red")
     photo = await review_receipt()
-    await click(buy)
-    await click(first_callback(stub.screens[-1]))
-    await click(first_callback(stub.screens[-1]))
-    await click(button("پرداخت از کیف پول"))
+    await click(wallet)
+    assert "موجودی فعلی: 50,000.1 تومان" in stub.screens[-1].text
+    assert "مانده پس از پرداخت: 0.1 تومان" in stub.screens[-1].text
     pay = button("تأیید")
     await click(pay)
     await click(pay)
@@ -461,6 +481,7 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     await click(buy)
     await click(first_callback(stub.screens[-1]))
     await click(first_callback(stub.screens[-1]))
+    await feed(runtime, text_payload(next(ids), "Card plan"))
     await click(button("کارت‌به‌کارت"))
     await send_receipt("orange")
     await review_receipt()

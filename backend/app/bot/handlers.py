@@ -9,6 +9,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, Message
 
+from app.bot import config_names
 from app.bot.commerce import CommerceView, _id
 from app.bot.connection_guide import show_guide
 from app.bot.marketing import DiscountInput, prompt_discount, show_referrals, submit_discount
@@ -146,6 +147,12 @@ def create_router() -> Router:
     ) -> None:
         await submit_discount(CommerceView(message, ctx, views), state)
 
+    @router.message(config_names.ConfigNameInput.waiting)
+    async def config_name(
+        message: Message, ctx: BotContext, views: BotViews, state: FSMContext
+    ) -> None:
+        await config_names.submit(CommerceView(message, ctx, views), state)
+
     @router.message(SubscriptionInput.waiting)
     async def subscription(
         message: Message, ctx: BotContext, views: BotViews, state: FSMContext
@@ -209,7 +216,10 @@ async def handle_callback(
     if target is None:
         await _unavailable(query, ctx, views)
         return
-    if await state.get_state() == SubscriptionInput.waiting.state:
+    if await state.get_state() in {
+        SubscriptionInput.waiting.state,
+        config_names.ConfigNameInput.waiting.state,
+    }:
         await state.clear()
     if target.kind == "s":
         await query.answer()
@@ -246,6 +256,8 @@ async def handle_callback(
                 await _unavailable(query, ctx, views)
         elif target.value == "i":
             await prompt_subscription(CommerceView(message, ctx, views), state)
+        elif target.value.startswith(("n:", "t:")):
+            await config_names.ask(CommerceView(message, ctx, views), target.value, state)
         elif target.value.startswith("k:"):
             view = CommerceView(message, ctx, views)
             try:

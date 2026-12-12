@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.config import LinkDelivery
+from app.core.config_name import FULL_LIMIT
 from app.core.db import Base
 from app.core.storefront import IDENTITY_SCHEMA
 from app.models.common import CreatedMixin, IdentityMixin
@@ -44,6 +45,7 @@ class Service(IdentityMixin, CreatedMixin, Base):
     client_ref_enc: Mapped[str | None] = mapped_column(Text)
     deletion_requested: Mapped[bool] = mapped_column(server_default=text("false"))
     status: Mapped[str] = mapped_column(String(24), server_default="provisioning")
+    config_name: Mapped[str | None] = mapped_column(String(FULL_LIMIT))
     source: Mapped[str] = mapped_column(String(16), server_default="bot")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     traffic_total: Mapped[int | None] = mapped_column(BigInteger)

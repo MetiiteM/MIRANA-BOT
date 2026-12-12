@@ -42,6 +42,10 @@ class PaymentError(AppError):
     """A checkout or payment transition could not be applied."""
 
 
+class WalletQuoteChanged(PaymentError):
+    """The order amount has changed since the wallet preview."""
+
+
 class ReceiptError(PaymentError):
     """The receipt upload is invalid or cannot be accepted."""
 

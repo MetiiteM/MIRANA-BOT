@@ -136,6 +136,12 @@ def command_payload(number: int, text: str = "/start") -> dict[str, Any]:
     }
 
 
+def text_payload(number: int, text: str) -> dict[str, Any]:
+    update = command_payload(number, text)
+    del update["message"]["entities"]
+    return update
+
+
 def callback_payload(number: int, data: str, *, photo: bool = False) -> dict[str, Any]:
     content = (
         {

@@ -116,6 +116,20 @@ TEXTS = {
     "ta_cfg_flags": {"fa": "قابلیت‌های فعال", "en": "Feature flags"},
     "ta_cfg_welcome": {"fa": "تخفیف اولین خرید", "en": "First-order discount"},
     "ta_cfg_families": {"fa": "دسته‌های پلن", "en": "Plan families"},
+    "ta_cfg_prefix": {"fa": "پیشوند نام کانفیگ", "en": "Config name prefix"},
+    "ta_cfg_suffix": {"fa": "پسوند نام کانفیگ", "en": "Config name suffix"},
+    "ta_cfg_hint_prefix": {
+        "fa": "به ابتدای نام انتخابی مشتری اضافه می‌شود. فقط روی خریدهای جدید اثر دارد.",
+        "en": "Added before the name the customer chooses. Applies to new orders.",
+    },
+    "ta_cfg_hint_suffix": {
+        "fa": "به انتهای نام انتخابی مشتری اضافه می‌شود. فقط روی خریدهای جدید اثر دارد.",
+        "en": "Added after the name the customer chooses. Applies to new orders.",
+    },
+    "ta_cfg_input_affix": {
+        "fa": "تا ۱۶ نویسه بفرستید. نمونه: Femify",
+        "en": "Send up to 16 characters. Example: Femify",
+    },
     "ta_cfg_campaigns": {"fa": "کمپین‌های عضویت", "en": "Membership campaigns"},
     "ta_cfg_refkind": {"fa": "نوع پاداش", "en": "Reward type"},
     "ta_cfg_refwallet": {"fa": "مبلغ پاداش", "en": "Reward amount"},

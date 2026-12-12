@@ -16,6 +16,7 @@ const settingsLabels: Record<string, string> = {
   default_language: "زبان پیش‌فرض", currency_display: "واحد نمایش مبلغ",
   plan_button_style: "نمایش دکمهٔ خرید پلن",
   link_delivery: "نوع لینک اتصال پیش‌فرض",
+  config_name_prefix: "پیشوند نام کانفیگ", config_name_suffix: "پسوند نام کانفیگ",
   plan_families: "دسته‌های اشتراک",
   payment_window_minutes: "مهلت پرداخت به دقیقه", bot_feature_flags: "قابلیت‌های فعال ربات",
   unique_amount_min_rials: "حداقل اختلاف مبلغ اختصاصی", unique_amount_max_rials: "حداکثر اختلاف مبلغ اختصاصی",
@@ -33,6 +34,7 @@ const englishSettings: Record<string, string> = {
   default_language: "Default customer language", currency_display: "Display currency",
   plan_button_style: "Plan button format",
   link_delivery: "Default connection link",
+  config_name_prefix: "Config name prefix", config_name_suffix: "Config name suffix",
   plan_families: "Subscription families",
   payment_window_minutes: "Payment window (minutes)", bot_feature_flags: "Bot feature flags",
   unique_amount_min_rials: "Minimum unique payment offset", unique_amount_max_rials: "Maximum unique payment offset",
@@ -126,7 +128,7 @@ const englishChoices: Record<string, string> = {
   true: "Enabled", false: "Disabled", null: "Not configured",
 }
 const groups = [
-  { title: "رفتار ربات", en: "Bot behavior", keys: ["maintenance_mode", "default_language", "currency_display", "plan_button_style", "link_delivery", "force_join_channels", "bot_feature_flags", "trial_plan_id", "trial_cooldown_hours"] },
+  { title: "رفتار ربات", en: "Bot behavior", keys: ["maintenance_mode", "default_language", "currency_display", "plan_button_style", "link_delivery", "config_name_prefix", "config_name_suffix", "force_join_channels", "bot_feature_flags", "trial_plan_id", "trial_cooldown_hours"] },
   { title: "پرداخت و رسید", en: "Payments and receipts", keys: ["payment_window_minutes", "wallet_topup_amounts_rial", "receipt_review_mode", "receipt_risk_policy", "unique_amount_min_rials", "unique_amount_max_rials", "receipt_retention_days"] },
   { title: "هشدار و گزارش", en: "Alerts and reports", keys: ["expiry_warning_days", "traffic_warning_percent", "bot_alert_chat_ids", topicSetting, "backup_retention_days"] },
 ]
@@ -156,6 +158,7 @@ export function Settings() {
   const query = useQuery({ queryKey: ["settings"], queryFn: () => read(api.GET(path("/settings"))) })
   const choices = setting && settingChoices[setting.key]
   const isList = setting?.type === "string_list" || setting?.type === "integer_list"
+  const isAffix = setting?.key === "config_name_prefix" || setting?.key === "config_name_suffix"
   return <>
     <PageHeader title={word("تنظیمات ربات", "Bot settings")} description={word("مقادیر عملیاتی ربات، بررسی رسید و محدودیت‌ها", "Bot behavior, receipt review and operational limits")} />
     <ErrorNote error={query.error} />{query.isPending && <Loading />}
@@ -203,6 +206,9 @@ export function Settings() {
         {setting.key === topicSetting ? <TopicFields routes={(setting.value ?? {}) as Routes} /> :
           setting.key === topupSetting ? <Field label={word("مبالغ به تومان", "Amounts in tomans")} hint={word("هر مبلغ را در یک خط بنویسید. مثلاً ۵۰٬۰۰۰ برای پنجاه هزار تومان.", "Enter one amount per line. For example, 50,000 for fifty thousand tomans.")}>
             <Textarea name="value" dir="ltr" defaultValue={Array.isArray(setting.value) ? setting.value.map(value => tomanInput(Number(value))).join("\n") : ""} required />
+          </Field> :
+          isAffix ? <Field label={word("مقدار", "Value")} hint={word("تا ۱۶ نویسه. خالی یعنی این بخش به نام کانفیگ اضافه نشود.", "Up to 16 characters. Leave empty to omit this part of the name.")}>
+            <Input name="value" maxLength={16} dir="auto" defaultValue={String(setting.value ?? "")} />
           </Field> :
           typeof setting.value === "boolean" ? <Check name="value" defaultChecked={setting.value}>{word("فعال", "Enabled")}</Check> :
           choices ? <Field label={word("مقدار", "Value")}><Select name="value" defaultValue={String(setting.value)}>

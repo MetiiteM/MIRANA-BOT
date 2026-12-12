@@ -2,7 +2,7 @@ import asyncio
 import base64
 import binascii
 import json
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -68,3 +68,17 @@ async def fetch_config(url: str, client_id: str) -> str | None:
     except (httpx.HTTPError, TimeoutError, ValueError):
         return None
     return config_from_subscription(bytes(payload), client_id)
+
+
+def with_display_name(link: str, name: str) -> str:
+    if link.startswith("vmess://"):
+        try:
+            config = json.loads(_decode(link.removeprefix("vmess://")))
+        except (ValueError, binascii.Error):
+            return link
+        if not isinstance(config, dict):
+            return link
+        config["ps"] = name
+        encoded = json.dumps(config, ensure_ascii=False, separators=(",", ":")).encode()
+        return "vmess://" + base64.b64encode(encoded).decode()
+    return f"{link.partition('#')[0]}#{quote(name, safe='')}"

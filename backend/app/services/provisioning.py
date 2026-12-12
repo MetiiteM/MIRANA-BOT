@@ -86,6 +86,7 @@ class Provisioning:
                         intent.target_expiry,
                         intent.target_traffic,
                         offer.device_limit,
+                        config_name=service.config_name,
                     )
                 )
                 subscriptions.assign_client(

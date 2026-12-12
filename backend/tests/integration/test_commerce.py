@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 import pytest
 from aiogram.methods import DeleteMessage, EditMessageText, SendMessage, SendPhoto
@@ -44,6 +45,7 @@ from tests.integration.test_bot_runtime import (
     command_payload,
     feed,
     init_bot,
+    text_payload,
 )
 from tests.panel_fake import BASE_URL, FakeXui
 
@@ -133,6 +135,8 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
         plan = await session.get_one(Plan, plan_id)
         plan.name = "50 گیگ 30 روز"
         plan.traffic_bytes = 50 * 1024**3
+        await SettingsStore().set(session, defaults.CONFIG_PREFIX, "Femify", actor=audit.SYSTEM)
+        await SettingsStore().set(session, defaults.CONFIG_SUFFIX, "VIP", actor=audit.SYSTEM)
     await feed(runtime, command_payload(1))
     home = stub.screens[-1]
     await feed(runtime, callback_payload(2, callback_for(home, "🛒 خرید اشتراک")))
@@ -157,7 +161,15 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     location = first_callback(stub.screens[-1])
     await feed(runtime, callback_payload(4, location))
     await feed(runtime, callback_payload(5, location))
-    assert stub.screens[-1].text == stub.screens[-2].text
+    assert "نام کانفیگ" in stub.screens[-1].text
+    async with sessions() as session:
+        assert not await session.scalar(select(func.count()).select_from(Order))
+    await feed(runtime, text_payload(25, "bad#name"))
+    assert "نویسه" in stub.screens[-1].text
+    await feed(runtime, text_payload(26, "خانه ۲"))
+    await feed(runtime, text_payload(26, "خانه ۲"))
+    config_name = "Femify-خانه ۲-VIP"
+    assert config_name in stub.screens[-1].text
     assert "در انتظار پرداخت" in stub.screens[-1].text
     quote_back = callback_for(stub.screens[-1], "بازگشت")
     await feed(runtime, callback_payload(10, quote_back))
@@ -166,6 +178,7 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     assert len(stub.sends) == 1
     async with sessions.begin() as session:
         (order,) = list(await session.scalars(select(Order)))
+        await SettingsStore().set(session, defaults.CONFIG_SUFFIX, "NEW", actor=audit.SYSTEM)
         assert await orders.mark_dev_paid(session, order.id, config) == "paid"
         service_id = order.service_id
         assert service_id is not None
@@ -176,6 +189,8 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
         assert service is not None and service.status == "active"
         assert service.sub_url_token is not None and "example.invalid" not in service.sub_url_token
         assert service.client_ref_enc is not None
+        assert service.config_name == config_name
+        assert subscriptions.client_ref(service, cipher).email.startswith("Femify-خانه-۲-VIP-")
         assert (await session.scalars(select(ServiceEvent.kind))).all() == ["new"]
     delivery = TelegramDelivery(runtime.bot, config, cipher)
     await harness.job(subscriptions.NOTIFY, delivery.send)
@@ -183,11 +198,13 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     assert isinstance(photo, SendPhoto) and isinstance(photo.photo, BufferedInputFile)
     assert photo.photo.data.startswith(b"\x89PNG\r\n\x1a\n")
     assert photo.caption and "https://subscription.example.invalid/" in photo.caption
+    assert config_name in photo.caption
     assert "اسکن" in photo.caption
     await feed(runtime, callback_payload(6, callback_for(home, "📦 سرویس‌های من")))
     await feed(runtime, callback_payload(7, first_callback(stub.screens[-1])))
     detail = stub.screens[-1]
     assert "حجم باقی‌مانده" in detail.text and "فعال" in detail.text
+    assert config_name in detail.text
     keyboard = detail.reply_markup
     assert isinstance(keyboard, InlineKeyboardMarkup)
     copy, qr = keyboard.inline_keyboard[0]
@@ -206,11 +223,12 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     assert isinstance(stub.requests[-1], DeleteMessage)
     assert len(stub.sends) == 1
 
-    direct_link = "vless://fixture@example.invalid:443?security=tls#Example"
+    bare_link = "vless://fixture@example.invalid:443?security=tls"
+    direct_link = f"{bare_link}#{quote(config_name, safe='')}"
 
     async def config_from_panel(url: str, client_id: str) -> str:
         assert url.startswith("https://subscription.example.invalid/") and client_id
-        return direct_link
+        return f"{bare_link}#Example"
 
     monkeypatch.setattr(subscriptions, "fetch_config", config_from_panel)
     async with sessions.begin() as session:
@@ -334,6 +352,7 @@ async def test_femify_drafts_publish_to_their_own_family(sessions: Sessions) -> 
     assert products.text == stub.screens[-1].text
     await feed(runtime, callback_payload(8, first_callback(products)))
     await feed(runtime, callback_payload(9, first_callback(stub.screens[-1])))
+    await feed(runtime, text_payload(10, "Softie config"))
     assert "50,000 تومان" in stub.screens[-1].text
     async with sessions() as session:
         (order,) = (await session.scalars(select(Order))).all()

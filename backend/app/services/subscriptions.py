@@ -14,7 +14,7 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.models import Plan, Service, ServiceEvent
 from app.panels.base import ClientRef
-from app.panels.xui.share_links import fetch_config
+from app.panels.xui.share_links import fetch_config, with_display_name
 from app.services import audit, catalog, defaults, orders
 from app.services.settings import SettingsStore
 
@@ -76,7 +76,10 @@ async def connection_link(service: Service, cipher: SecretBox, mode: LinkDeliver
         identity = client_ref(service, cipher)
     except (CommerceError, SecretDecryptionError, TypeError, ValueError):
         return None
-    return await fetch_config(url, identity.client_id)
+    config = await fetch_config(url, identity.client_id)
+    return (
+        with_display_name(config, service.config_name) if config and service.config_name else config
+    )
 
 
 async def set_link_delivery(

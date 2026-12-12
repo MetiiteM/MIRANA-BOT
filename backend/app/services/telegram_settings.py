@@ -10,6 +10,7 @@ from pydantic import JsonValue, ValidationError
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config_name import affix
 from app.core.db import lock_key
 from app.core.errors import InvalidOperation
 from app.core.money import parse_toman
@@ -29,6 +30,7 @@ type Input = Literal[
     "choices",
     "flags",
     "code",
+    "affix",
     "families",
     "campaigns",
 ]
@@ -70,6 +72,8 @@ FIELDS: dict[str, Field] = {
         "plan_button_style", "ta_plan_button_style", choices=("name", "details", "both")
     ),
     "link": Field("link_delivery", "ta_link_delivery", choices=("subscription", "config")),
+    "prefix": Field(defaults.CONFIG_PREFIX.key, "ta_cfg_prefix", "affix"),
+    "suffix": Field(defaults.CONFIG_SUFFIX.key, "ta_cfg_suffix", "affix"),
     "window": Field(
         "payment_window_minutes", "ta_payment_window", "number", (15, 30, 45, 60), (1, 2**31 - 1)
     ),
@@ -124,7 +128,7 @@ FIELDS: dict[str, Field] = {
 }
 
 GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "shop": ("ta_cfg_shop", ("lang", "unit", "button", "link", "families")),
+    "shop": ("ta_cfg_shop", ("lang", "unit", "button", "link", "families", "prefix", "suffix")),
     "pay": ("ta_cfg_pay", ("topup", "window", "review", "receipts", "tailmin", "tailmax")),
     "access": ("ta_cfg_access", ("join", "trial", "cool")),
     "alerts": ("ta_cfg_notices", ("expiry", "usage", "alerts")),
@@ -159,6 +163,7 @@ EMPTY: dict[Input, JsonValue] = {
     "families": [],
     "campaigns": [],
     "code": "",
+    "affix": "",
     "plan": None,
 }
 TOPICS: dict[str, defaults.TopicKind] = {
@@ -175,6 +180,8 @@ def parse(field: Field, raw: str) -> JsonValue:
     if len(raw) > 4000:
         raise InvalidOperation("The value is too long.")
     value = raw.strip()
+    if field.kind == "affix":
+        return affix(value)
     if field.kind == "money" and field.bounds is not None:
         money = parse_toman(value)
         if field.bounds[0] <= money <= field.bounds[1]:

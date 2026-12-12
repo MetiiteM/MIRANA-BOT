@@ -7,12 +7,18 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardButton, Message
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.bot.payment_delivery import send_review
 from app.bot.service_media import compact_id, jalali_date, jalali_time
 from app.bot.views import BotContext, BotViews, ButtonStyle
-from app.core.errors import AppError, InsufficientFunds, PaymentError, ReceiptError
+from app.core.errors import (
+    AppError,
+    InsufficientFunds,
+    PaymentError,
+    ReceiptError,
+    WalletQuoteChanged,
+)
 from app.core.money import format_money
 from app.models import Order, Payment, Receipt, WalletEntry
 from app.payments.card_to_card import KEY, REVIEW_STATES
@@ -287,18 +293,41 @@ class PaymentView:
                     Order.id == order_id,
                     Order.user_id == user.id,
                     Order.status == "awaiting_payment",
+                    or_(Order.expires_at.is_(None), Order.expires_at > func.now()),
                 )
             )
-        if order is None:
-            raise PaymentError("The order cannot be paid now.")
-        await self.send(
+            if order is None:
+                raise PaymentError("The order cannot be paid now.")
+            balance = await ledger.balance(session, user.id)
+            currency = await SettingsStore().get(session, defaults.CURRENCY_DISPLAY)
+        remainder = balance - order.final_amount
+        amounts = {
+            "balance": await self.currency(balance, currency),
+            "result": await self.currency(abs(remainder), currency),
+        }
+        if remainder < 0:
+            await self.send(
+                "wallet_confirm_short",
+                {**amounts, "amount": await self.currency(order.final_amount, currency)},
+                [
+                    await self.action("wallet_topup", "t", style="primary"),
+                    await self.order_back(order.id),
+                ],
+            )
+            return
+        summary = await self.text(
             "wallet_confirm",
-            {
-                "order": order.id,
-                "amount": await self.currency(order.final_amount),
-            },
+            {"order": order.id, "amount": await self.currency(order.final_amount, currency)},
+        )
+        await self.send(
+            "wallet_confirm_funded",
+            {**amounts, "summary": summary},
             [
-                await self.action("confirm", f"p:{compact_id(order.id)}", style="success"),
+                await self.action(
+                    "confirm",
+                    f"p:{compact_id(order.id)}:{compact_id(order.final_amount)}",
+                    style="success",
+                ),
                 await self.order_back(order.id),
             ],
         )
@@ -408,8 +437,15 @@ class PaymentView:
             elif command == "w" and len(args) == 1:
                 await self.confirm_wallet(_number(args[0]))
             elif command == "p" and len(args) == 1:
+                await self.confirm_wallet(_number(args[0]))
+            elif command == "p" and len(args) == 2:
                 async with self.views.sessions.begin() as session:
-                    order = await checkout.pay_wallet(session, self.telegram_id, _number(args[0]))
+                    order = await checkout.pay_wallet(
+                        session,
+                        self.telegram_id,
+                        _number(args[0]),
+                        expected_amount=_number(args[1], zero=True),
+                    )
                 await self.send("wallet_pay_done", {"order": order.id})
             elif command in {"a", "r", "y"} and len(args) == 1:
                 await self.review_action(command, _number(args[0]), None)
@@ -431,8 +467,14 @@ class PaymentView:
                     await self.send("unavailable")
             else:
                 await self.send("unavailable")
-        except InsufficientFunds:
-            await self.send("wallet_insufficient", rows=[await self.action("wallet_topup", "t")])
+        except (InsufficientFunds, WalletQuoteChanged):
+            if command == "p" and args:
+                try:
+                    await self.confirm_wallet(_number(args[0]))
+                    return
+                except (PaymentError, ValueError):
+                    pass
+            await self.send("unavailable")
         except ReceiptRestricted:
             await self.send("payment_receipt_restricted")
         except (AppError, ValueError):

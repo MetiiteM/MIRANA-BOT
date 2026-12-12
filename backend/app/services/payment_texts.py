@@ -39,6 +39,16 @@ PAYMENT_TEXTS = {
         "en": "💰 Confirm wallet payment\n\nOrder: #{{ order }}\n"
         "Amount: {{ amount }}\n\nConfirm to pay from your wallet balance.",
     },
+    "wallet_confirm_funded": {
+        "fa": "{{ summary }}\n\nموجودی فعلی: {{ balance }}\nمانده پس از پرداخت: {{ result }}",
+        "en": "{{ summary }}\n\nBalance: {{ balance }}\nAfter payment: {{ result }}",
+    },
+    "wallet_confirm_short": {
+        "fa": "💰 موجودی کافی نیست\n\nمبلغ سفارش: {{ amount }}\n"
+        "موجودی فعلی: {{ balance }}\nکسری موجودی: {{ result }}",
+        "en": "💰 Insufficient balance\n\nOrder amount: {{ amount }}\n"
+        "Current balance: {{ balance }}\nShortfall: {{ result }}",
+    },
     "wallet_pay_done": {
         "fa": "✅ سفارش {{ order }} ثبت شد\n\nنتیجهٔ آماده‌سازی سرویس در همین چت به شما اعلام می‌شود.",
         "en": "✅ Order #{{ order }} placed\n\nWe'll let you know here when setup is finished.",
