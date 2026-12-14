@@ -501,8 +501,17 @@ operator-assigned prices, destinations, or edited copy.
 ### Configuration names and wallet confirmation
 
 - Snapshot the final customer label at order creation and copy it to the
-  service. Use the label with the existing deterministic suffix for 3x-ui
-  client names. Keep UUIDs and subscription identifiers derived independently.
+  service, storing up to 128 characters (`0023_config_name_limit`). Optional
+  random tags (`digits`/`alpha`, prefix or suffix, 2–8 chars) prevent collisions
+  independently of custom prefixes/suffixes, while custom prefixes ending with
+  `" -"` (`Femify -`) preserve spaced formatting (`Femify - <name>`). Use the
+  label with the existing deterministic suffix (collapsing duplicate hyphens)
+  for 3x-ui client names while keeping UUIDs and subscription identifiers
+  derived independently.
+- Keep `config_stats_mode` (`off`, `inline`, `separate`, `both`) computed at
+  delivery time from cached traffic and expiry so order snapshots stay clean,
+  using a non-routable `127.0.0.1:443` info node when rendering Remnawave-style
+  separate stats while keeping QR codes pointing to the connectable link.
 - Bind wallet confirmation to the expected order amount and recheck the
   ledger under the existing payment transaction at debit time.
 

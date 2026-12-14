@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added configurable random config name tags (`off`/`digits`/`alpha`, prefix or
+  suffix, 2–8 characters), expanded `config_name` to 128 characters (`0023`),
+  and preserved spaced `Femify - {name}` formatting.
+- Set Femify storefront defaults to `Femify -` config prefix and random digits,
+  alongside a polished first-time & ready subscription HTML delivery message
+  with copy-text button, service shortcut, plan/location/quota/expiry summary,
+  and Remnawave-style (`off`/`inline`/`separate`/`both`) config stats display.
 - Added a unified service overview (bot, connection panel, optional subscription
   and tunnel status probes) and actionable smart alerts to the admin dashboard.
 

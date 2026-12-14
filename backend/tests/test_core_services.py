@@ -3,6 +3,7 @@ from cryptography.fernet import Fernet
 from pydantic import SecretStr
 
 from app.core.config import Settings
+from app.core.config_name import full_name, panel_label, random_tag
 from app.core.errors import ConfigurationError, InvalidOperation, SecretDecryptionError
 from app.core.money import format_money, parse_toman, require_amount
 from app.core.security import SecretBox
@@ -51,3 +52,20 @@ def test_audit_redaction_applies_recursively() -> None:
         "credentials_enc": "[REDACTED]",
         "children": [{"card_number": "[REDACTED]"}],
     }
+
+
+def test_config_name_formatting_random_tags_and_panel_labels() -> None:
+    assert full_name("Femify -", "ali", "") == "Femify - ali"
+    assert full_name("Femify -", "ali", "VIP", random_value="4821") == "Femify - ali-VIP-4821"
+    assert (
+        full_name("Femify -", "ali", "", random_value="991", random_position="prefix")
+        == "991-Femify - ali"
+    )
+    assert full_name("Femify", "خانه ۲", "VIP") == "Femify-خانه ۲-VIP"
+    assert panel_label("Femify - ali", "a" * 24) == f"Femify-ali-{'a' * 24}"
+
+    assert random_tag("off", 4) == ""
+    digits = random_tag("digits", 6)
+    assert len(digits) == 6 and digits.isdigit()
+    alpha = random_tag("alpha", 5)
+    assert len(alpha) == 5 and alpha.isalnum() and alpha.islower()

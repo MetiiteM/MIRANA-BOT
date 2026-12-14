@@ -364,6 +364,7 @@ class CommerceView:
             user = await catalog.user_for(session, self.telegram_id)
             service = await orders.owned_service(session, user.id, service_id)
             delivery = await subscriptions.link_delivery(session, service)
+            stats_mode = await SettingsStore().get(session, defaults.CONFIG_STATS_MODE)
             use_panel = await subscriptions.use_panel_subscription(session)
             name = subscriptions.display_name(service, self.views.cipher, use_panel)
             url = await subscriptions.delivery_url(
@@ -381,7 +382,13 @@ class CommerceView:
         external = service.source == "external"
         if command in {"u", "q"}:
             url = await subscriptions.connection_link(
-                service, self.views.cipher, delivery, url, name
+                service,
+                self.views.cipher,
+                delivery,
+                url,
+                name,
+                stats_mode=stats_mode,
+                language=self.ctx.user.language,
             )
             if not url:
                 if delivery == "config":
@@ -392,13 +399,19 @@ class CommerceView:
                 raise CommerceError("The subscription link is unavailable.")
             if command == "u":
                 rows = [await self.action("back", f"s:{ref}:{page}")]
-                if delivery == "config" and len(url.encode("utf-16-le")) <= 512:
+                qr_target = subscriptions.connectable_url(url)
+                copy_target = (
+                    url
+                    if len(url.encode("utf-16-le")) <= 512
+                    else (qr_target if len(qr_target.encode("utf-16-le")) <= 512 else "")
+                )
+                if delivery == "config" and copy_target:
                     rows.insert(
                         0,
                         [
                             InlineKeyboardButton(
                                 text=clip_text(await self.text("copy_config"), 64),
-                                copy_text=CopyTextButton(text=url),
+                                copy_text=CopyTextButton(text=copy_target),
                                 style="primary",
                             )
                         ],
@@ -409,9 +422,10 @@ class CommerceView:
                     rows,
                 )
                 return
+            qr_target = subscriptions.connectable_url(url)
             await self.message.answer_photo(
-                await qr_photo(url),
-                caption=url if len(url.encode("utf-16-le")) <= 2048 else None,
+                await qr_photo(qr_target),
+                caption=qr_target if len(qr_target.encode("utf-16-le")) <= 2048 else None,
                 parse_mode=None,
                 reply_markup=InlineKeyboardMarkup(
                     inline_keyboard=[await self.action("close_qr", "z")]

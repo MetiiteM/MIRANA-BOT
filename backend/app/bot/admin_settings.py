@@ -65,8 +65,11 @@ class SettingsConsole:
             )
         if isinstance(value, list):
             return " · ".join(str(entry) for entry in value)
-        if isinstance(value, str) and f"ta_setting_{value}" in defaults.TEXTS:
-            return self.t(f"ta_setting_{value}")
+        if isinstance(value, str):
+            if f"ta_setting_{code}_{value}" in defaults.TEXTS:
+                return self.t(f"ta_setting_{code}_{value}")
+            if f"ta_setting_{value}" in defaults.TEXTS:
+                return self.t(f"ta_setting_{value}")
         return str(value)
 
     async def current(self, code: str) -> str:

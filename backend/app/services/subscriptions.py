@@ -3,6 +3,7 @@ import json
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Literal
+from urllib.parse import quote
 
 from pydantic import SecretStr
 from sqlalchemy import select
@@ -97,8 +98,61 @@ async def delivery_url(
         return None
 
 
+def _gibibytes(value: int) -> str:
+    bytes_per_gib = 1024**3
+    precision = 2
+    scale = 10**precision
+    scaled = (value * scale + bytes_per_gib // 2) // bytes_per_gib
+    while value > 0 and not scaled:
+        precision += 1
+        scale *= 10
+        scaled = (value * scale + bytes_per_gib // 2) // bytes_per_gib
+    whole, fraction = divmod(scaled, scale)
+    return f"{whole}.{fraction:0{precision}d}".rstrip("0").rstrip(".")
+
+
+def format_stats_text(service: Service, language: str = "fa") -> str:
+    now = datetime.now(UTC)
+    if service.traffic_total is None:
+        traffic = "نامحدود" if language == "fa" else "Unlimited"
+    else:
+        remaining = max(0, service.traffic_total - service.traffic_used_cached)
+        traffic = f"{_gibibytes(remaining)} GB"
+    parts = [traffic]
+    if service.expires_at is not None:
+        seconds = max(0, int((service.expires_at - now).total_seconds()))
+        days = (seconds + 86399) // 86400 if seconds > 0 else 0
+        parts.append(f"{days} روز" if language == "fa" else f"{days}d")
+    elif service.plan_snapshot.get("starts_on_first_use"):
+        parts.append("اولین اتصال" if language == "fa" else "First use")
+    return " · ".join(parts)
+
+
+def remnawave_info_line(service: Service, language: str = "fa") -> str:
+    stats = format_stats_text(service, language)
+    label = f"📊 {stats}"
+    return (
+        "vless://00000000-0000-0000-0000-000000000000@127.0.0.1:443"
+        f"?encryption=none&security=none&type=tcp#{quote(label, safe='')}"
+    )
+
+
+def connectable_url(value: str) -> str:
+    lines = [line.strip() for line in value.splitlines() if line.strip()]
+    if len(lines) <= 1:
+        return value.strip()
+    return next((line for line in lines if "@127.0.0.1:443" not in line), lines[-1])
+
+
 async def connection_link(
-    service: Service, cipher: SecretBox, mode: LinkDelivery, url: str | None, name: str | None
+    service: Service,
+    cipher: SecretBox,
+    mode: LinkDelivery,
+    url: str | None,
+    name: str | None,
+    *,
+    stats_mode: defaults.ConfigStatsMode = "off",
+    language: str = "fa",
 ) -> str | None:
     if not url or mode == "subscription":
         return url
@@ -107,7 +161,16 @@ async def connection_link(
     except (CommerceError, SecretDecryptionError, TypeError, ValueError):
         return None
     config = await fetch_config(url, identity.client_id)
-    return with_display_name(config, name) if config and name else config
+    if not config:
+        return None
+    label = name or ""
+    if stats_mode in {"inline", "both"}:
+        stats = format_stats_text(service, language)
+        label = f"{label} · {stats}" if label else stats
+    rendered = with_display_name(config, label) if label else config
+    if stats_mode in {"separate", "both"}:
+        return f"{remnawave_info_line(service, language)}\n{rendered}"
+    return rendered
 
 
 async def set_link_delivery(

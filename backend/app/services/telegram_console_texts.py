@@ -118,6 +118,10 @@ TEXTS = {
     "ta_cfg_families": {"fa": "دسته‌های پلن", "en": "Plan families"},
     "ta_cfg_prefix": {"fa": "پیشوند نام کانفیگ", "en": "Config name prefix"},
     "ta_cfg_suffix": {"fa": "پسوند نام کانفیگ", "en": "Config name suffix"},
+    "ta_cfg_randmode": {"fa": "شناسهٔ تصادفی نام کانفیگ", "en": "Random tag in config name"},
+    "ta_cfg_randpos": {"fa": "جایگاه شناسهٔ تصادفی", "en": "Random tag placement"},
+    "ta_cfg_randlen": {"fa": "طول شناسهٔ تصادفی", "en": "Random tag length"},
+    "ta_cfg_stats": {"fa": "نمایش حجم و زمان در کانفیگ", "en": "Show quota and expiry in configs"},
     "ta_cfg_hint_prefix": {
         "fa": "به ابتدای نام انتخابی مشتری اضافه می‌شود. فقط روی خریدهای جدید اثر دارد.",
         "en": "Added before the name the customer chooses. Applies to new orders.",
@@ -125,6 +129,37 @@ TEXTS = {
     "ta_cfg_hint_suffix": {
         "fa": "به انتهای نام انتخابی مشتری اضافه می‌شود. فقط روی خریدهای جدید اثر دارد.",
         "en": "Added after the name the customer chooses. Applies to new orders.",
+    },
+    "ta_cfg_hint_randmode": {
+        "fa": "برای جلوگیری از تداخل نام کانفیگ‌ها، عدد یا شناسهٔ تصادفی به سفارش جدید اضافه می‌کند.",
+        "en": "Appends or prepends random digits or alphanumeric characters on new orders.",
+    },
+    "ta_cfg_hint_randpos": {
+        "fa": "تعیین می‌کند شناسهٔ تصادفی قبل از نام کانفیگ بیفتد یا بعد از آن.",
+        "en": "Place the generated random tag before or after the config name.",
+    },
+    "ta_cfg_hint_randlen": {
+        "fa": "تعداد کاراکترهای شناسهٔ تصادفی (بین ۲ تا ۸).",
+        "en": "Number of characters in the generated random tag (between 2 and 8).",
+    },
+    "ta_cfg_hint_cfgstats": {
+        "fa": "حجم باقی‌مانده و اعتبار را در نام کانفیگ یا به شکل یک خط اطلاعاتی جدا "
+        "(مثل رمناویو) نشان می‌دهد.",
+        "en": "Include remaining quota and expiry inline on the config name or as a "
+        "separate Remnawave-style info line.",
+    },
+    "ta_setting_digits": {"fa": "عدد تصادفی", "en": "Random digits"},
+    "ta_setting_alpha": {"fa": "حرف و عدد تصادفی", "en": "Random alphanumeric"},
+    "ta_setting_suffix": {"fa": "پسوند (انتهای نام)", "en": "Suffix (after name)"},
+    "ta_setting_prefix": {"fa": "پیشوند (ابتدای نام)", "en": "Prefix (before name)"},
+    "ta_setting_inline": {"fa": "درون نام کانفیگ", "en": "Inline in config name"},
+    "ta_setting_separate": {
+        "fa": "بخش جداگانه (سبک رمناویو)",
+        "en": "Separate info entry (Remnawave style)",
+    },
+    "ta_setting_cfgstats_both": {
+        "fa": "هر دو (درون نام + جداگانه)",
+        "en": "Both (inline + separate)",
     },
     "ta_cfg_input_affix": {
         "fa": "تا ۱۶ نویسه بفرستید. نمونه: Femify",

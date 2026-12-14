@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
 from app.core.errors import InvalidOperation
-from app.models import BotText, MenuLabel, MenuNode, Plan
+from app.models import BotText, MenuLabel, MenuNode, Plan, Setting
 from app.schemas.admin import PlanValue
 from app.services import admin_catalog, admin_content, audit, catalog, defaults
 from app.services.settings import SettingsStore
@@ -66,8 +66,18 @@ TEXTS = {
         "en": "🎀 Femify subscriptions\n\nPick a family to see its plans and prices.",
     },
     "notice_ready": {
-        "fa": "💗 اشتراک فمیفای شمارهٔ {{ id }} آمادهٔ اتصاله!",
-        "en": "💗 Your Femify subscription #{{ id }} is ready to connect!",
+        "fa": "💗 اشتراک فمیفای شمارهٔ {{ id }} فعال شد و آمادهٔ اتصاله!",
+        "en": "💗 Your Femify subscription #{{ id }} is active and ready to connect!",
+    },
+    "delivery_first_welcome": {
+        "fa": "🌷 به خانوادهٔ فمیفای خوش اومدی — اولین اشتراکت با موفقیت آماده شد.",
+        "en": "🌷 Welcome to Femify — your first subscription is ready.",
+    },
+    "connection_guide": {
+        "fa": "در برنامهٔ اتصال، لینک بالا را وارد کنید یا کد QR را اسکن کنید. "
+        "سپس فهرست سرورها را تازه کنید و لینک خود را خصوصی نگه دارید.",
+        "en": "Paste the link above or scan the QR code in your VPN app, "
+        "then refresh your servers and keep your link private.",
     },
     "support_home": {
         "fa": "💬 پشتیبانی فمیفای\n\nبرای کمک در خرید، پرداخت یا اتصال، «تیکت جدید» رو بزن. "
@@ -137,6 +147,13 @@ async def prepare(db: AsyncSession) -> int:
         )
     elif not {family.key for family, _, _ in FAMILIES} <= {family.key for family in current}:
         raise InvalidOperation("The database has a different plan-family configuration.")
+
+    prefix_row = await db.get(Setting, defaults.CONFIG_PREFIX.key)
+    if prefix_row is None or (prefix_row.updated_by is None and prefix_row.value_json == ""):
+        await store.set(db, defaults.CONFIG_PREFIX, "Femify -", actor=audit.SYSTEM)
+    random_row = await db.get(Setting, defaults.CONFIG_RANDOM_MODE.key)
+    if random_row is None or (random_row.updated_by is None and random_row.value_json == "off"):
+        await store.set(db, defaults.CONFIG_RANDOM_MODE, "digits", actor=audit.SYSTEM)
 
     for key, translations in TEXTS.items():
         for language, value in translations.items():

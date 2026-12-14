@@ -15,7 +15,7 @@ from pydantic import (
 )
 
 from app.core.config import LinkDelivery
-from app.core.config_name import affix
+from app.core.config_name import RandomMode, RandomPosition, affix
 from app.core.errors import InvalidOperation
 from app.payments.verification.rules import RiskPolicy
 from app.services.operations_texts import TEXTS as OPERATIONS_TEXTS
@@ -29,6 +29,7 @@ ReceiptReviewMode = Literal["manual", "assisted", "auto_approve"]
 Language = Literal["fa", "en"]
 Currency = Literal["rial", "toman"]
 PlanButtonStyle = Literal["name", "details", "both"]
+ConfigStatsMode = Literal["off", "inline", "separate", "both"]
 TopicKind = Literal["receipts", "sales", "errors", "daily", "backups"]
 
 
@@ -107,6 +108,14 @@ CONFIG_PREFIX = Definition(
 CONFIG_SUFFIX = Definition(
     "config_name_suffix", "string", "", TypeAdapter(Annotated[str, AfterValidator(_config_affix)])
 )
+CONFIG_RANDOM_MODE = Definition("config_name_random_mode", "string", "off", TypeAdapter(RandomMode))
+CONFIG_RANDOM_POSITION = Definition(
+    "config_name_random_position", "string", "suffix", TypeAdapter(RandomPosition)
+)
+CONFIG_RANDOM_LENGTH = Definition(
+    "config_name_random_length", "int", 4, TypeAdapter(Annotated[int, Field(ge=2, le=8)])
+)
+CONFIG_STATS_MODE = Definition("config_stats_mode", "string", "off", TypeAdapter(ConfigStatsMode))
 
 
 class PlanFamily(BaseModel):
@@ -263,6 +272,10 @@ SETTINGS = (
     PANEL_SUBSCRIPTION,
     CONFIG_PREFIX,
     CONFIG_SUFFIX,
+    CONFIG_RANDOM_MODE,
+    CONFIG_RANDOM_POSITION,
+    CONFIG_RANDOM_LENGTH,
+    CONFIG_STATS_MODE,
     PLAN_FAMILIES,
     FORCE_JOIN,
     BOT_FEATURE_FLAGS,
@@ -604,9 +617,22 @@ TEXTS = {
     "next_page": {"fa": "صفحهٔ بعد", "en": "Next page"},
     "previous_page": {"fa": "صفحهٔ قبل", "en": "Previous page"},
     "notice_ready": {
-        "fa": "✅ اشتراک {{ id }} آمادهٔ اتصال است.",
-        "en": "✅ Subscription #{{ id }} is ready to connect.",
+        "fa": "✅ اشتراک #{{ id }} فعال شد و آمادهٔ اتصال است!",
+        "en": "✅ Subscription #{{ id }} is active and ready to connect!",
     },
+    "delivery_first_welcome": {
+        "fa": "🎉 به سرویس خودتان خوش آمدید — اولین اشتراک شما با موفقیت ساخته شد.",
+        "en": "🎉 Welcome aboard — your first subscription is now active.",
+    },
+    "delivery_details": {
+        "fa": "📦 پلن: {{ plan }} · {{ location }}\n📊 حجم: {{ quota }}\n🗓 اعتبار: {{ expires }}",
+        "en": "📦 Plan: {{ plan }} · {{ location }}\n"
+        "📊 Data: {{ quota }}\n🗓 Expires: {{ expires }}",
+    },
+    "open_service": {"fa": "📦 مشاهدهٔ سرویس", "en": "📦 View service"},
+    "stats_info_label": {"fa": "اطلاعات اشتراک", "en": "Subscription info"},
+    "stats_remaining_days": {"fa": "{{ days }} روز", "en": "{{ days }}d"},
+    "stats_unlimited": {"fa": "نامحدود", "en": "Unlimited"},
     "notice_adjusted": {
         "fa": "✅ سرویس {{ id }} به‌روز شد. جزئیات تازه را در «سرویس‌های من» ببینید.",
         "en": "✅ Service #{{ id }} was updated. Open My services for the latest details.",

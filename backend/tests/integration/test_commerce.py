@@ -356,7 +356,11 @@ async def test_femify_drafts_publish_to_their_own_family(sessions: Sessions) -> 
     assert "50,000 تومان" in stub.screens[-1].text
     async with sessions() as session:
         (order,) = (await session.scalars(select(Order))).all()
-        assert order.amount == 500_000 and orders.intent_for(order).offer.plan_id == draft.id
+        intent = orders.intent_for(order)
+        assert order.amount == 500_000 and intent.offer.plan_id == draft.id
+        assert intent.config_name is not None
+        assert intent.config_name.startswith("Femify - Softie config-")
+        assert intent.config_name.removeprefix("Femify - Softie config-").isdigit()
 
 
 def first_callback(message: SendMessage | EditMessageText) -> str:
@@ -509,3 +513,70 @@ async def test_usage_warning_and_dead_order_alert_are_deduplicated(sessions: Ses
             "traffic",
         ]
     assert jalali_date(datetime(2026, 11, 24, 21, tzinfo=UTC)) == "1405-09-04"
+
+
+async def test_random_affix_stats_modes_and_polished_delivery(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, stub, config = await init_bot(sessions)
+    config = config.model_copy(
+        update={"app_environment": "development", "enable_dev_payments": True}
+    )
+    cipher = SecretBox(config)
+    _, plan_id, location_id, harness = await configure(sessions, cipher)
+    await feed(runtime, command_payload(1))
+    async with sessions.begin() as session:
+        store = SettingsStore()
+        await store.set(session, defaults.CONFIG_PREFIX, "Femify -", actor=audit.SYSTEM)
+        await store.set(session, defaults.CONFIG_SUFFIX, "VIP", actor=audit.SYSTEM)
+        await store.set(session, defaults.CONFIG_RANDOM_MODE, "digits", actor=audit.SYSTEM)
+        await store.set(session, defaults.CONFIG_RANDOM_POSITION, "prefix", actor=audit.SYSTEM)
+        await store.set(session, defaults.CONFIG_RANDOM_LENGTH, 5, actor=audit.SYSTEM)
+        await store.set(session, defaults.LINK_DELIVERY, "config", actor=audit.SYSTEM)
+        await store.set(session, defaults.CONFIG_STATS_MODE, "both", actor=audit.SYSTEM)
+        user = await catalog.user_for(session, CHAT)
+        order = await orders.quote_new(
+            session, CHAT, plan_id, location_id, "random-affix-key", requested_name="sara"
+        )
+        config_name = orders.intent_for(order).config_name
+        assert config_name is not None
+        tag, rest = config_name.split("-", 1)
+        assert len(tag) == 5 and tag.isdigit()
+        assert rest == "Femify - sara-VIP"
+        await orders.mark_dev_paid(session, order.id, config)
+
+    await harness.job(orders.PROVISION, harness.service.apply_order)
+    async with sessions() as session:
+        service = await session.scalar(select(Service))
+        assert service is not None
+        service_id = service.id
+        expected_plan = str(service.plan_snapshot.get("name"))
+        expected_location = str(service.plan_snapshot.get("location"))
+
+    bare_link = "vless://fixture@example.invalid:443?security=tls"
+
+    async def fake_fetch(url: str, client_id: str) -> str:
+        assert client_id
+        return f"{bare_link}#Original"
+
+    monkeypatch.setattr(subscriptions, "fetch_config", fake_fetch)
+    delivery = TelegramDelivery(runtime.bot, config, cipher)
+    await harness.job(subscriptions.NOTIFY, delivery.send)
+
+    photo = stub.requests[-1]
+    assert isinstance(photo, SendPhoto) and photo.parse_mode == "HTML" and photo.caption
+    assert "اولین اشتراک" in photo.caption
+    assert config_name in photo.caption
+    assert expected_plan in photo.caption
+    assert expected_location in photo.caption
+    assert "127.0.0.1:443" in photo.caption
+    assert quote(f"{config_name} · ", safe="") in photo.caption
+
+    assert isinstance(photo.reply_markup, InlineKeyboardMarkup)
+    copy_btn = photo.reply_markup.inline_keyboard[0][0]
+    assert copy_btn.copy_text is not None and bare_link in copy_btn.copy_text.text
+    assert [btn.text for btn in photo.reply_markup.inline_keyboard[1]] == [
+        "📦 مشاهدهٔ سرویس",
+        "🧭 راهنمای اتصال",
+    ]
+    assert user.id > 0 and service_id > 0

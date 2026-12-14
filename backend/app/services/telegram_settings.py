@@ -74,6 +74,28 @@ FIELDS: dict[str, Field] = {
     "link": Field("link_delivery", "ta_link_delivery", choices=("subscription", "config")),
     "prefix": Field(defaults.CONFIG_PREFIX.key, "ta_cfg_prefix", "affix"),
     "suffix": Field(defaults.CONFIG_SUFFIX.key, "ta_cfg_suffix", "affix"),
+    "randmode": Field(
+        defaults.CONFIG_RANDOM_MODE.key,
+        "ta_cfg_randmode",
+        choices=("off", "digits", "alpha"),
+    ),
+    "randpos": Field(
+        defaults.CONFIG_RANDOM_POSITION.key,
+        "ta_cfg_randpos",
+        choices=("suffix", "prefix"),
+    ),
+    "randlen": Field(
+        defaults.CONFIG_RANDOM_LENGTH.key,
+        "ta_cfg_randlen",
+        "number",
+        (2, 3, 4, 6),
+        (2, 8),
+    ),
+    "cfgstats": Field(
+        defaults.CONFIG_STATS_MODE.key,
+        "ta_cfg_stats",
+        choices=("off", "inline", "separate", "both"),
+    ),
     "window": Field(
         "payment_window_minutes", "ta_payment_window", "number", (15, 30, 45, 60), (1, 2**31 - 1)
     ),
@@ -128,7 +150,22 @@ FIELDS: dict[str, Field] = {
 }
 
 GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "shop": ("ta_cfg_shop", ("lang", "unit", "button", "link", "families", "prefix", "suffix")),
+    "shop": (
+        "ta_cfg_shop",
+        (
+            "lang",
+            "unit",
+            "button",
+            "link",
+            "families",
+            "prefix",
+            "suffix",
+            "randmode",
+            "randpos",
+            "randlen",
+            "cfgstats",
+        ),
+    ),
     "pay": ("ta_cfg_pay", ("topup", "window", "review", "receipts", "tailmin", "tailmax")),
     "access": ("ta_cfg_access", ("join", "trial", "cool")),
     "alerts": ("ta_cfg_notices", ("expiry", "usage", "alerts")),

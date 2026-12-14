@@ -137,7 +137,7 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
         async with scope.sessions.begin() as db:
             assert (
                 await db.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0022_payment_resume_order"
+                == "0023_config_name_limit"
             )
             assert (await db.get_one(Admin, owner_id)).username == "local-owner"
             rows = list(await db.scalars(select(Plan)))

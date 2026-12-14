@@ -557,11 +557,16 @@ Disabling a bot pauses processing and retains its settings, records, and queue.
 Use full installation exports for migration and recovery. Backups delivered
 to Telegram expose only the selected bot's encrypted data.
 
-The Femify preset seeds bilingual storefront copy, branded menu buttons and the four draft sizes in
+The Femify preset seeds bilingual storefront copy, branded menu buttons, the
+`Femify -` config prefix with random digit tags, and the four draft sizes in
 each of Softie, Cutie Plus, and Princess. Drafts are disabled, cost zero, and
 have no destination. The owner sets prices and assigns destinations before sale.
 
-Connection delivery can use the subscription URL or a single direct config.
+Connection delivery can use the subscription URL or a single direct config,
+and optionally display remaining traffic and duration inline on the config
+name or as a separate Remnawave-style informational entry (`config_stats_mode`).
+Random collision-avoidance tags (`off`, `digits`, `alpha`, prefix/suffix, length
+2–8) combine independently with custom prefixes and suffixes on new orders.
 For additional bots, `panel_subscription` uses the current panel subscription
 base for authorized subscription links and the saved 3x-ui email for display.
 The setting starts enabled for new Femify storefronts. The main bot keeps its

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.config import Settings
-from app.core.config_name import full_name
+from app.core.config_name import full_name, random_tag
 from app.core.db import lock_key
 from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
 from app.core.money import require_amount
@@ -216,10 +216,15 @@ async def _quote(
     minutes = await store.get(session, defaults.PAYMENT_WINDOW)
     config_name = None
     if requested_name is not None:
+        random_mode = await store.get(session, defaults.CONFIG_RANDOM_MODE)
+        random_position = await store.get(session, defaults.CONFIG_RANDOM_POSITION)
+        random_length = await store.get(session, defaults.CONFIG_RANDOM_LENGTH)
         config_name = full_name(
             await store.get(session, defaults.CONFIG_PREFIX),
             requested_name,
             await store.get(session, defaults.CONFIG_SUFFIX),
+            random_value=random_tag(random_mode, random_length),
+            random_position=random_position,
         )
     order = Order(
         user_id=user_id,
