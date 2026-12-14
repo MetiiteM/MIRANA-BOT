@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added an opt-in delivery setting for extra bots. New Femify storefronts use
+  the current panel subscription base and preserve the 3x-ui client email.
+
 ## 0.5.17
 
 - Ask for a configuration name on new Telegram orders and trials. Add

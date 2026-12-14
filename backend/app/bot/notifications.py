@@ -111,17 +111,22 @@ class TelegramDelivery:
             return
         url = None
         if kind == "ready":
-            if service.config_name:
+            use_panel = await subscriptions.use_panel_subscription(session)
+            display_name = subscriptions.display_name(service, self.cipher, use_panel)
+            if display_name:
                 name = await render_text(
                     session,
                     "config_name_display",
                     language,
-                    {"name": service.config_name},
+                    {"name": display_name},
                     html=False,
                 )
                 message = f"{name}\n{message}"
             mode = await subscriptions.link_delivery(session, service)
-            url = await subscriptions.connection_link(service, self.cipher, mode)
+            url = await subscriptions.delivery_url(
+                session, service, self.cipher, use_panel and mode == "subscription"
+            )
+            url = await subscriptions.connection_link(service, self.cipher, mode, url, display_name)
             if mode == "config" and url is None:
                 unavailable = await render_text(session, "config_unavailable", language, html=False)
                 message = f"{message}\n\n{unavailable}"

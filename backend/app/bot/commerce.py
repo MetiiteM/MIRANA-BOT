@@ -313,11 +313,16 @@ class CommerceView:
         async with self.views.sessions() as session:
             user = await catalog.user_for(session, self.telegram_id)
             items = await subscriptions.list_owned(session, user.id, offset=page * _PAGE)
+            use_panel = await subscriptions.use_panel_subscription(session)
         rows = []
         for service in items[:_PAGE]:
             label = await self.text(
                 "service_name",
-                {"id": service.id, "plan": service.config_name or await self.plan_name(service)},
+                {
+                    "id": service.id,
+                    "plan": subscriptions.display_name(service, self.views.cipher, use_panel)
+                    or await self.plan_name(service),
+                },
             )
             rows.append([self.button(label, f"s:{compact_id(service.id)}:{page}")])
         rows.extend(await self.page_rows(page, len(items) > _PAGE, lambda index: f"v:{index}"))
@@ -359,6 +364,11 @@ class CommerceView:
             user = await catalog.user_for(session, self.telegram_id)
             service = await orders.owned_service(session, user.id, service_id)
             delivery = await subscriptions.link_delivery(session, service)
+            use_panel = await subscriptions.use_panel_subscription(session)
+            name = subscriptions.display_name(service, self.views.cipher, use_panel)
+            url = await subscriptions.delivery_url(
+                session, service, self.views.cipher, use_panel and delivery == "subscription"
+            )
             has_gift = (
                 command == "s"
                 and service.source != "external"
@@ -370,7 +380,9 @@ class CommerceView:
         ref = compact_id(service_id)
         external = service.source == "external"
         if command in {"u", "q"}:
-            url = await subscriptions.connection_link(service, self.views.cipher, delivery)
+            url = await subscriptions.connection_link(
+                service, self.views.cipher, delivery, url, name
+            )
             if not url:
                 if delivery == "config":
                     await self.send(
@@ -419,7 +431,6 @@ class CommerceView:
             )
             return
         rows = []
-        url = subscriptions.subscription_url(service, self.views.cipher)
         if url:
             connection = await self.action("show_qr", f"q:{ref}")
             if delivery == "config":
@@ -472,12 +483,12 @@ class CommerceView:
             "total": await self.quota(service.traffic_total),
             "remaining": await self.quota(remaining),
         }
-        if service.config_name:
+        if name:
             await self.send(
                 "named_service",
                 {
                     "summary": await self.text("service_summary", values),
-                    "name": service.config_name,
+                    "name": name,
                 },
                 rows,
             )

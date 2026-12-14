@@ -1,5 +1,13 @@
 # Decisions
 
+## Femify subscription delivery
+
+Reuse the selected bot's encrypted panel subscription base and the stored
+client reference. Resolve the address at display time so previously issued
+services follow a base change without rewriting records. Only a service already
+entitled to a subscription link can use this path. Direct config lookup still
+uses its original source. Display the last recorded client email verbatim.
+
 ## Apply the Femify design to a registered bot
 
 The setup command accepts the registered Telegram username and opens that bot's

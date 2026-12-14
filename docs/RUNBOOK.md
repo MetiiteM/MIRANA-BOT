@@ -323,6 +323,19 @@ nightly or web-requested backup job. Keep the encryption key in a separate
 location. Archives over the Telegram upload limit remain available on the
 server and the topic receives a status message.
 
+## Check Femify subscription delivery
+
+Select Femify in the dashboard. In its 3x-ui panel settings, set the
+subscription base to `https://uwu.femify.shop/sub`. In Bot settings, choose
+Subscription for link delivery and enable **Use current subscription base and
+panel client name**. For an existing storefront, enable this option explicitly.
+Check service and plan delivery overrides if a customer sees a direct config.
+
+With an operator-owned test service, compare the copied address and QR payload
+against `https://uwu.femify.shop/sub/{subId}`. Compare the displayed name to
+the saved 3x-ui email including capitalization. Check the notification job
+status in Jobs. Keep subscription IDs, links and QR images out of reports.
+
 ## Add another sales bot
 
 1. Upgrade the installation normally. The migration registers support for

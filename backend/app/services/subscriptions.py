@@ -12,10 +12,10 @@ from app.core.config import LinkDelivery
 from app.core.errors import CommerceError, NotFound, SecretDecryptionError
 from app.core.security import SecretBox
 from app.jobs import queue
-from app.models import Plan, Service, ServiceEvent
-from app.panels.base import ClientRef
+from app.models import Panel, Plan, Service, ServiceEvent
+from app.panels.base import ClientRef, PanelError
 from app.panels.xui.share_links import fetch_config, with_display_name
-from app.services import audit, catalog, defaults, orders
+from app.services import audit, catalog, defaults, orders, panels
 from app.services.settings import SettingsStore
 
 DELETE = "commerce.delete"
@@ -68,8 +68,38 @@ async def link_delivery(db: AsyncSession, service: Service) -> LinkDelivery:
     return await SettingsStore().get(db, defaults.LINK_DELIVERY)
 
 
-async def connection_link(service: Service, cipher: SecretBox, mode: LinkDelivery) -> str | None:
+async def use_panel_subscription(db: AsyncSession) -> bool:
+    return db.info.get("storefront") is not None and await SettingsStore().get(
+        db, defaults.PANEL_SUBSCRIPTION
+    )
+
+
+def display_name(service: Service, cipher: SecretBox, use_panel: bool) -> str | None:
+    if use_panel and service.client_ref_enc:
+        return client_ref(service, cipher).email
+    return service.config_name
+
+
+async def delivery_url(
+    db: AsyncSession, service: Service, cipher: SecretBox, use_panel: bool
+) -> str | None:
     url = subscription_url(service, cipher)
+    # A UUID-only import may have a client reference but no right to the subscription.
+    if not url or not use_panel:
+        return url
+    panel = await db.get(Panel, service.panel_id)
+    if panel is None or not service.client_ref_enc:
+        return None
+    try:
+        async with panels.driver_for(panel, cipher) as driver:
+            return driver.build_subscription_url(client_ref(service, cipher))
+    except PanelError:
+        return None
+
+
+async def connection_link(
+    service: Service, cipher: SecretBox, mode: LinkDelivery, url: str | None, name: str | None
+) -> str | None:
     if not url or mode == "subscription":
         return url
     try:
@@ -77,9 +107,7 @@ async def connection_link(service: Service, cipher: SecretBox, mode: LinkDeliver
     except (CommerceError, SecretDecryptionError, TypeError, ValueError):
         return None
     config = await fetch_config(url, identity.client_id)
-    return (
-        with_display_name(config, service.config_name) if config and service.config_name else config
-    )
+    return with_display_name(config, name) if config and name else config
 
 
 async def set_link_delivery(

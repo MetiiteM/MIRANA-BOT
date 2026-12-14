@@ -89,6 +89,7 @@ PLAN_BUTTON_STYLE = Definition[PlanButtonStyle](
 LINK_DELIVERY = Definition[LinkDelivery](
     "link_delivery", "string", "subscription", TypeAdapter(LinkDelivery)
 )
+PANEL_SUBSCRIPTION = Definition[bool]("panel_subscription", "boolean", False, TypeAdapter(bool))
 
 
 def _config_affix(value: str) -> str:
@@ -221,6 +222,7 @@ SETTINGS = (
     CURRENCY_DISPLAY,
     PLAN_BUTTON_STYLE,
     LINK_DELIVERY,
+    PANEL_SUBSCRIPTION,
     CONFIG_PREFIX,
     CONFIG_SUFFIX,
     PLAN_FAMILIES,

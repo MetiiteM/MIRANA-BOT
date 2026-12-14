@@ -130,6 +130,8 @@ async def prepare(db: AsyncSession) -> int:
     store = SettingsStore()
     current = await store.get(db, defaults.PLAN_FAMILIES)
     if not current:
+        if db.info.get("storefront") is not None:
+            await store.set(db, defaults.PANEL_SUBSCRIPTION, True, actor=audit.SYSTEM)
         await store.set(
             db, defaults.PLAN_FAMILIES, [family for family, _, _ in FAMILIES], actor=audit.SYSTEM
         )

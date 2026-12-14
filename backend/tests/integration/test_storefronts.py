@@ -8,8 +8,8 @@ import pytest
 from aiogram import Bot
 from aiogram.methods import DeleteWebhook, GetMe, GetWebhookInfo, SetMyName, SetWebhook
 from aiogram.methods.base import TelegramMethod
+from aiogram.types import InlineKeyboardMarkup, WebhookInfo
 from aiogram.types import User as TelegramUser
-from aiogram.types import WebhookInfo
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
@@ -37,18 +37,22 @@ from app.models import (
     Plan,
     PlanLocation,
     Role,
+    Service,
     Ticket,
     User,
 )
+from app.panels.base import ClientRef
 from app.payments.base import Checkout, ReceiptImage
 from app.payments.card_to_card import CardToCard
 from app.services import (
     admin_auth,
+    admin_catalog,
     audit,
     checkout,
     defaults,
     ledger,
     storefronts,
+    subscriptions,
     support,
     telegram_admin,
 )
@@ -56,10 +60,13 @@ from app.services.seed import seed
 from tests.integration.test_bot_runtime import (
     Sessions,
     StubTelegram,
+    callback_for,
+    callback_payload,
     command_payload,
     feed,
     settings,
 )
+from tests.integration.test_commerce import configure, first_callback
 from tests.integration.test_payments import card_number
 
 pytestmark = pytest.mark.asyncio
@@ -168,6 +175,8 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
         assert any("متن ربات اصلی" in str(message.text) for message in stub_main.screens)
         assert any("فمیفای" in str(message.text) for message in stub_extra.screens)
         async with sessions.begin() as main_db, scope.sessions.begin() as other_db:
+            assert not await subscriptions.use_panel_subscription(main_db)
+            assert await subscriptions.use_panel_subscription(other_db)
             primary_user = (await main_db.scalars(select(User))).one()
             extra_user = (await other_db.scalars(select(User))).one()
             assert primary_user.telegram_id == extra_user.telegram_id
@@ -205,6 +214,38 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
             assert (
                 await db.scalars(select(Job).where(Job.type == "test.storefront"))
             ).one().payload == {"bot": "femify"}
+
+        cipher = SecretBox(scope.settings)
+        panel_id, _, _, _ = await configure(scope.sessions, cipher)
+        ref = ClientRef("1", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "MiXeD-Vip", "AbC_123")
+        async with scope.sessions.begin() as db:
+            await admin_catalog.set_subscription_base(
+                db, panel_id, SecretStr("https://uwu.femify.shop/sub/"), cipher, audit.SYSTEM
+            )
+            service = Service(
+                user_id=user.id,
+                panel_id=panel_id,
+                plan_snapshot={},
+                status="active",
+                config_name="old display name",
+            )
+            subscriptions.assign_client(service, ref, "https://old.invalid/sub/AbC_123", cipher)
+            db.add(service)
+        home = stub_extra.screens[-1]
+        await feed(extra, callback_payload(11, callback_for(home, "💗 سرویس‌های من")))
+        await feed(extra, callback_payload(12, first_callback(stub_extra.screens[-1])))
+        detail = stub_extra.screens[-1]
+        assert ref.email in detail.text
+        assert isinstance(detail.reply_markup, InlineKeyboardMarkup)
+        copy, qr = detail.reply_markup.inline_keyboard[0]
+        expected = "https://uwu.femify.shop/sub/AbC_123"
+        assert copy.copy_text and copy.copy_text.text == expected
+        assert qr.callback_data
+        await feed(extra, callback_payload(13, qr.callback_data))
+        assert getattr(stub_extra.requests[-1], "caption", None) == expected
+        async with scope.sessions() as db:
+            service.sub_url_token = None
+            assert await subscriptions.delivery_url(db, service, cipher, True) is None
     finally:
         await registry.close()
         async with backup_engine.begin() as connection:

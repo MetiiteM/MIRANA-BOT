@@ -562,6 +562,10 @@ each of Softie, Cutie Plus, and Princess. Drafts are disabled, cost zero, and
 have no destination. The owner sets prices and assigns destinations before sale.
 
 Connection delivery can use the subscription URL or a single direct config.
+For additional bots, `panel_subscription` uses the current panel subscription
+base for authorized subscription links and the saved 3x-ui email for display.
+The setting starts enabled for new Femify storefronts. The main bot keeps its
+stored links. A UUID-only import without subscription access stays linkless.
 The service override takes precedence over its original plan and the selected
 bot's default. Imported services inherit the bot setting unless overridden.
 Direct config mode reads the published 3x-ui raw subscription response and

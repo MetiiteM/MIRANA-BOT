@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { api, path, read, type Model } from "./api/client"
+import { api, path, read, selectedBot, type Model } from "./api/client"
 import { can, useSession } from "./auth"
 import { date, digits, integer, num, optionalInteger, rialsFromToman, string, toman, tomanInput } from "./format"
 import { EditButton, Listing } from "./Lists"
@@ -16,6 +16,7 @@ const settingsLabels: Record<string, string> = {
   default_language: "زبان پیش‌فرض", currency_display: "واحد نمایش مبلغ",
   plan_button_style: "نمایش دکمهٔ خرید پلن",
   link_delivery: "نوع لینک اتصال پیش‌فرض",
+  panel_subscription: "تحویل با آدرس فعلی ساب و نام کلاینت پنل",
   config_name_prefix: "پیشوند نام کانفیگ", config_name_suffix: "پسوند نام کانفیگ",
   plan_families: "دسته‌های اشتراک",
   payment_window_minutes: "مهلت پرداخت به دقیقه", bot_feature_flags: "قابلیت‌های فعال ربات",
@@ -34,6 +35,7 @@ const englishSettings: Record<string, string> = {
   default_language: "Default customer language", currency_display: "Display currency",
   plan_button_style: "Plan button format",
   link_delivery: "Default connection link",
+  panel_subscription: "Use current subscription base and panel client name",
   config_name_prefix: "Config name prefix", config_name_suffix: "Config name suffix",
   plan_families: "Subscription families",
   payment_window_minutes: "Payment window (minutes)", bot_feature_flags: "Bot feature flags",
@@ -128,7 +130,7 @@ const englishChoices: Record<string, string> = {
   true: "Enabled", false: "Disabled", null: "Not configured",
 }
 const groups = [
-  { title: "رفتار ربات", en: "Bot behavior", keys: ["maintenance_mode", "default_language", "currency_display", "plan_button_style", "link_delivery", "config_name_prefix", "config_name_suffix", "force_join_channels", "bot_feature_flags", "trial_plan_id", "trial_cooldown_hours"] },
+  { title: "رفتار ربات", en: "Bot behavior", keys: ["maintenance_mode", "default_language", "currency_display", "plan_button_style", "link_delivery", "panel_subscription", "config_name_prefix", "config_name_suffix", "force_join_channels", "bot_feature_flags", "trial_plan_id", "trial_cooldown_hours"] },
   { title: "پرداخت و رسید", en: "Payments and receipts", keys: ["payment_window_minutes", "wallet_topup_amounts_rial", "receipt_review_mode", "receipt_risk_policy", "unique_amount_min_rials", "unique_amount_max_rials", "receipt_retention_days"] },
   { title: "هشدار و گزارش", en: "Alerts and reports", keys: ["expiry_warning_days", "traffic_warning_percent", "bot_alert_chat_ids", topicSetting, "backup_retention_days"] },
 ]
@@ -166,6 +168,7 @@ export function Settings() {
     {query.data && !write && <p>{word("نقش فعلی اجازهٔ مشاهدهٔ تنظیمات را دارد.", "Your role has read-only access to these settings.")}</p>}
     {query.data && [...groups, { title: "سایر تنظیمات", en: "Other settings", keys: query.data.filter(row => !grouped.has(row.key)).map(row => row.key) }].map(group => <Section key={group.title} title={word(group.title, group.en)}>
       <div className="settings-table"><Table rows={group.keys.flatMap(key => {
+        if (key === "panel_subscription" && !selectedBot) return []
         const row = query.data?.find(item => item.key === key)
         return row ? [{ ...row, id: row.key }] : []
       })} columns={[
