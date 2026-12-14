@@ -1757,6 +1757,55 @@ export interface components {
             panels: {
                 [key: string]: number;
             };
+            /** Paid Today */
+            paid_today: number;
+            /** Pending Provisioning */
+            pending_provisioning: number;
+            /** Queue Pending */
+            queue_pending: number;
+            /** Oldest Due Seconds */
+            oldest_due_seconds: number | null;
+            /** Open Tickets */
+            open_tickets: number;
+            /** Attention Needed */
+            attention_needed: number;
+            /** Manual Maintenance */
+            manual_maintenance: boolean;
+            /** Automatic Maintenance */
+            automatic_maintenance: boolean;
+            /** Panel Health */
+            panel_health: {
+                [key: string]: number;
+            };
+            /** Services Status */
+            services_status: components["schemas"]["OverviewStatus"][];
+            /** Alerts */
+            alerts: components["schemas"]["DashboardAlert"][];
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+        };
+        /** DashboardAlert */
+        DashboardAlert: {
+            /** Code */
+            code: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "critical" | "warning" | "info";
+            /** Title */
+            title: string;
+            /** Cause */
+            cause: string;
+            /** Action */
+            action: string;
+            /** Route */
+            route: string;
+            /** Detail */
+            detail?: string | null;
         };
         /** DeliveryOut */
         DeliveryOut: {
@@ -2192,6 +2241,23 @@ export interface components {
              * Format: date-time
              */
             at: string;
+        };
+        /** OverviewStatus */
+        OverviewStatus: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "bot" | "panel" | "subscription" | "tunnel";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "healthy" | "degraded" | "down" | "unconfigured";
+            /** Summary */
+            summary: string;
+            /** Detail */
+            detail?: string | null;
         };
         /** Page[AdminOut] */
         Page_AdminOut_: {

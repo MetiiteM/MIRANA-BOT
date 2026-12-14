@@ -1,19 +1,91 @@
+import asyncio
+from datetime import UTC, datetime
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+import httpx
 from pydantic import JsonValue
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
 from app.core.errors import IdempotencyConflict, InvalidOperation, NotFound
+from app.core.storefront import StorefrontScope
 from app.jobs import queue
-from app.models import AuditLog, Job, Order, Panel, Payment, Service, User, WalletEntry
+from app.models import (
+    AuditLog,
+    Job,
+    Order,
+    Panel,
+    Payment,
+    Service,
+    Storefront,
+    Ticket,
+    User,
+    WalletEntry,
+)
 from app.payments.card_to_card import REVIEW_STATES
-from app.schemas.admin import Dashboard, UserUpdate, WalletAdjustment
-from app.services import admin_auth, audit, ledger, provisioning, subscriptions
+from app.schemas.admin import (
+    Dashboard,
+    DashboardAlert,
+    OverviewStatus,
+    UserUpdate,
+    WalletAdjustment,
+)
+from app.services import admin_auth, audit, defaults, ledger, provisioning, subscriptions
+from app.services.settings import SettingsStore
 
 _AUDIT_DIGEST = str.maketrans("0123456789abcdef", "abcdefghijklmnop")
+_FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+_TEHRAN = ZoneInfo("Asia/Tehran")
+
+
+def _fa(value: int) -> str:
+    return str(value).translate(_FA_DIGITS)
+
+
+StatusState = Literal["healthy", "degraded", "down", "unconfigured"]
+ProbeState = Literal["healthy", "degraded", "down"]
+
+
+async def _probe_status(url: str, *, kind: str) -> tuple[StatusState, str, str | None]:
+    try:
+        async with httpx.AsyncClient(timeout=1.5, follow_redirects=False) as client:
+            response = await client.get(url)
+    except (httpx.HTTPError, OSError, TimeoutError) as error:
+        return "down", "قطع", f"{kind}: {type(error).__name__}"
+    if response.status_code == 503:
+        return "down", "قطع", f"{kind}: HTTP 503"
+    if response.status_code >= 400:
+        return "degraded", "خطا", f"{kind}: HTTP {response.status_code}"
+    try:
+        payload = response.json()
+    except ValueError:
+        return "healthy", "پایدار" if kind == "tunnel" else "هماهنگ", f"HTTP {response.status_code}"
+    if not isinstance(payload, dict):
+        return "healthy", "پایدار" if kind == "tunnel" else "هماهنگ", None
+    raw = str(payload.get("status", "")).lower()
+    checked = payload.get("checked_at")
+    detail = f"status={raw}" + (f" · {checked}" if isinstance(checked, str) and checked else "")
+    if raw in {"up", "ok", "healthy", "synced"}:
+        return "healthy", "پایدار" if kind == "tunnel" else "هماهنگ", detail
+    if raw in {"degraded", "stale", "delayed", "unknown"}:
+        label = "نامشخص" if raw == "unknown" else "تأخیر"
+        return "degraded", label, detail
+    if raw in {"down", "error", "failed"}:
+        return "down", "قطع", detail
+    return "healthy", "پایدار" if kind == "tunnel" else "هماهنگ", detail
 
 
 async def dashboard(db: AsyncSession) -> Dashboard:
+    now_utc = datetime.now(UTC)
+    tehran_day_start = (
+        now_utc.astimezone(_TEHRAN)
+        .replace(hour=0, minute=0, second=0, microsecond=0)
+        .astimezone(UTC)
+    )
+    now_db = func.now()
+    due_filter = (Job.status == "pending") & (Job.run_at <= now_db)
     row = (
         await db.execute(
             select(
@@ -36,18 +108,305 @@ async def dashboard(db: AsyncSession) -> Dashboard:
                 .select_from(Job)
                 .where(Job.status == "dead_letter")
                 .scalar_subquery(),
+                select(func.count())
+                .select_from(Order)
+                .where(
+                    Order.status.in_(("paid", "provisioning", "completed")),
+                    Order.created_at >= tehran_day_start,
+                )
+                .scalar_subquery(),
+                select(func.count())
+                .select_from(Order)
+                .where(Order.status.in_(("paid", "provisioning")))
+                .scalar_subquery(),
+                select(func.count()).select_from(Job).where(due_filter).scalar_subquery(),
+                select(func.extract("epoch", now_db - func.min(Job.run_at).filter(due_filter)))
+                .select_from(Job)
+                .scalar_subquery(),
+                select(func.count())
+                .select_from(Ticket)
+                .where(Ticket.status == "open")
+                .scalar_subquery(),
             )
         )
     ).one()
-    statuses = await db.execute(select(Panel.status, func.count()).group_by(Panel.status))
+
+    users_count = int(row[0])
+    active_services = int(row[1])
+    orders_count = int(row[2])
+    pending_reviews = int(row[3])
+    paid_order_rial = int(row[4])
+    dead_letter_jobs = int(row[5])
+    paid_today = int(row[6])
+    pending_provisioning = int(row[7])
+    queue_pending = int(row[8])
+    oldest_due_seconds = int(row[9]) if row[9] is not None else None
+    open_tickets = int(row[10])
+
+    panel_rows = (
+        await db.execute(
+            select(Panel.name, Panel.status, Panel.health_state, Panel.health_latency_ms)
+        )
+    ).all()
+    panels_by_status: dict[str, int] = {}
+    panel_health: dict[str, int] = {}
+    down_panels: list[str] = []
+    degraded_panels: list[str] = []
+    for name, p_status, h_state, _ in panel_rows:
+        panels_by_status[p_status] = panels_by_status.get(p_status, 0) + 1
+        panel_health[h_state] = panel_health.get(h_state, 0) + 1
+        if h_state == "down":
+            down_panels.append(name)
+        elif h_state == "degraded":
+            degraded_panels.append(name)
+
+    store = SettingsStore()
+    manual_maintenance = await store.get(db, defaults.MAINTENANCE_MODE)
+    automatic_maintenance = await store.get(db, defaults.AUTO_MAINTENANCE)
+    tunnel_url = await store.get(db, defaults.TUNNEL_STATUS_URL)
+    sub_url = await store.get(db, defaults.SUBSCRIPTION_STATUS_URL)
+
+    scope: StorefrontScope | None = db.info.get("storefront")
+    storefront_enabled = True
+    if scope is not None:
+        sf = await db.get(Storefront, scope.bot_id)
+        if sf is not None:
+            storefront_enabled = sf.enabled
+
+    probe_tasks: list[tuple[str, asyncio.Task[tuple[StatusState, str, str | None]]]] = []
+    if sub_url:
+        probe_tasks.append(
+            ("subscription", asyncio.create_task(_probe_status(sub_url, kind="subscription")))
+        )
+    if tunnel_url:
+        probe_tasks.append(
+            ("tunnel", asyncio.create_task(_probe_status(tunnel_url, kind="tunnel")))
+        )
+    probe_results: dict[str, tuple[StatusState, str, str | None]] = {}
+    for key, task in probe_tasks:
+        probe_results[key] = await task
+
+    alerts: list[DashboardAlert] = []
+
+    if not storefront_enabled:
+        bot_state: tuple[StatusState, str, str | None] = (
+            "down",
+            "متوقف",
+            "فروشگاه در وضعیت غیرفعال است.",
+        )
+        alerts.append(
+            DashboardAlert(
+                code="bot_disabled",
+                severity="critical",
+                title="ربات فروش غیرفعال است",
+                cause=(
+                    "این ربات از بخش مدیریت ربات‌های فروش غیرفعال شده و پیام یا صف جدیدی "
+                    "پردازش نمی‌کند."
+                ),
+                action="در صورت آماده‌بودن تنظیمات، ربات را از بخش «ربات‌های فروش» فعال کنید.",
+                route="/storefronts",
+            )
+        )
+    elif dead_letter_jobs > 0 or (oldest_due_seconds is not None and oldest_due_seconds > 60):
+        bot_state = (
+            "degraded",
+            "نیازمند بررسی",
+            f"صف معوق: {queue_pending} · ناموفق: {dead_letter_jobs}",
+        )
+    else:
+        bot_state = ("healthy", "آنلاین", f"در صف: {queue_pending}")
+
+    if not panel_rows:
+        panel_overview: tuple[StatusState, str, str | None] = (
+            "unconfigured",
+            "تنظیم‌نشده",
+            "هیچ پنلی ثبت نشده است.",
+        )
+    elif down_panels:
+        panel_overview = ("down", "قطع", f"پنل‌های قطع: {'، '.join(down_panels)}")
+        alerts.append(
+            DashboardAlert(
+                code="panel_down",
+                severity="critical",
+                title="قطع ارتباط با پنل اتصال",
+                cause="درخواست سلامت به پنل 3x-ui با خطا مواجه شده یا سرویس پنل در دسترس نیست.",
+                action="وضعیت شبکه، آدرس و اطلاعات ورود پنل را در بخش «پنل‌های اتصال» بررسی کنید.",
+                route="/panels",
+                detail=f"پنل‌های قطع: {', '.join(down_panels)}",
+            )
+        )
+    elif degraded_panels:
+        panel_overview = ("degraded", "اختلال", f"پنل‌های با اختلال: {'، '.join(degraded_panels)}")
+        alerts.append(
+            DashboardAlert(
+                code="panel_degraded",
+                severity="warning",
+                title="اختلال در پاسخ‌گویی پنل اتصال",
+                cause="تأخیر بالا یا خطاهای پیاپی هنگام ارتباط با پنل ثبت شده است.",
+                action="تأخیر و سلامت پنل را در بخش «پنل‌های اتصال» یا «وضعیت عملیات» بررسی کنید.",
+                route="/panels",
+                detail=f"پنل‌های دارای اختلال: {', '.join(degraded_panels)}",
+            )
+        )
+    elif panel_health.get("healthy", 0) > 0:
+        panel_overview = ("healthy", "متصل", f"پنل‌های سالم: {_fa(panel_health['healthy'])}")
+    else:
+        panel_overview = ("unconfigured", "در انتظار پایش", "پایش اولیهٔ پنل هنوز کامل نشده است.")
+
+    if automatic_maintenance:
+        alerts.append(
+            DashboardAlert(
+                code="maintenance_auto",
+                severity="critical",
+                title="تعمیرات خودکار فعال شده است",
+                cause="همهٔ پنل‌های متصل به موقعیت‌های فعال از دسترس خارج شده‌اند.",
+                action=(
+                    "پس از رفع مشکل پنل در بخش «پنل‌های اتصال»، حالت تعمیرات به‌صورت خودکار "
+                    "برطرف می‌شود."
+                ),
+                route="/operations",
+            )
+        )
+    if manual_maintenance:
+        alerts.append(
+            DashboardAlert(
+                code="maintenance_manual",
+                severity="warning",
+                title="حالت تعمیرات دستی فعال است",
+                cause="خرید و برخی عملیات مشتریان به صورت دستی موقتاً متوقف شده است.",
+                action="پس از پایان بررسی‌ها، حالت تعمیرات را در «تنظیمات ربات» غیرفعال کنید.",
+                route="/settings",
+            )
+        )
+    if dead_letter_jobs > 0:
+        alerts.append(
+            DashboardAlert(
+                code="dead_letter_jobs",
+                severity="critical",
+                title=f"{_fa(dead_letter_jobs)} کار ناموفق در صف",
+                cause=(
+                    "تلاش‌های خودکار برای ساخت سرویس یا ارسال پیام پس از چند بار با خطا "
+                    "متوقف شده است."
+                ),
+                action=(
+                    "خطای ثبت‌شده را در «صف کارها» بررسی کرده و پس از رفع مشکل، گزینهٔ "
+                    "تلاش دوباره را بزنید."
+                ),
+                route="/jobs",
+                detail=f"dead_letter={dead_letter_jobs}",
+            )
+        )
+    if oldest_due_seconds is not None and oldest_due_seconds > 60:
+        alerts.append(
+            DashboardAlert(
+                code="queue_delayed",
+                severity="warning",
+                title="تأخیر در پردازش صف کارها",
+                cause="ممکن است پردازشگر پس‌زمینه (worker) متوقف شده یا زیر بار بالا باشد.",
+                action="سلامت سرویس worker و صف را در «وضعیت عملیات» بررسی کنید.",
+                route="/operations",
+                detail=f"oldest_due_seconds={oldest_due_seconds}, pending={queue_pending}",
+            )
+        )
+    if pending_reviews > 0:
+        alerts.append(
+            DashboardAlert(
+                code="pending_reviews",
+                severity="warning",
+                title=f"{_fa(pending_reviews)} رسید در انتظار بررسی",
+                cause="کاربران تصویر رسید کارت‌به‌کارت ارسال کرده‌اند و منتظر تأیید یا رد هستند.",
+                action="رسیدها را در بخش «پرداخت‌ها و رسیدها» بررسی کنید.",
+                route="/payments",
+            )
+        )
+    if pending_provisioning > 0:
+        alerts.append(
+            DashboardAlert(
+                code="pending_provisioning",
+                severity="warning",
+                title=f"{_fa(pending_provisioning)} سفارش در انتظار تحویل",
+                cause="سفارش پرداخت شده اما ساخت اشتراک روی پنل هنوز تکمیل نشده است.",
+                action="وضعیت تحویل را در «سفارش‌ها» و «صف کارها» پیگیری کنید.",
+                route="/orders",
+            )
+        )
+
+    sub_overview = probe_results.get(
+        "subscription",
+        ("unconfigured", "پایش تنظیم‌نشده", "آدرس پایش وضعیت اشتراک در تنظیمات ثبت نشده است."),
+    )
+    if sub_overview[0] in {"down", "degraded"}:
+        alerts.append(
+            DashboardAlert(
+                code=f"subscription_{sub_overview[0]}",
+                severity="critical" if sub_overview[0] == "down" else "warning",
+                title="اختلال در سرویس اشتراک",
+                cause="سرویس تحویل ساب پاسخ نمی‌دهد یا همگام‌سازی آن با تأخیر مواجه شده است.",
+                action="وضعیت سرویس `femify-sub`، تایمر همگام‌سازی و آدرس پایش را بررسی کنید.",
+                route="/settings",
+                detail=sub_overview[2],
+            )
+        )
+
+    tunnel_overview = probe_results.get(
+        "tunnel",
+        ("unconfigured", "تنظیم‌نشده", "آدرس پایش تونل در تنظیمات ثبت نشده است."),
+    )
+    if tunnel_overview[0] in {"down", "degraded"}:
+        alerts.append(
+            DashboardAlert(
+                code=f"tunnel_{tunnel_overview[0]}",
+                severity="critical" if tunnel_overview[0] == "down" else "warning",
+                title="اختلال در ارتباط تونل",
+                cause="مسیر بین سرور ایران و خارج قطع شده یا پاسخ وضعیت تونل نامشخص است.",
+                action="سرویس `femitun` و مسیرهای فعال را در کنسول تونل بررسی کنید.",
+                route="/settings",
+                detail=tunnel_overview[2],
+            )
+        )
+
+    services_status = [
+        OverviewStatus(key="bot", state=bot_state[0], summary=bot_state[1], detail=bot_state[2]),
+        OverviewStatus(
+            key="panel",
+            state=panel_overview[0],
+            summary=panel_overview[1],
+            detail=panel_overview[2],
+        ),
+        OverviewStatus(
+            key="subscription",
+            state=sub_overview[0],
+            summary=sub_overview[1],
+            detail=sub_overview[2],
+        ),
+        OverviewStatus(
+            key="tunnel",
+            state=tunnel_overview[0],
+            summary=tunnel_overview[1],
+            detail=tunnel_overview[2],
+        ),
+    ]
+
     return Dashboard(
-        users=row[0],
-        active_services=row[1],
-        orders=row[2],
-        pending_reviews=row[3],
-        paid_order_rial=int(row[4]),
-        dead_letter_jobs=row[5],
-        panels={status: count for status, count in statuses},
+        users=users_count,
+        active_services=active_services,
+        orders=orders_count,
+        pending_reviews=pending_reviews,
+        paid_order_rial=paid_order_rial,
+        dead_letter_jobs=dead_letter_jobs,
+        panels=panels_by_status,
+        paid_today=paid_today,
+        pending_provisioning=pending_provisioning,
+        queue_pending=queue_pending,
+        oldest_due_seconds=oldest_due_seconds,
+        open_tickets=open_tickets,
+        attention_needed=len(alerts),
+        manual_maintenance=manual_maintenance,
+        automatic_maintenance=automatic_maintenance,
+        panel_health=panel_health,
+        services_status=services_status,
+        alerts=alerts,
+        checked_at=now_utc,
     )
 
 

@@ -1,5 +1,7 @@
 from datetime import datetime
+from ipaddress import ip_address
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -209,6 +211,42 @@ WELCOME_DISCOUNT = Definition[str](
     TypeAdapter(Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{0,40}$")]),
 )
 
+
+def _status_url(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > 256 or any(ch.isspace() for ch in cleaned):
+        raise ValueError("Use a valid status endpoint URL up to 256 characters.")
+    parsed = urlsplit(cleaned)
+    if parsed.username or parsed.password or not parsed.hostname:
+        raise ValueError("Status endpoint URLs must include a host without credentials.")
+    if parsed.scheme == "https":
+        return cleaned
+    if parsed.scheme == "http":
+        host = parsed.hostname.lower()
+        try:
+            loopback = ip_address(host).is_loopback
+        except ValueError:
+            loopback = host == "localhost"
+        if loopback:
+            return cleaned
+    raise ValueError("Use HTTPS or a loopback HTTP URL for status monitoring.")
+
+
+TUNNEL_STATUS_URL = Definition[str](
+    "tunnel_status_url",
+    "string",
+    "",
+    TypeAdapter(Annotated[str, AfterValidator(_status_url)]),
+)
+SUBSCRIPTION_STATUS_URL = Definition[str](
+    "subscription_status_url",
+    "string",
+    "",
+    TypeAdapter(Annotated[str, AfterValidator(_status_url)]),
+)
+
 SETTINGS = (
     PAYMENT_WINDOW,
     UNIQUE_AMOUNT_MIN,
@@ -235,6 +273,8 @@ SETTINGS = (
     TRAFFIC_WARNING_PERCENT,
     ALERT_CHAT_IDS,
     ADMIN_TOPICS,
+    TUNNEL_STATUS_URL,
+    SUBSCRIPTION_STATUS_URL,
     REFERRAL_PROGRAM,
     JOIN_CAMPAIGNS,
     WELCOME_DISCOUNT,

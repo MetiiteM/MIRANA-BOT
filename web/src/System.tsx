@@ -25,6 +25,8 @@ const settingsLabels: Record<string, string> = {
   trial_cooldown_hours: "فاصلهٔ مجاز دریافت اشتراک آزمایشی", expiry_warning_days: "مهلت هشدار انقضا",
   traffic_warning_percent: "آستانهٔ هشدار مصرف حجم", bot_alert_chat_ids: "شناسهٔ چت‌های دریافت هشدار",
   telegram_admin_topics: "تاپیک‌های گزارش تلگرام",
+  tunnel_status_url: "آدرس وضعیت تونل (اختیاری)",
+  subscription_status_url: "آدرس وضعیت سرویس اشتراک (اختیاری)",
   referral_program: "برنامهٔ معرفی دوستان", join_campaigns: "کمپین‌های عضویت اجباری",
   welcome_discount: "کد خودکار اولین خرید",
 }
@@ -43,7 +45,10 @@ const englishSettings: Record<string, string> = {
   wallet_topup_amounts_rial: "Suggested wallet top-ups", trial_plan_id: "Trial plan ID",
   trial_cooldown_hours: "Trial cooldown (hours)", expiry_warning_days: "Expiry notice (days)",
   traffic_warning_percent: "Usage notice threshold (%)", bot_alert_chat_ids: "Alert chat IDs",
-  telegram_admin_topics: "Telegram report topics", referral_program: "Referral program",
+  telegram_admin_topics: "Telegram report topics",
+  tunnel_status_url: "Tunnel status URL (optional)",
+  subscription_status_url: "Subscription service status URL (optional)",
+  referral_program: "Referral program",
   join_campaigns: "Required membership campaigns", welcome_discount: "First-order discount code",
 }
 const topicSetting = "telegram_admin_topics"
@@ -132,7 +137,7 @@ const englishChoices: Record<string, string> = {
 const groups = [
   { title: "رفتار ربات", en: "Bot behavior", keys: ["maintenance_mode", "default_language", "currency_display", "plan_button_style", "link_delivery", "panel_subscription", "config_name_prefix", "config_name_suffix", "force_join_channels", "bot_feature_flags", "trial_plan_id", "trial_cooldown_hours"] },
   { title: "پرداخت و رسید", en: "Payments and receipts", keys: ["payment_window_minutes", "wallet_topup_amounts_rial", "receipt_review_mode", "receipt_risk_policy", "unique_amount_min_rials", "unique_amount_max_rials", "receipt_retention_days"] },
-  { title: "هشدار و گزارش", en: "Alerts and reports", keys: ["expiry_warning_days", "traffic_warning_percent", "bot_alert_chat_ids", topicSetting, "backup_retention_days"] },
+  { title: "هشدار و گزارش", en: "Alerts and reports", keys: ["expiry_warning_days", "traffic_warning_percent", "bot_alert_chat_ids", topicSetting, "tunnel_status_url", "subscription_status_url", "backup_retention_days"] },
 ]
 const grouped = new Set(groups.flatMap(group => group.keys))
 

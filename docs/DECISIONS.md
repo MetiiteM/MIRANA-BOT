@@ -1,5 +1,16 @@
 # Decisions
 
+## Unified dashboard overview and smart alerts
+
+Extend `GET /api/admin/dashboard` with Tehran-day sales counts, pending
+provisioning orders, four-layer service status (`bot`, `panel`, `subscription`,
+`tunnel`), and actionable alerts that surface probable causes, remediation
+steps, and collapsible technical details only when an issue exists. External
+status probe settings (`tunnel_status_url`, `subscription_status_url`) default
+to empty strings and accept only HTTPS or loopback HTTP URLs without
+credentials so unconfigured installations never issue outbound probes or hardcode
+operator endpoints.
+
 ## Femify subscription delivery
 
 Reuse the selected bot's encrypted panel subscription base and the stored

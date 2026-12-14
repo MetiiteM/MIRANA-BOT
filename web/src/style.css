@@ -22,6 +22,10 @@
   --danger: #a52b39;
   --danger-ink: #942632;
   --danger-tint: #fcecef;
+  --warn-ink: #7d4e00;
+  --warn-tint: #fdf3dc;
+  --warn-line: #e6cf9b;
+  --danger-line: #efc7cd;
   --shadow: 0 24px 72px #152f271a, 0 4px 16px #152f2709;
 }
 
@@ -46,6 +50,10 @@
   --danger: #9f3343;
   --danger-ink: #ffb5bd;
   --danger-tint: #502833;
+  --warn-ink: #ffd78a;
+  --warn-tint: #453516;
+  --warn-line: #6b5322;
+  --danger-line: #733949;
   --shadow: 0 24px 72px #030b0a48, 0 4px 16px #030b0a20;
 }
 
@@ -205,7 +213,22 @@ summary { min-block-size: 44px; padding-block: 9px; }
 .status { display: inline-flex; align-items: center; gap: 6px; border-radius: 30px; background: var(--surface-soft); color: var(--muted); padding: 4px 9px; font-size: .77rem; font-weight: 650; white-space: nowrap; }
 .status i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .status-good { color: var(--accent-ink); background: var(--accent-tint); }
+.status-warn { color: var(--warn-ink); background: var(--warn-tint); }
 .status-bad { color: var(--danger-ink); background: var(--danger-tint); }
+.overview-alerts { display: grid; gap: 10px; }
+.alert-card { display: grid; gap: 8px; padding: 14px 17px; border-radius: 13px; border: 1px solid var(--line); background: var(--surface); }
+.alert-card.alert-critical { border-color: var(--danger-line); border-inline-start: 4px solid var(--danger); background: var(--danger-tint); }
+.alert-card.alert-warning { border-color: var(--warn-line); border-inline-start: 4px solid var(--warn-ink); background: var(--warn-tint); }
+.alert-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.alert-title { display: flex; align-items: center; gap: 8px; font-weight: 760; }
+.alert-card.alert-critical .alert-title { color: var(--danger-ink); }
+.alert-card.alert-warning .alert-title { color: var(--warn-ink); }
+.alert-body { display: grid; gap: 4px; font-size: .88rem; }
+.alert-details summary { font-size: .8rem; color: var(--muted); min-block-size: 32px; padding-block: 4px; }
+.alert-details pre { margin-top: 6px; font-size: .78rem; }
+.overview-tech { padding: 10px 17px; border-top: 1px solid var(--line); }
+.overview-tech summary { font-size: .83rem; color: var(--muted); min-block-size: 36px; padding-block: 6px; }
+.quick-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 13px 17px; border-top: 1px solid var(--line); }
 .filters { padding: 12px 15px; }
 .filters .input { width: auto; max-width: 100%; }
 .filter-form .input { width: min(225px, 100%); }

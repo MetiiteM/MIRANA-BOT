@@ -418,6 +418,23 @@ class AuditOut(Record):
     at: datetime
 
 
+class OverviewStatus(BaseModel):
+    key: Literal["bot", "panel", "subscription", "tunnel"]
+    state: Literal["healthy", "degraded", "down", "unconfigured"]
+    summary: str
+    detail: str | None = None
+
+
+class DashboardAlert(BaseModel):
+    code: str
+    severity: Literal["critical", "warning", "info"]
+    title: str
+    cause: str
+    action: str
+    route: str
+    detail: str | None = None
+
+
 class Dashboard(BaseModel):
     users: int
     active_services: int
@@ -426,6 +443,18 @@ class Dashboard(BaseModel):
     paid_order_rial: int
     dead_letter_jobs: int
     panels: dict[str, int]
+    paid_today: int
+    pending_provisioning: int
+    queue_pending: int
+    oldest_due_seconds: int | None
+    open_tickets: int
+    attention_needed: int
+    manual_maintenance: bool
+    automatic_maintenance: bool
+    panel_health: dict[str, int]
+    services_status: list[OverviewStatus]
+    alerts: list[DashboardAlert]
+    checked_at: datetime
 
 
 class FeatureStub(BaseModel):

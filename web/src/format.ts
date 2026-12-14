@@ -70,6 +70,7 @@ export function bytes(value: number | null) {
 
 const labels: Record<string, string> = {
   active: "فعال", disabled: "غیرفعال", blocked: "مسدود", healthy: "سالم",
+  degraded: "اختلال", unconfigured: "تنظیم‌نشده",
   down: "قطع", unknown: "بررسی نشده", open: "باز", closed: "بسته",
   scheduled: "زمان‌بندی‌شده", sending: "در حال ارسال",
   needs_review: "در انتظار بررسی", verifying: "در حال بررسی تصویر", auto_approved: "تأیید خودکار", wallet_topup: "شارژ کیف پول", order: "پرداخت سفارش",

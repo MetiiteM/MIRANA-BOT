@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added a unified service overview (bot, connection panel, optional subscription
+  and tunnel status probes) and actionable smart alerts to the admin dashboard.
+
 ## 0.5.18
 
 - Added an opt-in delivery setting for extra bots. New Femify storefronts use

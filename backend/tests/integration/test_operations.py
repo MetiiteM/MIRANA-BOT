@@ -21,9 +21,11 @@ from app.models import (
     BroadcastTarget,
     Job,
     Location,
+    Order,
     Panel,
     PanelInbound,
     Payment,
+    Plan,
     Receipt,
     Role,
     Service,
@@ -33,6 +35,8 @@ from app.models import (
 )
 from app.panels.base import ClientRef, ClientState, PanelHealth, PanelUnavailable
 from app.services import (
+    admin_content,
+    admin_data,
     audit,
     broadcast,
     defaults,
@@ -417,3 +421,130 @@ async def test_broadcast_concurrent_rate_limits_and_uncertain_delivery(
         assert await db.scalar(select(func.count(BroadcastTarget.user_id))) == 4
         assert (await db.get_one(Broadcast, ids[0])).status == "completed"
         assert (await db.get_one(Broadcast, ids[1])).status == "cancelled"
+
+
+async def test_dashboard_overview_and_smart_alerts(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with sessions.begin() as db:
+        await owner(db)
+        panel = await make_panel(db)
+        panel.health_state = "healthy"
+        user = User(telegram_id=CHAT + 50)
+        plan = Plan(
+            name="Overview Plan", duration_days=30, traffic_bytes=10 * 1024**3, price=100_000
+        )
+        db.add_all([user, plan])
+        await db.flush()
+        db.add(
+            Service(
+                user_id=user.id,
+                panel_id=panel.id,
+                remote_ref="overview-ref",
+                plan_snapshot={"name": "Overview Plan"},
+                status="active",
+            )
+        )
+
+    async with sessions() as db:
+        clean = await admin_data.dashboard(db)
+    assert clean.active_services == 1
+    assert clean.attention_needed == 0
+    assert clean.alerts == []
+    assert {item.key: item.state for item in clean.services_status} == {
+        "bot": "healthy",
+        "panel": "healthy",
+        "subscription": "unconfigured",
+        "tunnel": "unconfigured",
+    }
+
+    async def fake_probe(url: str, *, kind: str) -> tuple[str, str, str | None]:
+        if kind == "tunnel":
+            return "healthy", "پایدار", f"url={url}"
+        return "down", "قطع", "subscription: HTTP 503"
+
+    monkeypatch.setattr(admin_data, "_probe_status", fake_probe)
+
+    async with sessions.begin() as db:
+        actor = audit.Actor("admin", 1)
+        await admin_content.set_setting(
+            db, defaults.TUNNEL_STATUS_URL.key, "http://127.0.0.1:37434/api/v1/status", actor
+        )
+        await admin_content.set_setting(
+            db, defaults.SUBSCRIPTION_STATUS_URL.key, "https://sub.example.invalid/status", actor
+        )
+        panel = (await db.scalars(select(Panel))).one()
+        panel.health_state = "down"
+        user = (await db.scalars(select(User))).one()
+        plan = (await db.scalars(select(Plan))).one()
+        order = Order(
+            user_id=user.id,
+            plan_id=plan.id,
+            kind="new",
+            amount=100_000,
+            final_amount=100_000,
+            status="paid",
+            idempotency_key="overview-paid-1",
+        )
+        db.add(order)
+        await db.flush()
+        db.add(
+            Payment(
+                user_id=user.id,
+                kind="order",
+                order_id=order.id,
+                provider="card_to_card",
+                amount=100_000,
+                status="needs_review",
+                idempotency_key="overview-pay-1",
+            )
+        )
+        db.add(Job(type="provision.new", payload={}, status="dead_letter"))
+
+    async with sessions() as db:
+        faulted = await admin_data.dashboard(db)
+
+    assert faulted.paid_today == 1
+    assert faulted.pending_provisioning == 1
+    assert faulted.pending_reviews == 1
+    assert faulted.dead_letter_jobs == 1
+    assert {item.key: item.state for item in faulted.services_status} == {
+        "bot": "degraded",
+        "panel": "down",
+        "subscription": "down",
+        "tunnel": "healthy",
+    }
+    codes = {alert.code for alert in faulted.alerts}
+    assert {
+        "panel_down",
+        "dead_letter_jobs",
+        "pending_reviews",
+        "pending_provisioning",
+        "subscription_down",
+    } <= codes
+    assert "tunnel_down" not in codes
+    assert faulted.attention_needed == len(faulted.alerts)
+
+
+async def test_status_url_setting_validation(sessions: Sessions) -> None:
+    async with sessions.begin() as db:
+        actor = await owner(db)
+        with pytest.raises(InvalidOperation):
+            await admin_content.set_setting(
+                db, defaults.TUNNEL_STATUS_URL.key, "http://192.0.2.10/status", actor
+            )
+        with pytest.raises(InvalidOperation):
+            await admin_content.set_setting(
+                db,
+                defaults.SUBSCRIPTION_STATUS_URL.key,
+                "https://user:pass@status.example.invalid/s",
+                actor,
+            )
+        saved_tunnel = await admin_content.set_setting(
+            db, defaults.TUNNEL_STATUS_URL.key, "http://127.0.0.1:37434/api/v1/status", actor
+        )
+        saved_sub = await admin_content.set_setting(
+            db, defaults.SUBSCRIPTION_STATUS_URL.key, "https://status.example.invalid/health", actor
+        )
+        assert saved_tunnel.value == "http://127.0.0.1:37434/api/v1/status"
+        assert saved_sub.value == "https://status.example.invalid/health"

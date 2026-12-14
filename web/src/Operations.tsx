@@ -1,46 +1,90 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { CircleAlert, ClipboardList, Coins, ReceiptText, Server, UsersRound } from "lucide-react"
+import { AlertTriangle, Bot, CheckCircle2, CircleAlert, ClipboardList, Clock, Coins, Link2, Radio, RefreshCw, Server, ShoppingBag, UsersRound } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router-dom"
-import { useOperationsOverview } from "./AdminOperations"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSession } from "./auth"
 import { bytes, date, digits, integer, label, linkDelivery, money, num, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, LinkDeliverySelect, Loading, PageHeader, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
 
+const serviceLabels: Record<Model<"OverviewStatus">["key"], { title: string; Icon: typeof Bot }> = {
+  bot: { title: "ربات فروش", Icon: Bot },
+  panel: { title: "پنل اتصال", Icon: Server },
+  subscription: { title: "سرویس اشتراک", Icon: Link2 },
+  tunnel: { title: "تونل", Icon: Radio },
+}
+
 export function Dashboard() {
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => read(api.GET(path("/dashboard"))) })
-  const operations = useOperationsOverview()
   const session = useSession()
   const metrics = q.data && [
-    { title: "کاربران", value: num(q.data.users), icon: UsersRound, to: "/users", permission: "users.read" },
-    { title: "سرویس‌های فعال", value: num(q.data.active_services), icon: Server, to: "/services", permission: "services.read" },
-    { title: "سفارش‌ها", value: num(q.data.orders), icon: ClipboardList, to: "/orders", permission: "orders.read" },
-    { title: "رسیدهای در انتظار بررسی", value: num(q.data.pending_reviews), icon: ReceiptText, to: "/payments", permission: "payments.read" },
+    { title: "مشترکین فعال", value: num(q.data.active_services), icon: UsersRound, to: "/services", permission: "services.read" },
+    { title: "فروش امروز", value: num(q.data.paid_today), icon: ShoppingBag, to: "/orders", permission: "orders.read" },
+    { title: "در انتظار تحویل", value: num(q.data.pending_provisioning), icon: Clock, to: "/orders", permission: "orders.read" },
+    { title: "نیازمند بررسی", value: num(q.data.attention_needed), icon: CircleAlert, to: q.data.pending_reviews > 0 ? "/payments" : "/operations", permission: q.data.pending_reviews > 0 ? "payments.read" : "jobs.read" },
   ]
   return <>
-    <PageHeader title="نمای کلی" description="وضعیت فروش، سرویس‌ها و رسیدهای ربات میر‌انا" actions={<span className="today">{date(new Date().toISOString())}</span>} />
+    <PageHeader title="نمای کلی" description="وضعیت فروش، سرویس‌ها و سلامت اجزای ربات"
+      actions={<div className="toolbar">
+        <span className="today">{q.data?.checked_at ? `آخرین بررسی: ${date(q.data.checked_at)}` : date(new Date().toISOString())}</span>
+        <Button variant="secondary" disabled={q.isFetching} onClick={() => void q.refetch()}><RefreshCw size={17} /> تازه‌سازی</Button>
+      </div>} />
     {q.isPending && <Loading />}<ErrorNote error={q.error} />
     {metrics && q.data && <>
-      <div className="metrics">{metrics.map(({ title, value, icon: Icon, to, permission }) => <article className="metric" key={to}>
+      {q.data.alerts.length > 0 ? <div className="overview-alerts" role="region" aria-label="هشدارهای نیازمند توجه">
+        {q.data.alerts.map(alert => <article key={alert.code} className={`alert-card alert-${alert.severity}`}>
+          <div className="alert-head">
+            <span className="alert-title"><AlertTriangle size={18} aria-hidden="true" />{alert.title}</span>
+            <Link className="button button-secondary" to={alert.route}>بررسی و رفع</Link>
+          </div>
+          <div className="alert-body">
+            <span><strong>علت احتمالی:</strong> {alert.cause}</span>
+            <span><strong>راه رفع:</strong> {alert.action}</span>
+          </div>
+          {alert.detail && <details className="alert-details">
+            <summary>جزئیات فنی</summary>
+            <pre dir="ltr">{alert.detail}</pre>
+          </details>}
+        </article>)}
+      </div> : <div className="notice" role="status"><CheckCircle2 size={18} aria-hidden="true" /><span>همهٔ بخش‌های پایش‌شده در وضعیت عادی هستند.</span></div>}
+      <div className="metrics">{metrics.map(({ title, value, icon: Icon, to, permission }) => <article className="metric" key={title}>
         <div><span className="metric-icon"><Icon size={20} /></span><span>{title}</span></div><strong>{value}</strong>
         {can(session, permission) && <Link to={to}>مشاهدهٔ فهرست <span aria-hidden="true">←</span></Link>}
       </article>)}</div>
       <div className="dashboard-grid">
-        <Section title="کارهای در انتظار">
-          <div className="dashboard-line"><ReceiptText size={18} /><span>رسیدهای نیازمند بررسی</span><b>{num(q.data.pending_reviews)}</b></div>
-          <div className="dashboard-line"><CircleAlert size={18} /><span>کارهای ناموفق نیازمند پیگیری</span><b>{num(q.data.dead_letter_jobs)}</b></div>
-          {operations.data && <>
-            <div className="dashboard-line"><ClipboardList size={18} /><span>کارهای در صف</span><b>{num(operations.data.queue_pending)}</b></div>
-            <div className="dashboard-line"><span>تیکت‌های باز</span><b>{num(operations.data.open_tickets)}</b></div>
-          </>}
+        <Section title="سلامت سرویس‌ها">
+          {q.data.services_status.map(item => {
+            const meta = serviceLabels[item.key]
+            const Icon = meta.Icon
+            return <div className="dashboard-line" key={item.key}>
+              <Icon size={18} aria-hidden="true" />
+              <span>{meta.title}</span>
+              <span className="muted">{item.summary}</span>
+              <b><Status value={item.state} /></b>
+            </div>
+          })}
+          <details className="overview-tech">
+            <summary>جزئیات فنی</summary>
+            <Details items={[
+              ["صف در انتظار", num(q.data.queue_pending)],
+              ["قدیمی‌ترین کار معوق", q.data.oldest_due_seconds == null ? "—" : `${num(q.data.oldest_due_seconds)} ثانیه`],
+              ["کارهای ناموفق", num(q.data.dead_letter_jobs)],
+              ["تعمیرات خودکار", q.data.automatic_maintenance ? "فعال" : "غیرفعال"],
+              ...q.data.services_status.filter(item => item.detail).map(item => [serviceLabels[item.key].title, <bdi key={item.key}>{item.detail}</bdi>] as [string, React.ReactNode]),
+            ]} />
+          </details>
         </Section>
-        <Section title="فروش و اتصال پنل‌ها">
-          <div className="dashboard-line"><Coins size={18} /><span>مجموع سفارش‌های پرداخت‌شده</span><b>{money(q.data.paid_order_rial)}</b></div>
-          <div className="dashboard-line"><Server size={18} /><span>پنل‌های ثبت‌شده</span><b>{num(Object.values(q.data.panels).reduce((sum, count) => sum + count, 0))}</b></div>
-          {Object.entries(q.data.panels).map(([state, count]) => <div className="dashboard-line" key={state}><Status value={state} /><b>{num(count)}</b></div>)}
-          {operations.data && <div className="dashboard-line"><span>تعمیرات خودکار</span><Status value={operations.data.automatic_maintenance ? "active" : "disabled"} /></div>}
+        <Section title="خلاصهٔ فروش و دسترسی سریع">
+          <div className="dashboard-line"><Coins size={18} aria-hidden="true" /><span>مجموع سفارش‌های پرداخت‌شده</span><b>{money(q.data.paid_order_rial)}</b></div>
+          <div className="dashboard-line"><UsersRound size={18} aria-hidden="true" /><span>کل کاربران ثبت‌شده</span><b>{num(q.data.users)}</b></div>
+          <div className="dashboard-line"><ClipboardList size={18} aria-hidden="true" /><span>رسیدهای منتظر و تیکت‌های باز</span><b>{num(q.data.pending_reviews)} رسید · {num(q.data.open_tickets)} تیکت</b></div>
+          <div className="quick-actions">
+            {can(session, "orders.read") && <Link className="button button-secondary" to="/orders">فروش و سفارش‌ها</Link>}
+            {can(session, "users.read") && <Link className="button button-secondary" to="/users">کاربران</Link>}
+            {can(session, "services.read") && <Link className="button button-secondary" to="/services">سرویس‌ها</Link>}
+            {can(session, "jobs.read") && <Link className="button button-secondary" to="/operations">وضعیت فنی</Link>}
+          </div>
         </Section>
       </div>
     </>}
