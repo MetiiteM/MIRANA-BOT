@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.18
 
 - Added an opt-in delivery setting for extra bots. New Femify storefronts use
   the current panel subscription base and preserve the 3x-ui client email.
