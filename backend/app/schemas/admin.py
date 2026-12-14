@@ -419,7 +419,8 @@ class AuditOut(Record):
 
 
 class OverviewStatus(BaseModel):
-    key: Literal["bot", "panel", "subscription", "tunnel"]
+    key: str
+    label: str | None = None
     state: Literal["healthy", "degraded", "down", "unconfigured"]
     summary: str
     detail: str | None = None

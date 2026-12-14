@@ -2244,11 +2244,10 @@ export interface components {
         };
         /** OverviewStatus */
         OverviewStatus: {
-            /**
-             * Key
-             * @enum {string}
-             */
-            key: "bot" | "panel" | "subscription" | "tunnel";
+            /** Key */
+            key: string;
+            /** Label */
+            label?: string | null;
             /**
              * State
              * @enum {string}

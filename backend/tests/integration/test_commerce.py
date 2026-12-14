@@ -29,6 +29,7 @@ from app.services import (
     admin_catalog,
     audit,
     catalog,
+    connection_guide,
     defaults,
     femify,
     ledger,
@@ -447,6 +448,9 @@ async def test_adjustments_keep_absolute_targets_and_cooldown_is_serial(sessions
         events = list(await session.scalars(select(Job).where(Job.type == topic_reports.DELIVER)))
         assert {job.payload["template"] for job in events} == {"topic_sale_new", "topic_sale_renew"}
         assert len(events) == 2 and all(job.payload["thread_id"] == 7 for job in events)
+        assert all(
+            {"customer", "plan", "specs", "config"} <= set(job.payload["values"]) for job in events
+        )
         trial = Plan(name="Trial", duration_days=1, traffic_bytes=1024**3, price=0, is_test=True)
         session.add(trial)
         await session.flush()
@@ -584,3 +588,104 @@ async def test_random_affix_stats_modes_and_polished_delivery(
         "🧭 راهنمای اتصال",
     ]
     assert user.id > 0 and service_id > 0
+
+
+async def test_quick_renew_cards_and_delivery_app_guides(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, stub, config = await init_bot(sessions)
+    config = config.model_copy(
+        update={"app_environment": "development", "enable_dev_payments": True}
+    )
+    cipher = SecretBox(config)
+    _, plan_id, location_id, harness = await configure(sessions, cipher)
+    await feed(runtime, command_payload(1))
+    async with sessions.begin() as session:
+        store = SettingsStore()
+        await store.set(
+            session,
+            connection_guide.CONNECT_APPS,
+            [
+                {
+                    "id": "0123456789abcdef",
+                    "name": "v2rayNG",
+                    "platform": "android",
+                    "download_url": "https://example.invalid/v2rayng",
+                    "description": "Android client",
+                },
+                {
+                    "id": "fedcba9876543210",
+                    "name": "Streisand",
+                    "platform": "ios",
+                    "download_url": "https://example.invalid/streisand",
+                    "description": "iOS client",
+                },
+            ],
+            actor=audit.SYSTEM,
+        )
+        await store.set(session, defaults.LINK_DELIVERY, "config", actor=audit.SYSTEM)
+        order = await orders.quote_new(
+            session, CHAT, plan_id, location_id, "quick-renew-guide-key", requested_name="mahsa"
+        )
+        config_name = orders.intent_for(order).config_name or ""
+        await orders.mark_dev_paid(session, order.id, config)
+
+    await harness.job(orders.PROVISION, harness.service.apply_order)
+    async with sessions() as session:
+        service = await session.scalar(select(Service))
+        assert service is not None
+        expected_plan = str(service.plan_snapshot.get("name"))
+
+    async def fake_fetch(url: str, client_id: str) -> str:
+        assert client_id
+        return "vless://fixture@example.invalid:443?security=tls#Original"
+
+    monkeypatch.setattr(subscriptions, "fetch_config", fake_fetch)
+    delivery = TelegramDelivery(runtime.bot, config, cipher)
+    await harness.job(subscriptions.NOTIFY, delivery.send)
+
+    photo = stub.requests[-1]
+    assert isinstance(photo, SendPhoto) and isinstance(photo.reply_markup, InlineKeyboardMarkup)
+    assert [btn.text for btn in photo.reply_markup.inline_keyboard[1]] == [
+        "📦 مشاهدهٔ سرویس",
+        "🧭 راهنمای اتصال",
+    ]
+    assert [btn.text for btn in photo.reply_markup.inline_keyboard[2]] == [
+        "📲 v2rayNG",
+        "📲 Streisand",
+    ]
+    first_guide_cb = photo.reply_markup.inline_keyboard[2][0].callback_data
+    assert first_guide_cb is not None
+    decoded_guide = delivery.signer.resolve(
+        first_guide_cb, bot_id=runtime.bot.id, chat_id=CHAT, user_id=CHAT
+    )
+    assert decoded_guide is not None
+    assert decoded_guide.kind == "c"
+    assert decoded_guide.value == "g:0:0123456789abcdef"
+
+    async with sessions.begin() as session:
+        await queue.enqueue(
+            session,
+            subscriptions.NOTIFY,
+            {"chat_id": CHAT, "service_id": service.id, "kind": "expiry"},
+        )
+        await queue.enqueue(
+            session,
+            subscriptions.NOTIFY,
+            {"chat_id": CHAT, "service_id": service.id, "kind": "traffic"},
+        )
+
+    await harness.job(subscriptions.NOTIFY, delivery.send)
+    expiry_msg = stub.requests[-1]
+    await harness.job(subscriptions.NOTIFY, delivery.send)
+    traffic_msg = stub.requests[-1]
+    for msg, expected_word in ((expiry_msg, "تمدید اشتراک"), (traffic_msg, "مصرف حجم")):
+        assert isinstance(msg, SendMessage)
+        assert msg.parse_mode == "HTML"
+        assert expected_word in msg.text
+        assert config_name in msg.text
+        assert expected_plan in msg.text
+        assert isinstance(msg.reply_markup, InlineKeyboardMarkup)
+        assert msg.reply_markup.inline_keyboard[0][0].text == "🔄 تمدید سریع همین اشتراک"
+        assert msg.reply_markup.inline_keyboard[0][0].style == "primary"
+        assert msg.reply_markup.inline_keyboard[1][0].text == "📦 مشاهدهٔ سرویس"

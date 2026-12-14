@@ -497,6 +497,10 @@ TEXTS = {
     "order_status_created": {"fa": "ثبت شده", "en": "Created"},
     "operation_new": {"fa": "اشتراک جدید", "en": "New subscription"},
     "operation_renew": {"fa": "تمدید", "en": "Renew"},
+    "quick_renew_same": {
+        "fa": "🔄 تمدید سریع همین اشتراک",
+        "en": "🔄 Quick renew this plan",
+    },
     "operation_add_days": {"fa": "افزایش مدت", "en": "Add days"},
     "operation_add_traffic": {"fa": "افزایش حجم", "en": "Add traffic"},
     "quote_add_days": {
@@ -643,15 +647,28 @@ TEXTS = {
         "en": "Subscription #{{ id }} was deleted.",
     },
     "notice_expiry": {
-        "fa": "⏳ یادآوری تمدید\n\nسرویس {{ id }} تا {{ expires }} فعال است. "
-        "برای تمدید از دکمهٔ پایین استفاده کنید.",
+        "fa": "⏳ یادآوری تمدید اشتراک\n\n"
+        "🏷 کانفیگ: {{ name }}\n"
+        "📦 پلن: {{ plan }}\n"
+        "🗓 پایان اعتبار: {{ expires }}\n\n"
+        "برای تمدید بدون وقفه با یک لمس از دکمهٔ پایین استفاده کنید.",
         "en": "⏳ Renewal reminder\n\n"
-        "Service #{{ id }} expires on {{ expires }}. Tap below to renew.",
+        "🏷 Config: {{ name }}\n"
+        "📦 Plan: {{ plan }}\n"
+        "🗓 Expires: {{ expires }}\n\n"
+        "Tap below for one-tap renewal with zero downtime.",
     },
     "notice_traffic": {
-        "fa": "📊 یادآوری مصرف حجم\n\n"
-        "سرویس {{ id }} تا حالا {{ used }} از {{ total }} مصرف کرده است.",
-        "en": "📊 Data usage reminder\n\nService #{{ id }} has used {{ used }} of {{ total }}.",
+        "fa": "📊 هشدار مصرف حجم اشتراک\n\n"
+        "🏷 کانفیگ: {{ name }}\n"
+        "📦 پلن: {{ plan }}\n"
+        "📈 مصرف‌شده: {{ used }} از {{ total }}\n\n"
+        "برای جلوگیری از قطع اتصال، از دکمهٔ پایین همین اشتراک را تمدید کنید.",
+        "en": "📊 Data usage reminder\n\n"
+        "🏷 Config: {{ name }}\n"
+        "📦 Plan: {{ plan }}\n"
+        "📈 Used: {{ used }} of {{ total }}\n\n"
+        "Renew now using the button below to avoid service interruption.",
     },
     "notice_failed": {
         "fa": "⚠️ سفارش {{ order }} تکمیل نشد\n\nبرای پیگیری، شمارهٔ سفارش را برای پشتیبانی بفرستید.",

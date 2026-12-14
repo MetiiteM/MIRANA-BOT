@@ -99,10 +99,14 @@ PAYMENT_TEXTS = {
         "en": "Card transfers are temporarily limited for this account.",
     },
     "payment_review_risk": {
-        "fa": "ریسک {{ score }} از ۱۰۰ · مبلغ خوانده‌شده {{ amount }} · مقصد {{ card }}\n"
-        "{{ flags }}",
-        "en": "Risk {{ score }}/100 · OCR amount {{ amount }} · Destination {{ card }}\n"
-        "{{ flags }}",
+        "fa": "🤖 <b>تحلیل خودکار</b> · ریسک <code>{{ score }} از ۱۰۰</code>\n"
+        "• مبلغ خوانده‌شده: <code>{{ amount }}</code>\n"
+        "• کارت خوانده‌شده: <code>{{ card }}</code>\n"
+        "• موارد: {{ flags }}",
+        "en": "🤖 <b>Automated review</b> · Risk <code>{{ score }}/100</code>\n"
+        "• OCR amount: <code>{{ amount }}</code>\n"
+        "• OCR destination: <code>{{ card }}</code>\n"
+        "• Signals: {{ flags }}",
     },
     "payment_review_risk_item": {
         "fa": "{{ item }} · ریسک {{ score }}",
@@ -122,13 +126,31 @@ PAYMENT_TEXTS = {
         "Start a new payment to continue. "
         "If you've already transferred the money, contact support.",
     },
+    "order_kind_new": {"fa": "خرید جدید", "en": "New purchase"},
+    "order_kind_renew": {"fa": "تمدید سرویس", "en": "Service renewal"},
+    "order_kind_add_days": {"fa": "افزایش مدت", "en": "Add days"},
+    "order_kind_add_traffic": {"fa": "افزایش حجم", "en": "Add traffic"},
+    "order_kind_wallet_topup": {"fa": "شارژ کیف پول", "en": "Wallet top-up"},
+    "order_kind_order": {"fa": "سفارش سرویس", "en": "Service order"},
     "payment_review_caption": {
-        "fa": "رسید پرداخت #{{ id }}\nمبلغ {{ amount }}\nچهار رقم آخر کارت مقصد {{ card }}\n"
-        "سفارش {{ order }}\nمهلت {{ deadline }}\n"
-        "پیش از تأیید، واریز را در گردش حساب مقصد بررسی کنید.",
-        "en": "Receipt for payment #{{ id }}\nAmount {{ amount }}\n"
-        "Destination card ending {{ card }}\nOrder {{ order }}\nDeadline {{ deadline }}\n"
-        "Verify the transfer in the destination account before approving.",
+        "fa": "<b>🧾 بررسی رسید پرداخت #{{ id }}</b>\n\n"
+        "👤 <b>مشتری:</b> {{ customer }}\n"
+        "📌 <b>بابت:</b> {{ subject }}\n"
+        "📦 <b>پلن:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>اشتراک:</b> <code>{{ config }}</code>\n\n"
+        "💳 <b>مبلغ فاکتور:</b> <code>{{ amount }}</code> ({{ amount_alt }})\n"
+        "🏦 <b>کارت مقصد:</b> **** <code>{{ card }}</code> · {{ bank }}\n"
+        "⏳ <b>مهلت:</b> {{ deadline }}\n"
+        "پیش از تأیید، واریز را در گردش حساب مقصد مقایسه و بررسی کنید.",
+        "en": "<b>🧾 Receipt review · Payment #{{ id }}</b>\n\n"
+        "👤 <b>Customer:</b> {{ customer }}\n"
+        "📌 <b>For:</b> {{ subject }}\n"
+        "📦 <b>Plan:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>Service:</b> <code>{{ config }}</code>\n\n"
+        "💳 <b>Invoice:</b> <code>{{ amount }}</code> ({{ amount_alt }})\n"
+        "🏦 <b>Card ending:</b> <code>{{ card }}</code> · {{ bank }}\n"
+        "⏳ <b>Deadline:</b> {{ deadline }}\n"
+        "Compare and verify the transfer in the destination account before approving.",
     },
     "payment_review_approve": {"fa": "تأیید پرداخت", "en": "Approve payment"},
     "payment_review_reject": {"fa": "رد رسید", "en": "Reject receipt"},

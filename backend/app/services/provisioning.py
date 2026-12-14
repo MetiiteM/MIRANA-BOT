@@ -12,7 +12,16 @@ from app.jobs import queue
 from app.jobs.schedules import PeriodicJob
 from app.models import Job, Order, Panel, Service, User
 from app.panels.base import Capability, ClientPatch, CreateClient, PanelDriver, PanelLastClient
-from app.services import audit, defaults, orders, panels, referrals, subscriptions, topic_reports
+from app.services import (
+    audit,
+    defaults,
+    orders,
+    panels,
+    payment_summary,
+    referrals,
+    subscriptions,
+    topic_reports,
+)
 from app.services.settings import SettingsStore
 from app.services.subscriptions import Notice
 
@@ -123,7 +132,15 @@ class Provisioning:
                 {"order_id": order.id},
                 dedupe_key=f"referral-award:{order.id}",
             )
-        if not order.is_trial and order.kind in {orders.OrderKind.NEW, orders.OrderKind.RENEW}:
+        if not order.is_trial and order.kind in {
+            orders.OrderKind.NEW,
+            orders.OrderKind.RENEW,
+            orders.OrderKind.ADD_DAYS,
+            orders.OrderKind.ADD_TRAFFIC,
+        }:
+            language = await SettingsStore().get(session, defaults.DEFAULT_LANGUAGE)
+            summary = await payment_summary.describe(session, order=order)
+            fields = await payment_summary.format_fields(session, summary, language)
             await topic_reports.enqueue(
                 session,
                 "sales",
@@ -132,6 +149,10 @@ class Provisioning:
                 order=order.id,
                 service=service.id,
                 amount_rial=order.final_amount,
+                customer=fields["customer"],
+                plan=fields["plan"],
+                specs=fields["specs"],
+                config=fields["config"],
             )
         await _notify_user(
             session,

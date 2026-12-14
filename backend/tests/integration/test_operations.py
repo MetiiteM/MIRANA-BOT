@@ -577,3 +577,98 @@ async def test_status_url_setting_validation(sessions: Sessions) -> None:
         )
         assert saved_tunnel.value == "http://127.0.0.1:37434/api/v1/status"
         assert saved_sub.value == "https://status.example.invalid/health"
+
+
+async def test_stale_callback_and_uneditable_media_fallback(sessions: Sessions) -> None:
+    from aiogram import Bot
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import AnswerCallbackQuery, EditMessageReplyMarkup
+    from aiogram.methods.base import TelegramMethod
+
+    from app.bot.dispatcher import build_bot
+    from tests.integration.test_bot_runtime import (
+        StubTelegram,
+        callback_payload,
+        command_payload,
+        feed,
+    )
+
+    class StaleMediaTelegram(StubTelegram):
+        async def make_request(
+            self, bot: Bot, method: TelegramMethod[object], timeout: int | None = None
+        ) -> object:
+            if isinstance(method, AnswerCallbackQuery):
+                raise TelegramBadRequest(method, "Bad Request: query is too old")
+            if isinstance(method, EditMessageReplyMarkup):
+                raise TelegramBadRequest(method, "Bad Request: message can't be edited")
+            return await super().make_request(bot, method, timeout)
+
+    async with sessions.begin() as db:
+        await seed(db)
+    stub = StaleMediaTelegram()
+    runtime = build_bot(settings(), sessions, session=stub)
+    await feed(runtime, command_payload(1))
+    markup = stub.screens[-1].reply_markup
+    assert markup is not None
+    callback_data = markup.inline_keyboard[0][0].callback_data
+    assert callback_data is not None
+    payload = callback_payload(2, callback_data, photo=True)
+    await feed(runtime, payload)
+    assert "در حال تعمیر" not in stub.screens[-1].text
+    assert stub.sends[-1].reply_markup is not None
+
+
+async def test_dashboard_multi_tunnel_bundle(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with sessions.begin() as db:
+        await seed(db)
+        actor = await owner(db)
+        await admin_content.set_setting(
+            db, defaults.TUNNEL_STATUS_URL.key, "https://status.example.invalid/tunnels", actor
+        )
+        await admin_content.set_setting(
+            db, defaults.SUBSCRIPTION_STATUS_URL.key, "https://status.example.invalid/sub", actor
+        )
+
+    async def fake_fetch(
+        url: str, *, kind: str
+    ) -> tuple[dict[str, object] | None, tuple[str, str, str | None]]:
+        if kind == "subscription":
+            return {"status": "healthy"}, ("healthy", "هماهنگ", "status=healthy")
+        return (
+            {
+                "status": "degraded",
+                "tunnels": [
+                    {
+                        "key": "femitun",
+                        "name": "تونل فمیفای (آمریکا)",
+                        "status": "up",
+                        "summary": "۴/۴ مسیر · امتیاز ۷۶",
+                        "detail": "score=76",
+                    },
+                    {
+                        "key": "backpack",
+                        "name": "تونل بک‌پک (اکو)",
+                        "status": "degraded",
+                        "summary": "تأخیر بالا",
+                        "detail": "rtt=420ms",
+                    },
+                ],
+            },
+            ("degraded", "تأخیر", "status=degraded"),
+        )
+
+    monkeypatch.setattr(admin_data, "_fetch_status_json", fake_fetch)
+
+    async with sessions() as db:
+        board = await admin_data.dashboard(db)
+
+    by_key = {item.key: item for item in board.services_status}
+    assert {"bot", "panel", "subscription", "tunnel:femitun", "tunnel:backpack"} == set(by_key)
+    assert by_key["tunnel:femitun"].label == "تونل فمیفای (آمریکا)"
+    assert by_key["tunnel:femitun"].state == "healthy"
+    assert by_key["tunnel:backpack"].state == "degraded"
+    tunnel_alerts = [alert for alert in board.alerts if alert.code == "tunnel_degraded"]
+    assert len(tunnel_alerts) == 1
+    assert "تونل بک‌پک (اکو)" in tunnel_alerts[0].cause

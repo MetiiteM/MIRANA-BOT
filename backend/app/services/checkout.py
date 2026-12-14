@@ -22,6 +22,7 @@ from app.services import (
     ledger,
     orders,
     payment_admins,
+    payment_summary,
     receipt_abuse,
     topic_reports,
 )
@@ -264,6 +265,14 @@ async def submit_receipt(
         session, payment, image
     )
     if initial and payment.status == "receipt_submitted":
+        store = SettingsStore()
+        language = await store.get(session, defaults.DEFAULT_LANGUAGE)
+        summary = await payment_summary.describe(session, payment=payment, order=order)
+        fields = await payment_summary.format_fields(session, summary, language)
+        card = await session.get(BankCard, payment.bank_card_id) if payment.bank_card_id else None
+        card_last4 = (
+            cipher.decrypt(card.number_enc).get_secret_value()[-4:] if card is not None else "—"
+        )
         await topic_reports.enqueue(
             session,
             "receipts",
@@ -271,8 +280,10 @@ async def submit_receipt(
             f"receipt:{payment.id}",
             payment=payment.id,
             amount_rial=payment.unique_amount or payment.amount,
+            card=card_last4,
+            **fields,
         )
-        mode = await SettingsStore().get(session, defaults.REVIEW_MODE)
+        mode = await store.get(session, defaults.REVIEW_MODE)
         if mode == "manual":
             await queue_reviewers(session, payment.id)
         await queue.enqueue(

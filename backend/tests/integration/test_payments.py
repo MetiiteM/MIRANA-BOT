@@ -419,22 +419,34 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
         await feed(runtime, message)
         assert "در انتظار بررسی" in stub.screens[-1].text
 
-    async def review_receipt() -> SendPhoto:
+    async def review_receipt(*markers: str) -> SendPhoto:
         await harness.job(topic_reports.DELIVER, partial(topic_delivery.send_report, runtime.bot))
         message = stub.sends[-1]
         assert (
             message.chat_id == receipts.chat_id and message.message_thread_id == receipts.thread_id
         )
+        assert message.parse_mode == "HTML"
         assert "رسید برای پرداخت" in message.text and message.reply_markup is None
+        assert str(CHAT) in message.text
+        assert card_number(0).get_secret_value()[-4:] in message.text
         assert card_number(0).get_secret_value() not in message.text
+        for marker in markers:
+            assert marker in message.text
         await harness.job(VERIFY_JOB, verifier.verify)
         await harness.job(REVIEW_JOB, delivery.review)
         photo = stub.requests[-1]
         assert isinstance(photo, SendPhoto) and photo.chat_id == REVIEWER and photo.protect_content
+        assert photo.parse_mode == "HTML" and photo.caption is not None
         assert isinstance(photo.photo, BufferedInputFile) and photo.photo.data.startswith(
             b"\xff\xd8"
         )
-        assert card_number(0).get_secret_value() not in (photo.caption or "")
+        assert card_number(0).get_secret_value() not in photo.caption
+        assert str(CHAT) in photo.caption
+        assert card_number(0).get_secret_value()[-4:] in photo.caption
+        assert "تومان" in photo.caption and "ریال" in photo.caption
+        assert "تحلیل خودکار" in photo.caption
+        for marker in markers:
+            assert marker in photo.caption
         assert isinstance(photo.reply_markup, InlineKeyboardMarkup)
         review = photo.reply_markup.inline_keyboard[0][0].callback_data
         assert review is not None
@@ -468,7 +480,7 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     assert stub.screens[-1].text.startswith("<b>💳 کارت‌به‌کارت")
     assert "\nشمارهٔ کارت مقصد\n" in stub.screens[-1].text
     await send_receipt("red")
-    photo = await review_receipt()
+    photo = await review_receipt("شارژ کیف پول", "Wallet plan", "30 روز · 10 گیگابایت")
     resume = button("باز کردن همان سفارش")
     await click(resume, CHAT + 1)
     await click(resume)
@@ -486,7 +498,7 @@ async def test_telegram_checkout_topup_receipt_and_wallet_purchase(
     await feed(runtime, text_payload(next(ids), "Card plan"))
     await click(button("کارت‌به‌کارت"))
     await send_receipt("orange")
-    await review_receipt()
+    await review_receipt("خرید جدید", "Card plan", "30 روز · 10 گیگابایت")
     await click(button("باز کردن همان سفارش"))
     assert "Card plan" in stub.screens[-1].text
     await harness.job(orders.PROVISION, harness.service.apply_order)

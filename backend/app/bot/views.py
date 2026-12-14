@@ -90,6 +90,13 @@ def _is_unchanged(error: TelegramBadRequest) -> bool:
     return "message is not modified" in error.message.casefold()
 
 
+def _is_edit_gone(error: TelegramBadRequest) -> bool:
+    reason = error.message.casefold()
+    return any(
+        fragment in reason for fragment in ("message to edit not found", "message can't be edited")
+    )
+
+
 class BotViews:
     def __init__(
         self, sessions: async_sessionmaker[AsyncSession], signer: CallbackSigner, settings: Settings
@@ -164,11 +171,7 @@ class BotViews:
             except TelegramBadRequest as error:
                 if _is_unchanged(error):
                     return
-                reason = error.message.casefold()
-                if not any(
-                    fragment in reason
-                    for fragment in ("message to edit not found", "message can't be edited")
-                ):
+                if not _is_edit_gone(error):
                     raise
         bot_message = message.bot and message.from_user and message.from_user.id == message.bot.id
         if ctx.via_callback and bot_message:
@@ -182,7 +185,8 @@ class BotViews:
             except TelegramBadRequest as error:
                 if _is_unchanged(error):
                     return
-                raise
+                if not _is_edit_gone(error):
+                    raise
         await message.answer(text, parse_mode=parse_mode, reply_markup=markup)
 
     async def back_button(

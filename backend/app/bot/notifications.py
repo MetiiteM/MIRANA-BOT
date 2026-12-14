@@ -11,10 +11,29 @@ from app.core.config import Settings
 from app.core.errors import CommerceError
 from app.core.security import SecretBox
 from app.models import Job, Service, User
-from app.services import defaults, subscriptions
+from app.services import connection_guide, defaults, subscriptions
 from app.services.bot_content import clip_text, render_text
 from app.services.provisioning import payload_id
 from app.services.settings import SettingsStore
+
+
+async def _plan_summary(
+    session: AsyncSession, service: Service, language: defaults.Language
+) -> tuple[str, str, str]:
+    plan_raw = service.plan_snapshot.get("name")
+    if isinstance(plan_raw, str) and plan_raw.strip():
+        plan_label = plan_raw.strip()
+    else:
+        plan_label = await render_text(session, "subscription", language, html=False)
+    location_raw = service.plan_snapshot.get("location")
+    location_label = str(location_raw).strip() if location_raw else ""
+    combined = f"{plan_label} · {location_label}" if location_label else plan_label
+    return plan_label, location_label or "—", combined
+
+
+def _html_headline(rendered: str) -> str:
+    head, sep, rest = rendered.partition("\n")
+    return f"<b>{head}</b>{sep}{rest}"
 
 
 class TelegramDelivery:
@@ -78,24 +97,34 @@ class TelegramDelivery:
             {"amount": gibibytes(service.traffic_used_cached)},
             html=False,
         )
-        message = await render_text(
-            session,
-            f"notice_{kind}",
-            language,
-            {
-                "id": service.id,
-                "order": payload_id(job, "order_id") if job.payload.get("order_id") else "—",
-                "expires": jalali_date(service.expires_at) if service.expires_at else "—",
-                "used": used,
-                "total": total,
-            },
-            html=False,
-        )
+        use_panel = await subscriptions.use_panel_subscription(session)
+        display_name = subscriptions.display_name(service, self.cipher, use_panel)
+        plan_label, location_label, plan_combined = await _plan_summary(session, service, language)
+        values: dict[str, str | int] = {
+            "id": service.id,
+            "name": display_name or f"#{service.id}",
+            "plan": plan_combined,
+            "order": payload_id(job, "order_id") if job.payload.get("order_id") else "—",
+            "expires": jalali_date(service.expires_at) if service.expires_at else "—",
+            "used": used,
+            "total": total,
+        }
         if kind in {"expiry", "traffic"} and service.source != "external":
-            label = await render_text(session, "operation_renew", language, html=False)
-            signed = self.signer.sign(
+            html_notice = _html_headline(
+                await render_text(session, f"notice_{kind}", language, values, html=True)
+            )
+            renew_label = await render_text(session, "quick_renew_same", language, html=False)
+            open_label = await render_text(session, "open_service", language, html=False)
+            renew_signed = self.signer.sign(
                 "c",
                 f"r:{compact_id(service.id)}:{compact_id(job.id)}",
+                bot_id=self.bot.id,
+                chat_id=chat_id,
+                user_id=chat_id,
+            )
+            open_signed = self.signer.sign(
+                "c",
+                f"s:{compact_id(service.id)}:0",
                 bot_id=self.bot.id,
                 chat_id=chat_id,
                 user_id=chat_id,
@@ -104,23 +133,36 @@ class TelegramDelivery:
                 inline_keyboard=[
                     [
                         InlineKeyboardButton(
-                            text=clip_text(label, 64),
-                            callback_data=signed,
+                            text=clip_text(renew_label, 64),
+                            callback_data=renew_signed,
+                            style="primary",
                         )
-                    ]
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            text=clip_text(open_label, 64),
+                            callback_data=open_signed,
+                        )
+                    ],
                 ]
             )
-            await self.bot.send_message(chat_id, message, reply_markup=markup, parse_mode=None)
+            await self.bot.send_message(
+                chat_id, html_notice, reply_markup=markup, parse_mode="HTML"
+            )
             return
+        message = await render_text(
+            session,
+            f"notice_{kind}",
+            language,
+            values,
+            html=False,
+        )
         url = None
         mode = None
-        display_name = None
         details = None
         is_first = False
         if kind == "ready":
             store = SettingsStore()
-            use_panel = await subscriptions.use_panel_subscription(session)
-            display_name = subscriptions.display_name(service, self.cipher, use_panel)
             mode = await subscriptions.link_delivery(session, service)
             stats_mode = await store.get(session, defaults.CONFIG_STATS_MODE)
             url = await subscriptions.delivery_url(
@@ -142,13 +184,6 @@ class TelegramDelivery:
                 or 0
             )
             is_first = service_count <= 1
-            plan_raw = service.plan_snapshot.get("name")
-            if isinstance(plan_raw, str) and plan_raw.strip():
-                plan_label = plan_raw
-            else:
-                plan_label = await render_text(session, "subscription", language, html=False)
-            location_raw = service.plan_snapshot.get("location")
-            location_label = str(location_raw).strip() if location_raw else "—"
             if service.expires_at is not None:
                 expires_label = jalali_date(service.expires_at)
             elif service.plan_snapshot.get("starts_on_first_use"):
@@ -248,6 +283,26 @@ class TelegramDelivery:
                     ),
                 ]
             )
+            guide_apps = [
+                entry for entry in await connection_guide.apps(session) if ":" not in entry.id
+            ][:6]
+            if guide_apps:
+                app_buttons = [
+                    InlineKeyboardButton(
+                        text=clip_text(f"📲 {entry.name}", 64),
+                        callback_data=self.signer.sign(
+                            "c",
+                            f"g:0:{entry.id}",
+                            bot_id=self.bot.id,
+                            chat_id=chat_id,
+                            user_id=chat_id,
+                        ),
+                    )
+                    for entry in guide_apps
+                ]
+                rows.extend(
+                    app_buttons[index : index + 2] for index in range(0, len(app_buttons), 2)
+                )
             markup = InlineKeyboardMarkup(inline_keyboard=rows)
             if len(caption.encode("utf-16-le")) <= 2048:
                 await self.bot.send_photo(

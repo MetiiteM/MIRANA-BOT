@@ -1,8 +1,11 @@
 import asyncio
+from collections.abc import Mapping
 from datetime import datetime
+from html import escape
 from typing import cast, get_args
 
 from aiogram import Bot
+from aiogram.enums import ParseMode
 from aiogram.types import FSInputFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,12 +40,23 @@ async def _target(
     return target
 
 
+_OPTIONAL_FIELDS = {
+    "customer": "—",
+    "subject": "—",
+    "plan": "—",
+    "specs": "—",
+    "config": "—",
+    "card": "—",
+    "amount_alt": "—",
+}
+
+
 async def _send(
     bot: Bot,
     db: AsyncSession,
     target: defaults.TopicDestination,
     template: str,
-    values: dict[str, int],
+    values: Mapping[str, int | str],
     *,
     date_label: str = "",
 ) -> None:
@@ -50,12 +64,23 @@ async def _send(
     language = await store.get(db, defaults.DEFAULT_LANGUAGE)
     currency = await store.get(db, defaults.CURRENCY_DISPLAY)
     unit = await render_text(db, f"currency_{currency}", language, html=False)
-    fields: dict[str, str | int] = {"date": date_label}
+    other_currency: defaults.Currency = "rial" if currency == "toman" else "toman"
+    other_unit = await render_text(db, f"currency_{other_currency}", language, html=False)
+    fields: dict[str, str | int] = {"date": date_label, **_OPTIONAL_FIELDS}
     for key, value in values.items():
-        fields[key] = format_money(value, currency, label=unit) if key.endswith("_rial") else value
-    text = await render_text(db, template, language, fields, html=False)
+        if key.endswith("_rial") and type(value) is int:
+            fields[key] = format_money(value, currency, label=unit)
+            if key == "amount_rial" and "amount_alt" not in values:
+                fields["amount_alt"] = format_money(value, other_currency, label=other_unit)
+        else:
+            fields[key] = value
+    escaped = {key: escape(str(value)) for key, value in fields.items()}
+    text = await render_text(db, template, language, escaped, html=False)
     await bot.send_message(
-        target.chat_id, text, message_thread_id=_message_thread(target), parse_mode=None
+        target.chat_id,
+        text,
+        message_thread_id=_message_thread(target),
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -68,12 +93,12 @@ async def send_report(bot: Bot, db: AsyncSession, job: Job) -> None:
     target = await _target(db, job, cast(defaults.TopicKind, topic))
     if target is None:
         return
-    numbers: dict[str, int] = {}
+    clean: dict[str, int | str] = {}
     for key, value in values.items():
-        if type(value) is not int:
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
             raise InvalidOperation("Invalid topic report value.")
-        numbers[key] = value
-    await _send(bot, db, target, template, numbers)
+        clean[key] = value
+    await _send(bot, db, target, template, clean)
 
 
 async def send_backup(bot: Bot, settings: Settings, db: AsyncSession, job: Job) -> None:

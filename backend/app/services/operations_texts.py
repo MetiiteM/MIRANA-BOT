@@ -1,7 +1,19 @@
 TEXTS = {
     "topic_receipt": {
-        "fa": "رسید برای پرداخت شمارهٔ {{ payment }} ثبت شد.\nمبلغ فاکتور: {{ amount_rial }}",
-        "en": "A receipt was submitted for payment #{{ payment }}.\nInvoice: {{ amount_rial }}",
+        "fa": "<b>🧾 رسید جدید · رسید برای پرداخت #{{ payment }}</b>\n\n"
+        "👤 <b>مشتری:</b> {{ customer }}\n"
+        "📌 <b>بابت:</b> {{ subject }}\n"
+        "📦 <b>پلن:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>اشتراک:</b> <code>{{ config }}</code>\n"
+        "💳 <b>مبلغ فاکتور:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})\n"
+        "🏦 <b>کارت مقصد:</b> **** <code>{{ card }}</code>",
+        "en": "<b>🧾 New receipt · Payment #{{ payment }}</b>\n\n"
+        "👤 <b>Customer:</b> {{ customer }}\n"
+        "📌 <b>For:</b> {{ subject }}\n"
+        "📦 <b>Plan:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>Service:</b> <code>{{ config }}</code>\n"
+        "💳 <b>Invoice:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})\n"
+        "🏦 <b>Card ending:</b> <code>{{ card }}</code>",
     },
     "topic_test": {
         "fa": "✅ پیام آزمایشی میرانا به این تاپیک رسید.",
@@ -20,26 +32,74 @@ TEXTS = {
         "en": "Backup #{{ backup }} completed, but the file was no longer available for delivery.",
     },
     "topic_sale_new": {
-        "fa": "خرید تکمیل شد. سفارش {{ order }} · سرویس {{ service }}\nمبلغ: {{ amount_rial }}",
-        "en": "Purchase completed. Order #{{ order }} · Service #{{ service }}\n{{ amount_rial }}",
+        "fa": "<b>🛒 خرید جدید تکمیل شد</b>\n\n"
+        "🧾 <b>سفارش:</b> <code>#{{ order }}</code> · سرویس <code>#{{ service }}</code>\n"
+        "👤 <b>مشتری:</b> {{ customer }}\n"
+        "📦 <b>پلن:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>اشتراک:</b> <code>{{ config }}</code>\n"
+        "💰 <b>مبلغ:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})",
+        "en": "<b>🛒 New purchase completed</b>\n\n"
+        "🧾 <b>Order:</b> <code>#{{ order }}</code> · Service <code>#{{ service }}</code>\n"
+        "👤 <b>Customer:</b> {{ customer }}\n"
+        "📦 <b>Plan:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>Service:</b> <code>{{ config }}</code>\n"
+        "💰 <b>Amount:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})",
     },
     "topic_sale_renew": {
-        "fa": "تمدید تکمیل شد. سفارش {{ order }} · سرویس {{ service }}\nمبلغ: {{ amount_rial }}",
-        "en": "Renewal completed. Order #{{ order }} · Service #{{ service }}\n{{ amount_rial }}",
+        "fa": "<b>🔄 تمدید سرویس تکمیل شد</b>\n\n"
+        "🧾 <b>سفارش:</b> <code>#{{ order }}</code> · سرویس <code>#{{ service }}</code>\n"
+        "👤 <b>مشتری:</b> {{ customer }}\n"
+        "📦 <b>پلن:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>اشتراک:</b> <code>{{ config }}</code>\n"
+        "💰 <b>مبلغ:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})",
+        "en": "<b>🔄 Service renewal completed</b>\n\n"
+        "🧾 <b>Order:</b> <code>#{{ order }}</code> · Service <code>#{{ service }}</code>\n"
+        "👤 <b>Customer:</b> {{ customer }}\n"
+        "📦 <b>Plan:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>Service:</b> <code>{{ config }}</code>\n"
+        "💰 <b>Amount:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})",
+    },
+    "topic_sale_add_days": {
+        "fa": "<b>⏳ افزایش مدت سرویس تکمیل شد</b>\n\n"
+        "🧾 <b>سفارش:</b> <code>#{{ order }}</code> · سرویس <code>#{{ service }}</code>\n"
+        "👤 <b>مشتری:</b> {{ customer }}\n"
+        "📦 <b>پلن:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>اشتراک:</b> <code>{{ config }}</code>\n"
+        "💰 <b>مبلغ:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})",
+        "en": "<b>⏳ Service extension completed</b>\n\n"
+        "🧾 <b>Order:</b> <code>#{{ order }}</code> · Service <code>#{{ service }}</code>\n"
+        "👤 <b>Customer:</b> {{ customer }}\n"
+        "📦 <b>Plan:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>Service:</b> <code>{{ config }}</code>\n"
+        "💰 <b>Amount:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})",
+    },
+    "topic_sale_add_traffic": {
+        "fa": "<b>📶 افزایش حجم سرویس تکمیل شد</b>\n\n"
+        "🧾 <b>سفارش:</b> <code>#{{ order }}</code> · سرویس <code>#{{ service }}</code>\n"
+        "👤 <b>مشتری:</b> {{ customer }}\n"
+        "📦 <b>پلن:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>اشتراک:</b> <code>{{ config }}</code>\n"
+        "💰 <b>مبلغ:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})",
+        "en": "<b>📶 Data top-up completed</b>\n\n"
+        "🧾 <b>Order:</b> <code>#{{ order }}</code> · Service <code>#{{ service }}</code>\n"
+        "👤 <b>Customer:</b> {{ customer }}\n"
+        "📦 <b>Plan:</b> {{ plan }} ({{ specs }})\n"
+        "🏷 <b>Service:</b> <code>{{ config }}</code>\n"
+        "💰 <b>Amount:</b> <code>{{ amount_rial }}</code> ({{ amount_alt }})",
     },
     "topic_delete_failed": {
-        "fa": "حذف سرویس پس از چند تلاش انجام نشد. شناسهٔ کار: {{ job }}",
-        "en": "Service deletion failed after retries. Job #{{ job }}.",
+        "fa": "⚠️ حذف سرویس پس از چند تلاش انجام نشد · کار <code>#{{ job }}</code>",
+        "en": "⚠️ Service deletion failed after retries · Job <code>#{{ job }}</code>",
     },
     "topic_daily": {
-        "fa": "گزارش روزانهٔ {{ date }}\n\n"
-        "خرید: {{ new_count }} سفارش · {{ new_rial }}\n"
-        "تمدید: {{ renew_count }} سفارش · {{ renew_rial }}\n\n"
-        "شارژ کیف پول: {{ topup_count }} واریز · {{ topup_rial }}",
-        "en": "Daily report · {{ date }}\n\n"
-        "Purchases: {{ new_count }} orders · {{ new_rial }}\n"
-        "Renewals: {{ renew_count }} orders · {{ renew_rial }}\n\n"
-        "Wallet top-ups: {{ topup_count }} deposits · {{ topup_rial }}",
+        "fa": "<b>📊 گزارش روزانه · {{ date }}</b>\n\n"
+        "🛒 <b>خرید جدید:</b> {{ new_count }} سفارش · <code>{{ new_rial }}</code>\n"
+        "🔄 <b>تمدید:</b> {{ renew_count }} سفارش · <code>{{ renew_rial }}</code>\n"
+        "💳 <b>شارژ کیف پول:</b> {{ topup_count }} واریز · <code>{{ topup_rial }}</code>",
+        "en": "<b>📊 Daily report · {{ date }}</b>\n\n"
+        "🛒 <b>Purchases:</b> {{ new_count }} orders · <code>{{ new_rial }}</code>\n"
+        "🔄 <b>Renewals:</b> {{ renew_count }} orders · <code>{{ renew_rial }}</code>\n"
+        "💳 <b>Wallet top-ups:</b> {{ topup_count }} deposits · <code>{{ topup_rial }}</code>",
     },
     "ops_maintenance_user": {
         "fa": "سرویس‌های ربات موقتاً در دسترس نیستند. برای پشتیبانی /support را بزنید.",

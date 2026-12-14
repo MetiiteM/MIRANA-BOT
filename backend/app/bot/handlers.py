@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -204,6 +204,15 @@ async def _commerce_action(view: CommerceView, value: str) -> None:
         await view.send("unavailable", rows=[await view.action("back", "h")])
 
 
+async def _ack_callback(query: CallbackQuery) -> None:
+    try:
+        await query.answer()
+    except TelegramBadRequest as error:
+        reason = error.message.casefold()
+        if "query is too old" not in reason and "query_id_invalid" not in reason:
+            raise
+
+
 async def handle_callback(
     query: CallbackQuery, ctx: BotContext, views: BotViews, state: FSMContext
 ) -> None:
@@ -222,7 +231,7 @@ async def handle_callback(
     }:
         await state.clear()
     if target.kind == "s":
-        await query.answer()
+        await _ack_callback(query)
         await SupportView(message, ctx, views, state).callback(target.value)
         return
     if await state.get_state() in {SupportInput.waiting.state, DiscountInput.waiting.state}:
@@ -239,11 +248,11 @@ async def handle_callback(
         await show_home(message, replace(ctx, user=replace(ctx.user, language=language)), views)
         return
     if target.kind == "j":
-        await query.answer()
+        await _ack_callback(query)
         await show_home(message, ctx, views)
         return
     if target.kind == "c":
-        await query.answer()
+        await _ack_callback(query)
         if await state.get_state() == ReceiptInput.waiting.state:
             await state.clear()
         if target.value == "h":
@@ -268,7 +277,7 @@ async def handle_callback(
             await _commerce_action(CommerceView(message, ctx, views), target.value)
         return
     if target.kind == "p":
-        await query.answer()
+        await _ack_callback(query)
         await PaymentView(message, ctx, views, state).callback(target.value)
         return
 
@@ -280,12 +289,12 @@ async def handle_callback(
     page = node.page_key() if node.kind == "page" else None
     action_handler = _ACTIONS.get(node.action or "") if node.kind == "action" else None
     if node.kind == "submenu":
-        await query.answer()
+        await _ack_callback(query)
         if await state.get_state() is not None:
             await state.clear()
         await views.show_submenu(message, ctx, tree, node, frozenset(_ACTIONS))
     elif page is not None and node.parent_id is not None:
-        await query.answer()
+        await _ack_callback(query)
         if page == "guide":
             await show_guide(message, ctx, views, node.parent_id)
         else:
@@ -297,7 +306,7 @@ async def handle_callback(
                 heading=node.label(ctx.user.language),
             )
     elif action_handler is not None:
-        await query.answer()
+        await _ack_callback(query)
         await action_handler(message, replace(ctx, menu_parent_id=node.parent_id), views, state)
     else:
         await _unavailable(query, ctx, views)

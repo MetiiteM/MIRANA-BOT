@@ -1,4 +1,7 @@
+from html import escape
+
 from aiogram import Bot
+from aiogram.enums import ParseMode
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,7 +14,7 @@ from app.core.security import SecretBox
 from app.models import Admin, BankCard, Job, Order, Payment, Receipt, User
 from app.payments.card_to_card import KEY, REVIEW_STATES
 from app.payments.verification.rules import Signal
-from app.services import checkout, defaults, payment_admins
+from app.services import checkout, defaults, payment_admins, payment_summary
 from app.services.bot_content import clip_text, render_text
 from app.services.provisioning import payload_id
 from app.services.settings import SettingsStore
@@ -37,7 +40,7 @@ async def send_review(
         telegram_id,
         photo,
         caption=caption,
-        parse_mode=None,
+        parse_mode=ParseMode.HTML,
         protect_content=True,
         reply_markup=controls,
     )
@@ -65,18 +68,28 @@ async def review_content(
     reviewer_user = await session.scalar(select(User).where(User.telegram_id == telegram_id))
     language: defaults.Language = "en" if reviewer_user and reviewer_user.lang == "en" else "fa"
     card = await session.get(BankCard, payment.bank_card_id) if payment.bank_card_id else None
-    unit = await render_text(session, "currency_rial", language, html=False)
+    invoice_rial = payment.unique_amount or payment.amount
+    primary_amt, alt_amt = await payment_summary.dual_amounts(session, invoice_rial, language)
+    summary = await payment_summary.describe(session, payment=payment)
+    fields = await payment_summary.format_fields(session, summary, language)
+    caption_values = {
+        "id": str(payment.id),
+        "customer": escape(fields["customer"]),
+        "subject": escape(fields["subject"]),
+        "plan": escape(fields["plan"]),
+        "specs": escape(fields["specs"]),
+        "config": escape(fields["config"]),
+        "amount": escape(primary_amt),
+        "amount_alt": escape(alt_amt),
+        "card": escape(cipher.decrypt(card.number_enc).get_secret_value()[-4:]) if card else "—",
+        "bank": escape(clip_text(card.bank or card.label, 32)) if card else "—",
+        "deadline": escape(jalali_time(payment.expires_at)) if payment.expires_at else "—",
+    }
     caption = await render_text(
         session,
         "payment_review_caption",
         language,
-        {
-            "id": payment.id,
-            "order": payment.order_id or "—",
-            "amount": format_money(payment.unique_amount or payment.amount, "rial", label=unit),
-            "card": cipher.decrypt(card.number_enc).get_secret_value()[-4:] if card else "—",
-            "deadline": jalali_time(payment.expires_at) if payment.expires_at else "—",
-        },
+        caption_values,
         html=False,
     )
     if receipt.risk_score is not None:
@@ -84,31 +97,34 @@ async def review_content(
         last4 = (receipt.extracted_json or {}).get("destination_last4")
         reasons = [
             await render_text(session, f"receipt_flag_{flag}", language, html=False)
-            for flag in names[:6]
+            for flag in names[:4]
         ]
+        if receipt.observed_amount is not None:
+            obs_primary, obs_alt = await payment_summary.dual_amounts(
+                session, receipt.observed_amount, language
+            )
+            observed_label = f"{obs_primary} ({obs_alt})"
+        else:
+            observed_label = "—"
+        flags_text = " · ".join(reasons) or await render_text(
+            session, "receipt_flag_clear", language, html=False
+        )
         risk = await render_text(
             session,
             "payment_review_risk",
             language,
             {
-                "score": receipt.risk_score,
-                "amount": format_money(receipt.observed_amount, "rial", label=unit)
-                if receipt.observed_amount is not None
-                else "—",
-                "card": last4
+                "score": str(receipt.risk_score),
+                "amount": escape(observed_label),
+                "card": escape(last4)
                 if isinstance(last4, str) and len(last4) == 4 and last4.isdecimal()
                 else "—",
-                "flags": " · ".join(reasons)
-                or await render_text(
-                    session,
-                    "receipt_flag_clear",
-                    language,
-                    html=False,
-                ),
+                "flags": escape(clip_text(flags_text, 220)),
             },
             html=False,
         )
-        caption = f"{clip_text(caption, 660)}\n\n{risk}"
+        combined = f"{caption}\n\n{risk}"
+        caption = combined if len(combined.encode("utf-16-le")) <= 2048 else caption
     if keyboard is None:
         rows = []
         for command, key in (("a", "payment_review_approve"), ("r", "payment_review_reject")):

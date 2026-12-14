@@ -8,11 +8,18 @@ import { bytes, date, digits, integer, label, linkDelivery, money, num, string }
 import { EditButton, Listing } from "./Lists"
 import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, LinkDeliverySelect, Loading, PageHeader, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
 
-const serviceLabels: Record<Model<"OverviewStatus">["key"], { title: string; Icon: typeof Bot }> = {
+const serviceLabels: Record<string, { title: string; Icon: typeof Bot }> = {
   bot: { title: "ربات فروش", Icon: Bot },
   panel: { title: "پنل اتصال", Icon: Server },
   subscription: { title: "سرویس اشتراک", Icon: Link2 },
   tunnel: { title: "تونل", Icon: Radio },
+}
+
+function serviceMeta(item: Model<"OverviewStatus">): { title: string; Icon: typeof Bot } {
+  const known = serviceLabels[item.key]
+  if (known) return { title: item.label?.trim() || known.title, Icon: known.Icon }
+  const Icon = item.key.startsWith("tunnel:") ? Radio : item.key.startsWith("subscription") ? Link2 : Server
+  return { title: item.label?.trim() || item.key, Icon }
 }
 
 export function Dashboard() {
@@ -55,7 +62,7 @@ export function Dashboard() {
       <div className="dashboard-grid">
         <Section title="سلامت سرویس‌ها">
           {q.data.services_status.map(item => {
-            const meta = serviceLabels[item.key]
+            const meta = serviceMeta(item)
             const Icon = meta.Icon
             return <div className="dashboard-line" key={item.key}>
               <Icon size={18} aria-hidden="true" />
@@ -71,7 +78,7 @@ export function Dashboard() {
               ["قدیمی‌ترین کار معوق", q.data.oldest_due_seconds == null ? "—" : `${num(q.data.oldest_due_seconds)} ثانیه`],
               ["کارهای ناموفق", num(q.data.dead_letter_jobs)],
               ["تعمیرات خودکار", q.data.automatic_maintenance ? "فعال" : "غیرفعال"],
-              ...q.data.services_status.filter(item => item.detail).map(item => [serviceLabels[item.key].title, <bdi key={item.key}>{item.detail}</bdi>] as [string, React.ReactNode]),
+              ...q.data.services_status.filter(item => item.detail).map(item => [serviceMeta(item).title, <bdi key={item.key}>{item.detail}</bdi>] as [string, React.ReactNode]),
             ]} />
           </details>
         </Section>

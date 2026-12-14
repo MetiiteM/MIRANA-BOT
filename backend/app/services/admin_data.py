@@ -49,27 +49,7 @@ StatusState = Literal["healthy", "degraded", "down", "unconfigured"]
 ProbeState = Literal["healthy", "degraded", "down"]
 
 
-async def _probe_status(url: str, *, kind: str) -> tuple[StatusState, str, str | None]:
-    try:
-        async with (
-            asyncio.timeout(2),
-            httpx.AsyncClient(timeout=1.5, follow_redirects=False) as client,
-            client.stream("GET", url) as response,
-        ):
-            if not response.is_success:
-                state: StatusState = "down" if response.status_code >= 500 else "degraded"
-                return state, "قطع" if state == "down" else "خطا", f"HTTP {response.status_code}"
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(body) + len(chunk) > 65536:
-                    return "degraded", "نامشخص", "Oversized status response"
-                body.extend(chunk)
-    except (httpx.HTTPError, OSError, TimeoutError) as error:
-        return "down", "قطع", f"{kind}: {type(error).__name__}"
-    try:
-        payload = json.loads(body)
-    except (ValueError, RecursionError):
-        return "degraded", "نامشخص", "Invalid status response"
+def _interpret_status(payload: object, *, kind: str) -> tuple[StatusState, str, str | None]:
     if not isinstance(payload, dict) or not isinstance(payload.get("status"), str):
         return "degraded", "نامشخص", "Missing status"
     raw = payload["status"].strip().lower()
@@ -82,6 +62,80 @@ async def _probe_status(url: str, *, kind: str) -> tuple[StatusState, str, str |
     if raw in {"down", "error", "failed"}:
         return "down", "قطع", detail
     return "degraded", "نامشخص", "Unrecognized status"
+
+
+async def _fetch_status_json(
+    url: str, *, kind: str
+) -> tuple[dict[str, object] | None, tuple[StatusState, str, str | None]]:
+    try:
+        async with (
+            asyncio.timeout(2),
+            httpx.AsyncClient(timeout=1.5, follow_redirects=False) as client,
+            client.stream("GET", url) as response,
+        ):
+            if not response.is_success:
+                state: StatusState = "down" if response.status_code >= 500 else "degraded"
+                return None, (
+                    state,
+                    "قطع" if state == "down" else "خطا",
+                    f"HTTP {response.status_code}",
+                )
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > 65536:
+                    return None, ("degraded", "نامشخص", "Oversized status response")
+                body.extend(chunk)
+    except (httpx.HTTPError, OSError, TimeoutError) as error:
+        return None, ("down", "قطع", f"{kind}: {type(error).__name__}")
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return None, ("degraded", "نامشخص", "Invalid status response")
+    parsed = payload if isinstance(payload, dict) else None
+    return parsed, _interpret_status(payload, kind=kind)
+
+
+async def _probe_status(url: str, *, kind: str) -> tuple[StatusState, str, str | None]:
+    _, result = await _fetch_status_json(url, kind=kind)
+    return result
+
+
+_DEFAULT_PROBE_STATUS = _probe_status
+
+
+async def _probe_tunnel_bundle(
+    url: str,
+) -> tuple[tuple[StatusState, str, str | None], list[OverviewStatus]]:
+    if _probe_status is not _DEFAULT_PROBE_STATUS:
+        return await _probe_status(url, kind="tunnel"), []
+    payload, summary_result = await _fetch_status_json(url, kind="tunnel")
+    raw_tunnels = payload.get("tunnels") if payload is not None else None
+    if not isinstance(raw_tunnels, list):
+        return summary_result, []
+    items: list[OverviewStatus] = []
+    for raw_item in raw_tunnels:
+        if not isinstance(raw_item, dict):
+            continue
+        item_key = str(raw_item.get("key") or "").strip()
+        item_name = str(raw_item.get("name") or item_key).strip()
+        if not item_key or not item_name:
+            continue
+        raw_state = str(raw_item.get("state") or raw_item.get("status") or "unknown").strip()
+        item_state, fallback_summary, fallback_detail = _interpret_status(
+            {"status": raw_state}, kind="tunnel"
+        )
+        item_summary = str(raw_item.get("summary") or fallback_summary).strip()
+        item_detail = str(raw_item["detail"]).strip() if raw_item.get("detail") else fallback_detail
+        items.append(
+            OverviewStatus(
+                key=f"tunnel:{item_key}",
+                label=item_name,
+                state=item_state,
+                summary=item_summary,
+                detail=item_detail,
+            )
+        )
+    return summary_result, items
 
 
 async def dashboard(db: AsyncSession) -> Dashboard:
@@ -180,18 +234,18 @@ async def dashboard(db: AsyncSession) -> Dashboard:
         if sf is not None:
             storefront_enabled = sf.enabled
 
-    probe_tasks: list[tuple[str, asyncio.Task[tuple[StatusState, str, str | None]]]] = []
-    if sub_url:
-        probe_tasks.append(
-            ("subscription", asyncio.create_task(_probe_status(sub_url, kind="subscription")))
-        )
-    if tunnel_url:
-        probe_tasks.append(
-            ("tunnel", asyncio.create_task(_probe_status(tunnel_url, kind="tunnel")))
-        )
-    probe_results: dict[str, tuple[StatusState, str, str | None]] = {}
-    for key, task in probe_tasks:
-        probe_results[key] = await task
+    sub_task = asyncio.create_task(_probe_status(sub_url, kind="subscription")) if sub_url else None
+    tunnel_task = asyncio.create_task(_probe_tunnel_bundle(tunnel_url)) if tunnel_url else None
+    sub_overview = (
+        await sub_task
+        if sub_task is not None
+        else ("unconfigured", "پایش تنظیم‌نشده", "آدرس پایش وضعیت اشتراک در تنظیمات ثبت نشده است.")
+    )
+    tunnel_overview, tunnel_items = (
+        await tunnel_task
+        if tunnel_task is not None
+        else (("unconfigured", "تنظیم‌نشده", "آدرس پایش تونل در تنظیمات ثبت نشده است."), [])
+    )
 
     alerts: list[DashboardAlert] = []
 
@@ -338,10 +392,6 @@ async def dashboard(db: AsyncSession) -> Dashboard:
             )
         )
 
-    sub_overview = probe_results.get(
-        "subscription",
-        ("unconfigured", "پایش تنظیم‌نشده", "آدرس پایش وضعیت اشتراک در تنظیمات ثبت نشده است."),
-    )
     if sub_overview[0] in {"down", "degraded"}:
         alerts.append(
             DashboardAlert(
@@ -355,18 +405,26 @@ async def dashboard(db: AsyncSession) -> Dashboard:
             )
         )
 
-    tunnel_overview = probe_results.get(
-        "tunnel",
-        ("unconfigured", "تنظیم‌نشده", "آدرس پایش تونل در تنظیمات ثبت نشده است."),
-    )
-    if tunnel_overview[0] in {"down", "degraded"}:
+    affected_tunnels = [
+        item.label or item.key for item in tunnel_items if item.state in {"down", "degraded"}
+    ]
+    if tunnel_overview[0] in {"down", "degraded"} or affected_tunnels:
+        severity_state = (
+            "down"
+            if tunnel_overview[0] == "down" or any(item.state == "down" for item in tunnel_items)
+            else "degraded"
+        )
         alerts.append(
             DashboardAlert(
-                code=f"tunnel_{tunnel_overview[0]}",
-                severity="critical" if tunnel_overview[0] == "down" else "warning",
+                code=f"tunnel_{severity_state}",
+                severity="critical" if severity_state == "down" else "warning",
                 title="اختلال در ارتباط تونل",
-                cause="مسیر بین سرور ایران و خارج قطع شده یا پاسخ وضعیت تونل نامشخص است.",
-                action="سرویس `femitun` و مسیرهای فعال را در کنسول تونل بررسی کنید.",
+                cause=(
+                    f"وضعیت ناپایدار یا قطعی در: {'، '.join(affected_tunnels)}"
+                    if affected_tunnels
+                    else "مسیر بین سرور ایران و خارج قطع شده یا پاسخ وضعیت تونل نامشخص است."
+                ),
+                action="سرویس‌های تونل و مسیرهای فعال را بررسی کنید.",
                 route="/settings",
                 detail=tunnel_overview[2],
             )
@@ -386,11 +444,17 @@ async def dashboard(db: AsyncSession) -> Dashboard:
             summary=sub_overview[1],
             detail=sub_overview[2],
         ),
-        OverviewStatus(
-            key="tunnel",
-            state=tunnel_overview[0],
-            summary=tunnel_overview[1],
-            detail=tunnel_overview[2],
+        *(
+            tunnel_items
+            if tunnel_items
+            else [
+                OverviewStatus(
+                    key="tunnel",
+                    state=tunnel_overview[0],
+                    summary=tunnel_overview[1],
+                    detail=tunnel_overview[2],
+                )
+            ]
         ),
     ]
 

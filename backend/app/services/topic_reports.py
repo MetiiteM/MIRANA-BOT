@@ -7,12 +7,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.jobs import queue
 from app.models import Order, ServiceEvent, WalletEntry
 from app.services import defaults
+from app.services.bot_content import clip_text
 from app.services.settings import SettingsStore
 
 DELIVER = "operations.topic_report"
 DELIVER_BACKUP = "operations.topic_backup"
 DAILY = "operations.daily_report"
 TEHRAN = ZoneInfo("Asia/Tehran")
+_MAX_TEXT = 240
+
+
+def _clean_value(value: str | int) -> str | int:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise TypeError("Topic report values must be strings or integers.")
+    if isinstance(value, str):
+        return clip_text(" ".join(value.split()), _MAX_TEXT) or "—"
+    return value
 
 
 async def enqueue(
@@ -22,7 +32,7 @@ async def enqueue(
     event_key: str,
     *,
     job_type: str = DELIVER,
-    **values: int,
+    **values: str | int,
 ) -> bool:
     routes = await SettingsStore().get(db, defaults.ADMIN_TOPICS)
     destination: defaults.TopicDestination | None = getattr(routes, topic)
@@ -36,7 +46,7 @@ async def enqueue(
             "template": template,
             "chat_id": destination.chat_id,
             "thread_id": destination.thread_id,
-            "values": {key: value for key, value in values.items()},
+            "values": {key: _clean_value(value) for key, value in values.items()},
         },
         dedupe_key=f"topic:{topic}:{event_key}:{destination.chat_id}:{destination.thread_id}",
     )
