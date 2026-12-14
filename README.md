@@ -24,7 +24,7 @@ for the Linux user running the command.
 Paste this single command into an interactive Bash session on the server.
 
 ```bash
-git clone -b v0.5.18 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
+git clone -b v0.5.19 git@github.com:MetiiteM/MIRANA-BOT && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer checks the host, sets up Docker Compose as needed, and installs

@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import UTC, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -50,23 +51,29 @@ ProbeState = Literal["healthy", "degraded", "down"]
 
 async def _probe_status(url: str, *, kind: str) -> tuple[StatusState, str, str | None]:
     try:
-        async with httpx.AsyncClient(timeout=1.5, follow_redirects=False) as client:
-            response = await client.get(url)
+        async with (
+            asyncio.timeout(2),
+            httpx.AsyncClient(timeout=1.5, follow_redirects=False) as client,
+            client.stream("GET", url) as response,
+        ):
+            if not response.is_success:
+                state: StatusState = "down" if response.status_code >= 500 else "degraded"
+                return state, "قطع" if state == "down" else "خطا", f"HTTP {response.status_code}"
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > 65536:
+                    return "degraded", "نامشخص", "Oversized status response"
+                body.extend(chunk)
     except (httpx.HTTPError, OSError, TimeoutError) as error:
         return "down", "قطع", f"{kind}: {type(error).__name__}"
-    if response.status_code == 503:
-        return "down", "قطع", f"{kind}: HTTP 503"
-    if response.status_code >= 400:
-        return "degraded", "خطا", f"{kind}: HTTP {response.status_code}"
     try:
-        payload = response.json()
-    except ValueError:
-        return "healthy", "پایدار" if kind == "tunnel" else "هماهنگ", f"HTTP {response.status_code}"
-    if not isinstance(payload, dict):
-        return "healthy", "پایدار" if kind == "tunnel" else "هماهنگ", None
-    raw = str(payload.get("status", "")).lower()
-    checked = payload.get("checked_at")
-    detail = f"status={raw}" + (f" · {checked}" if isinstance(checked, str) and checked else "")
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return "degraded", "نامشخص", "Invalid status response"
+    if not isinstance(payload, dict) or not isinstance(payload.get("status"), str):
+        return "degraded", "نامشخص", "Missing status"
+    raw = payload["status"].strip().lower()
+    detail = f"status={raw}"
     if raw in {"up", "ok", "healthy", "synced"}:
         return "healthy", "پایدار" if kind == "tunnel" else "هماهنگ", detail
     if raw in {"degraded", "stale", "delayed", "unknown"}:
@@ -74,7 +81,7 @@ async def _probe_status(url: str, *, kind: str) -> tuple[StatusState, str, str |
         return "degraded", label, detail
     if raw in {"down", "error", "failed"}:
         return "down", "قطع", detail
-    return "healthy", "پایدار" if kind == "tunnel" else "هماهنگ", detail
+    return "degraded", "نامشخص", "Unrecognized status"
 
 
 async def dashboard(db: AsyncSession) -> Dashboard:

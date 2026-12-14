@@ -50,6 +50,7 @@ from app.services import (
     audit,
     checkout,
     defaults,
+    femify,
     ledger,
     storefronts,
     subscriptions,
@@ -57,6 +58,7 @@ from app.services import (
     telegram_admin,
 )
 from app.services.seed import seed
+from app.services.settings import SettingsStore
 from tests.integration.test_bot_runtime import (
     Sessions,
     StubTelegram,
@@ -140,6 +142,16 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
                 == "0023_config_name_limit"
             )
             assert (await db.get_one(Admin, owner_id)).username == "local-owner"
+            store = SettingsStore()
+            await store.set(db, defaults.PANEL_SUBSCRIPTION, False, actor=audit.SYSTEM)
+            assert await femify.prepare(db) == 0
+            assert await subscriptions.use_panel_subscription(db)
+            assert await store.get(db, defaults.CONFIG_STATS_MODE) == "separate"
+            owner_actor = audit.Actor("admin", owner_id)
+            await store.set(db, defaults.PANEL_SUBSCRIPTION, False, actor=owner_actor)
+            assert await femify.prepare(db) == 0
+            assert not await subscriptions.use_panel_subscription(db)
+            await store.set(db, defaults.PANEL_SUBSCRIPTION, True, actor=owner_actor)
             rows = list(await db.scalars(select(Plan)))
             assert sorted((plan.duration_days, plan.traffic_bytes // 1024**3) for plan in rows) == [
                 (7, 1),

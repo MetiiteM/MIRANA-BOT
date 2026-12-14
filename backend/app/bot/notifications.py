@@ -169,6 +169,16 @@ class TelegramDelivery:
                 },
                 html=True,
             )
+            if mode == "subscription" and stats_mode != "off":
+                stats = await render_text(
+                    session,
+                    "subscription_stats",
+                    language,
+                    {"stats": subscriptions.format_stats_text(service, language)},
+                    html=True,
+                )
+                separator = {"inline": " · ", "separate": "\n\n", "both": "\n"}[stats_mode]
+                details = f"{details}{separator}{stats}"
             if mode == "config" and url is None:
                 unavailable = await render_text(session, "config_unavailable", language, html=False)
                 message = f"{message}\n\n{unavailable}"

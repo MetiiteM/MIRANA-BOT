@@ -1,5 +1,12 @@
 # Decisions
 
+## Monitoring and subscription usage in 0.5.19
+
+Only recognized successful status responses can turn a probe green. The
+dashboard discards unrecognized payloads to avoid echoing remote content.
+FemiSub reads its own usage preference when producing a subscription. Mirana
+keeps subscription URLs intact and formats the Telegram message locally.
+
 ## Unified dashboard overview and smart alerts
 
 Extend `GET /api/admin/dashboard` with Tehran-day sales counts, pending

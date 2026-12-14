@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.5.19
+
+- Flag ambiguous health responses and redirects, bound the probe time and size,
+  and report server errors as outages.
+- Show remaining data and time alongside Telegram subscription delivery and
+  refresh untouched Femify defaults when reapplying the selected preset.
 
 - Added configurable random config name tags (`off`/`digits`/`alpha`, prefix or
   suffix, 2–8 characters), expanded `config_name` to 128 characters (`0023`),

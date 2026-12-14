@@ -135,6 +135,9 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
         plan = await session.get_one(Plan, plan_id)
         plan.name = "50 گیگ 30 روز"
         plan.traffic_bytes = 50 * 1024**3
+        await SettingsStore().set(
+            session, defaults.CONFIG_STATS_MODE, "separate", actor=audit.SYSTEM
+        )
         await SettingsStore().set(session, defaults.CONFIG_PREFIX, "Femify", actor=audit.SYSTEM)
         await SettingsStore().set(session, defaults.CONFIG_SUFFIX, "VIP", actor=audit.SYSTEM)
     await feed(runtime, command_payload(1))
@@ -199,6 +202,7 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     assert photo.photo.data.startswith(b"\x89PNG\r\n\x1a\n")
     assert photo.caption and "https://subscription.example.invalid/" in photo.caption
     assert config_name in photo.caption
+    assert "باقی‌مانده: 50 GB" in photo.caption
     assert "اسکن" in photo.caption
     await feed(runtime, callback_payload(6, callback_for(home, "📦 سرویس‌های من")))
     await feed(runtime, callback_payload(7, first_callback(stub.screens[-1])))

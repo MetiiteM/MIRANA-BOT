@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from aiogram.methods import SendMessage
 from pydantic import SecretStr
@@ -60,6 +61,34 @@ from tests.integration.test_commerce import Sessions
 from tests.integration.test_payments import CHAT
 
 pytestmark = pytest.mark.asyncio
+
+
+@pytest.mark.parametrize(
+    ("code", "body", "expected"),
+    [
+        (200, '{"status":"synced"}', "healthy"),
+        (200, '{"status":"down"}', "down"),
+        (200, '{"status":"stale"}', "degraded"),
+        (200, '{"status":"other"}', "degraded"),
+        (200, "{}", "degraded"),
+        (200, "[]", "degraded"),
+        (200, "<html>Login</html>", "degraded"),
+        (302, '{"status":"ok"}', "degraded"),
+        (502, "error", "down"),
+        (200, " " * 65537 + '{"status":"ok"}', "degraded"),
+    ],
+    ids=["ok", "down", "stale", "unknown", "missing", "list", "html", "redirect", "502", "large"],
+)
+async def test_dashboard_status_contract(
+    monkeypatch: pytest.MonkeyPatch, code: int, body: str, expected: str
+) -> None:
+    async def respond(self: httpx.AsyncClient, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(code, text=body, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "_send_single_request", respond)
+    for kind in ("subscription", "tunnel"):
+        state, _, _ = await admin_data._probe_status("https://status.invalid/", kind=kind)
+        assert state == expected
 
 
 async def owner(db) -> audit.Actor:

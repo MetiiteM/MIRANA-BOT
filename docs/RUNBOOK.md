@@ -201,7 +201,7 @@ To get the new menu on an older installation, update the existing checkout
 once. Run this from the directory containing `MIRANA-BOT`.
 
 ```bash
-git -C MIRANA-BOT fetch origin tag v0.5.18 && git -C MIRANA-BOT checkout --detach v0.5.18 && bash MIRANA-BOT/deploy/install.sh --setup
+git -C MIRANA-BOT fetch origin tag v0.5.19 && git -C MIRANA-BOT checkout --detach v0.5.19 && bash MIRANA-BOT/deploy/install.sh --setup
 ```
 
 The installer preserves host settings and uses the same encrypted backup
@@ -324,6 +324,18 @@ location. Archives over the Telegram upload limit remain available on the
 server and the topic receives a status message.
 
 ## Check Femify subscription delivery
+
+On an existing Femify bot, reapply the named preset as described below to fill
+untouched defaults. Check the selected bot's prefix, random tag mode, stats
+mode and panel subscription switch. An administrator's saved overrides win.
+The bot displays remaining data and days in Telegram. FemiSub independently
+controls the client list using its own `usage` setting. Choose `separate` there
+to preserve the client email and show usage as an extra entry.
+
+Monitor a dedicated status endpoint returning a JSON object with a `status`
+string. Only `up`, `healthy`, `ok` and `synced` count as healthy. A login
+page, redirect or unknown JSON format triggers a warning. Never use a
+customer subscription URL as a health probe.
 
 Select Femify in the dashboard. In its 3x-ui panel settings, set the
 subscription base to `https://uwu.femify.shop/sub`. In Bot settings, choose

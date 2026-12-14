@@ -631,6 +631,7 @@ TEXTS = {
     },
     "open_service": {"fa": "📦 مشاهدهٔ سرویس", "en": "📦 View service"},
     "stats_info_label": {"fa": "اطلاعات اشتراک", "en": "Subscription info"},
+    "subscription_stats": {"fa": "📊 باقی‌مانده: {{ stats }}", "en": "📊 Remaining: {{ stats }}"},
     "stats_remaining_days": {"fa": "{{ days }} روز", "en": "{{ days }}d"},
     "stats_unlimited": {"fa": "نامحدود", "en": "Unlimited"},
     "notice_adjusted": {

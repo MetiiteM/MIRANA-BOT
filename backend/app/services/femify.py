@@ -140,20 +140,29 @@ async def prepare(db: AsyncSession) -> int:
     store = SettingsStore()
     current = await store.get(db, defaults.PLAN_FAMILIES)
     if not current:
-        if db.info.get("storefront") is not None:
-            await store.set(db, defaults.PANEL_SUBSCRIPTION, True, actor=audit.SYSTEM)
         await store.set(
             db, defaults.PLAN_FAMILIES, [family for family, _, _ in FAMILIES], actor=audit.SYSTEM
         )
     elif not {family.key for family, _, _ in FAMILIES} <= {family.key for family in current}:
         raise InvalidOperation("The database has a different plan-family configuration.")
 
+    if db.info.get("storefront") is not None:
+        await lock_key(db, "settings", defaults.PANEL_SUBSCRIPTION.key)
+        panel_row = await db.get(Setting, defaults.PANEL_SUBSCRIPTION.key)
+        if panel_row is None or panel_row.updated_by is None:
+            await store.set(db, defaults.PANEL_SUBSCRIPTION, True, actor=audit.SYSTEM)
+    await lock_key(db, "settings", defaults.CONFIG_PREFIX.key)
     prefix_row = await db.get(Setting, defaults.CONFIG_PREFIX.key)
     if prefix_row is None or (prefix_row.updated_by is None and prefix_row.value_json == ""):
         await store.set(db, defaults.CONFIG_PREFIX, "Femify -", actor=audit.SYSTEM)
+    await lock_key(db, "settings", defaults.CONFIG_RANDOM_MODE.key)
     random_row = await db.get(Setting, defaults.CONFIG_RANDOM_MODE.key)
     if random_row is None or (random_row.updated_by is None and random_row.value_json == "off"):
         await store.set(db, defaults.CONFIG_RANDOM_MODE, "digits", actor=audit.SYSTEM)
+    await lock_key(db, "settings", defaults.CONFIG_STATS_MODE.key)
+    stats_row = await db.get(Setting, defaults.CONFIG_STATS_MODE.key)
+    if stats_row is None or (stats_row.updated_by is None and stats_row.value_json == "off"):
+        await store.set(db, defaults.CONFIG_STATS_MODE, "separate", actor=audit.SYSTEM)
 
     for key, translations in TEXTS.items():
         for language, value in translations.items():
