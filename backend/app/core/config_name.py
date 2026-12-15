@@ -10,6 +10,7 @@ AFFIX_LIMIT = 16
 FULL_LIMIT = 128
 RandomMode = Literal["off", "digits", "alpha"]
 RandomPosition = Literal["suffix", "prefix"]
+AffixMode = Literal["custom", "random_digits", "random_alpha", "invoice", "off"]
 _DIGITS = "0123456789"
 _ALPHA = "23456789abcdefghjkmnpqrstuvwxyz"
 

@@ -201,15 +201,35 @@ async def _existing_order(session: AsyncSession, key: str, user_id: int) -> Orde
     return order
 
 
-async def _build_config_name(session: AsyncSession, requested_name: str) -> str:
+def _resolve_affix(mode: str, custom_value: str, random_length: int, invoice_id: int) -> str:
+    if mode == "off":
+        return ""
+    if mode == "random_digits":
+        return random_tag("digits", random_length)
+    if mode == "random_alpha":
+        return random_tag("alpha", random_length)
+    if mode == "invoice":
+        return str(invoice_id)
+    return custom_value
+
+
+async def _build_config_name(session: AsyncSession, requested_name: str, *, invoice_id: int) -> str:
     store = SettingsStore()
+    prefix_mode = await store.get(session, defaults.CONFIG_PREFIX_MODE)
+    suffix_mode = await store.get(session, defaults.CONFIG_SUFFIX_MODE)
     random_mode = await store.get(session, defaults.CONFIG_RANDOM_MODE)
     random_position = await store.get(session, defaults.CONFIG_RANDOM_POSITION)
     random_length = await store.get(session, defaults.CONFIG_RANDOM_LENGTH)
+    prefix = _resolve_affix(
+        prefix_mode, await store.get(session, defaults.CONFIG_PREFIX), random_length, invoice_id
+    )
+    suffix = _resolve_affix(
+        suffix_mode, await store.get(session, defaults.CONFIG_SUFFIX), random_length, invoice_id
+    )
     return full_name(
-        await store.get(session, defaults.CONFIG_PREFIX),
+        prefix,
         requested_name,
-        await store.get(session, defaults.CONFIG_SUFFIX),
+        suffix,
         random_value=random_tag(random_mode, random_length),
         random_position=random_position,
     )
@@ -227,9 +247,6 @@ async def _quote(
 ) -> Order:
     now = await queue.database_now(session)
     minutes = await SettingsStore().get(session, defaults.PAYMENT_WINDOW)
-    config_name = (
-        await _build_config_name(session, requested_name) if requested_name is not None else None
-    )
     order = Order(
         user_id=user_id,
         plan_id=offer.plan_id,
@@ -240,10 +257,14 @@ async def _quote(
         is_trial=offer.is_trial,
         expires_at=now + timedelta(minutes=minutes),
         idempotency_key=key,
-        intent=Intent(offer=offer, config_name=config_name).model_dump(mode="json"),
+        intent=Intent(offer=offer, config_name=None).model_dump(mode="json"),
     )
     session.add(order)
     await session.flush()
+    if requested_name is not None:
+        config_name = await _build_config_name(session, requested_name, invoice_id=order.id)
+        order.intent = Intent(offer=offer, config_name=config_name).model_dump(mode="json")
+        await session.flush()
     await transition(session, order, "awaiting_payment", audit.Actor("user", user_id))
     return order
 
@@ -316,7 +337,7 @@ async def rename_order_config(
     ):
         raise CommerceError("This order cannot be renamed now.")
     current = intent_for(order)
-    updated_name = await _build_config_name(session, requested_name)
+    updated_name = await _build_config_name(session, requested_name, invoice_id=order.id)
     order.intent = Intent(offer=current.offer, config_name=updated_name).model_dump(mode="json")
     await session.flush()
     return order

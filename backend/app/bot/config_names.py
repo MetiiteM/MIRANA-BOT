@@ -2,7 +2,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from app.bot.commerce import CommerceView, _id
-from app.core.config_name import CUSTOMER_LIMIT, customer_name
+from app.core.config_name import CUSTOMER_LIMIT, customer_name, random_tag
 from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
 
 
@@ -20,10 +20,14 @@ def _back(command: str) -> str:
 async def _prompt(
     view: CommerceView, command: str, message_id: int, *, invalid: bool = False
 ) -> None:
+    rows = [
+        await view.action("config_name_random", "rn", style="primary"),
+        await view.action("back", _back(command)),
+    ]
     await view.send(
         "config_name_invalid" if invalid else "config_name_prompt",
         {"limit": CUSTOMER_LIMIT},
-        [await view.action("back", _back(command))],
+        rows,
         edit_message_id=message_id,
     )
 
@@ -36,17 +40,12 @@ async def ask(view: CommerceView, command: str, state: FSMContext) -> None:
     await _prompt(view, command, view.message.message_id)
 
 
-async def submit(view: CommerceView, state: FSMContext) -> None:
+async def _apply_name(view: CommerceView, state: FSMContext, name: str) -> None:
     draft = await state.get_data()
     command, message_id = draft.get("config_name_command"), draft.get("config_name_message")
     if not isinstance(command, str) or type(message_id) is not int:
         await state.clear()
         await view.send("unavailable", rows=[await view.action("back", "h")])
-        return
-    try:
-        name = customer_name(view.message.text or "")
-    except InvalidOperation:
-        await _prompt(view, command, message_id, invalid=True)
         return
     try:
         if command.startswith("e:"):
@@ -66,3 +65,22 @@ async def submit(view: CommerceView, state: FSMContext) -> None:
             edit_message_id=message_id,
         )
     await state.clear()
+
+
+async def random_pick(view: CommerceView, state: FSMContext) -> None:
+    await _apply_name(view, state, random_tag("alpha", 4))
+
+
+async def submit(view: CommerceView, state: FSMContext) -> None:
+    draft = await state.get_data()
+    command, message_id = draft.get("config_name_command"), draft.get("config_name_message")
+    if not isinstance(command, str) or type(message_id) is not int:
+        await state.clear()
+        await view.send("unavailable", rows=[await view.action("back", "h")])
+        return
+    try:
+        name = customer_name(view.message.text or "")
+    except InvalidOperation:
+        await _prompt(view, command, message_id, invalid=True)
+        return
+    await _apply_name(view, state, name)

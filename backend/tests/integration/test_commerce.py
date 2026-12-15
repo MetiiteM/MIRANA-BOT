@@ -165,10 +165,8 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     location = first_callback(stub.screens[-1])
     await feed(runtime, callback_payload(4, location))
     await feed(runtime, callback_payload(5, location))
-    assert "در انتظار پرداخت" in stub.screens[-1].text
-    rename_cb = callback_for(stub.screens[-1], "✏️ تغییر نام کانفیگ")
-    await feed(runtime, callback_payload(6, rename_cb))
     assert "نام کانفیگ" in stub.screens[-1].text
+    assert callback_for(stub.screens[-1], "🎲 نام تصادفی")
     await feed(runtime, text_payload(25, "bad#name"))
     assert "نویسه" in stub.screens[-1].text
     await feed(runtime, text_payload(26, "خانه ۲"))
@@ -358,7 +356,6 @@ async def test_femify_drafts_publish_to_their_own_family(sessions: Sessions) -> 
     assert products.text == stub.screens[-1].text
     await feed(runtime, callback_payload(8, first_callback(products)))
     await feed(runtime, callback_payload(9, first_callback(stub.screens[-1])))
-    await feed(runtime, callback_payload(10, callback_for(stub.screens[-1], "✏️ تغییر نام کانفیگ")))
     await feed(runtime, text_payload(11, "Softie config"))
     assert "50,000 تومان" in stub.screens[-1].text
     async with sessions() as session:
@@ -739,3 +736,32 @@ async def test_clean_xui_email_and_sync_panel_deletion(sessions: Sessions) -> No
     assert isinstance(notice, SendMessage)
     assert f"#{service_id}" in notice.text
     assert "حذف" in notice.text
+
+
+async def test_random_name_button_and_configurable_affix_modes(sessions: Sessions) -> None:
+    runtime, stub, config = await init_bot(sessions)
+    cipher = SecretBox(config)
+    _, plan_id, location_id, _ = await configure(sessions, cipher)
+    async with sessions.begin() as session:
+        store = SettingsStore()
+        await store.set(session, defaults.CONFIG_PREFIX_MODE, "custom", actor=audit.SYSTEM)
+        await store.set(session, defaults.CONFIG_PREFIX, "Femify -", actor=audit.SYSTEM)
+        await store.set(session, defaults.CONFIG_SUFFIX_MODE, "invoice", actor=audit.SYSTEM)
+        await store.set(session, defaults.CONFIG_RANDOM_LENGTH, 4, actor=audit.SYSTEM)
+
+    await feed(runtime, command_payload(1))
+    await feed(runtime, callback_payload(2, callback_for(stub.screens[-1], "🛒 خرید اشتراک")))
+    await feed(runtime, callback_payload(3, first_callback(stub.screens[-1])))
+    await feed(runtime, callback_payload(4, first_callback(stub.screens[-1])))
+    assert "نام کانفیگ" in stub.screens[-1].text
+    await feed(runtime, callback_payload(5, callback_for(stub.screens[-1], "🎲 نام تصادفی")))
+    assert "در انتظار پرداخت" in stub.screens[-1].text
+    async with sessions() as session:
+        order = await session.scalar(select(Order))
+        assert order is not None
+        name = orders.intent_for(order).config_name
+        assert name is not None
+        assert name.startswith("Femify - ") and name.endswith(f"-{order.id}")
+        middle = name.removeprefix("Femify - ").removesuffix(f"-{order.id}")
+        assert len(middle) == 4 and middle.isalnum()
+        assert plan_id > 0 and location_id > 0

@@ -15,7 +15,7 @@ from pydantic import (
 )
 
 from app.core.config import LinkDelivery
-from app.core.config_name import RandomMode, RandomPosition, affix
+from app.core.config_name import AffixMode, RandomMode, RandomPosition, affix
 from app.core.errors import InvalidOperation
 from app.payments.verification.rules import RiskPolicy
 from app.services.operations_texts import TEXTS as OPERATIONS_TEXTS
@@ -102,8 +102,14 @@ def _config_affix(value: str) -> str:
         raise ValueError(str(error)) from None
 
 
+CONFIG_PREFIX_MODE = Definition(
+    "config_name_prefix_mode", "string", "custom", TypeAdapter(AffixMode)
+)
 CONFIG_PREFIX = Definition(
     "config_name_prefix", "string", "", TypeAdapter(Annotated[str, AfterValidator(_config_affix)])
+)
+CONFIG_SUFFIX_MODE = Definition(
+    "config_name_suffix_mode", "string", "custom", TypeAdapter(AffixMode)
 )
 CONFIG_SUFFIX = Definition(
     "config_name_suffix", "string", "", TypeAdapter(Annotated[str, AfterValidator(_config_affix)])
@@ -270,7 +276,9 @@ SETTINGS = (
     PLAN_BUTTON_STYLE,
     LINK_DELIVERY,
     PANEL_SUBSCRIPTION,
+    CONFIG_PREFIX_MODE,
     CONFIG_PREFIX,
+    CONFIG_SUFFIX_MODE,
     CONFIG_SUFFIX,
     CONFIG_RANDOM_MODE,
     CONFIG_RANDOM_POSITION,
@@ -299,9 +307,12 @@ TEXTS = {
     **RECEIPT_TEXTS,
     **TELEGRAM_ADMIN_TEXTS,
     "config_name_prompt": {
-        "fa": "نام کانفیگ\n\nچه اسمی روی کانفیگ بگذاریم؟ نام را در همین چت بفرستید.",
-        "en": "Configuration name\n\nWhat would you like to call this config? Send its name here.",
+        "fa": "نام کانفیگ\n\nچه اسمی روی کانفیگ بگذاریم؟ نام دلخواه را در همین چت بفرستید "
+        "یا دکمهٔ «🎲 نام تصادفی» را بزنید.",
+        "en": "Configuration name\n\nWhat would you like to call this config? "
+        "Send a name here or tap 🎲 Random name.",
     },
+    "config_name_random": {"fa": "🎲 نام تصادفی", "en": "🎲 Random name"},
     "config_name_invalid": {
         "fa": "نام کانفیگ\n\nتا {{ limit }} نویسه. حرف، عدد، فاصله، نقطه، خط تیره و زیرخط مجازند.",
         "en": "Configuration name\n\nUse up to {{ limit }} characters. "

@@ -228,7 +228,7 @@ async def handle_callback(
     if await state.get_state() in {
         SubscriptionInput.waiting.state,
         config_names.ConfigNameInput.waiting.state,
-    }:
+    } and not (target.kind == "c" and target.value == "rn"):
         await state.clear()
     if target.kind == "s":
         await _ack_callback(query)
@@ -265,8 +265,10 @@ async def handle_callback(
                 await _unavailable(query, ctx, views)
         elif target.value == "i":
             await prompt_subscription(CommerceView(message, ctx, views), state)
-        elif target.value.startswith("e:"):
+        elif target.value.startswith(("n:", "t:", "e:")):
             await config_names.ask(CommerceView(message, ctx, views), target.value, state)
+        elif target.value == "rn":
+            await config_names.random_pick(CommerceView(message, ctx, views), state)
         elif target.value.startswith("k:"):
             view = CommerceView(message, ctx, views)
             try:
