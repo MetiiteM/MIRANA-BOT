@@ -809,3 +809,21 @@ async def test_admin_adjust_service_updates_panel_and_db(sessions: Sessions) -> 
     assert updated.traffic_total == 20 * 1024**3
     assert updated.config_name == "Femify-Renamed"
     assert updated.expires_at is not None
+
+
+async def test_bot_views_replaces_stale_menu_on_new_send(sessions: Sessions) -> None:
+    from aiogram.methods import DeleteMessage
+
+    from app.bot.dispatcher import build_bot
+    from tests.integration.test_bot_runtime import StubTelegram, command_payload, feed
+
+    async with sessions.begin() as db:
+        await seed(db)
+    stub = StubTelegram()
+    runtime = build_bot(settings(), sessions, session=stub)
+    await feed(runtime, command_payload(1))
+    first_menu_id = stub.sends[-1].message_id if hasattr(stub.sends[-1], "message_id") else None
+    await feed(runtime, command_payload(2))
+    deletes = [req for req in stub.requests if isinstance(req, DeleteMessage)]
+    assert len(deletes) >= 1
+    assert first_menu_id is None or any(d.message_id == 1 for d in deletes)

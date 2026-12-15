@@ -306,9 +306,15 @@ class CommerceView:
         else:
             await self.send(key, values, rows, edit_message_id=edit_message_id)
 
-    async def discount_prompt(self, order_id: int, *, invalid: bool = False) -> None:
+    async def discount_prompt(
+        self, order_id: int, *, invalid: bool = False, edit_message_id: int | None = None
+    ) -> None:
         rows = [await self.action("back", f"o:{compact_id(order_id)}")]
-        await self.send("discount_invalid" if invalid else "discount_prompt", rows=rows)
+        await self.send(
+            "discount_invalid" if invalid else "discount_prompt",
+            rows=rows,
+            edit_message_id=edit_message_id,
+        )
 
     async def show_quote(self, order_id: int) -> None:
         async with self.views.sessions() as session:

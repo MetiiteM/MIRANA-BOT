@@ -97,6 +97,20 @@ def _is_edit_gone(error: TelegramBadRequest) -> bool:
     )
 
 
+async def delete_quietly(message: Message) -> None:
+    try:
+        await message.delete()
+    except TelegramBadRequest:
+        pass
+
+
+def _has_copy_action(message: Message) -> bool:
+    markup = message.reply_markup
+    if markup is None:
+        return False
+    return any(btn.copy_text is not None for row in markup.inline_keyboard for btn in row)
+
+
 class BotViews:
     def __init__(
         self, sessions: async_sessionmaker[AsyncSession], signer: CallbackSigner, settings: Settings
@@ -106,6 +120,32 @@ class BotViews:
         self.texts = TextCatalog(sessions)
         self.cipher = SecretBox(settings)
         self.development = settings.app_environment == "development"
+        self._active_menus: dict[tuple[int, int], int] = {}
+
+    def _track_menu(self, message: Message, message_id: int) -> None:
+        if message.bot is None:
+            return
+        if len(self._active_menus) >= 4096:
+            self._active_menus.pop(next(iter(self._active_menus)), None)
+        self._active_menus[(message.bot.id, message.chat.id)] = message_id
+
+    async def _replace_menu(self, message: Message, sent_id: int) -> None:
+        if message.bot is None:
+            return
+        key = (message.bot.id, message.chat.id)
+        prev_id = self._active_menus.get(key)
+        self._track_menu(message, sent_id)
+        if prev_id is None or prev_id == sent_id:
+            return
+        try:
+            await message.bot.delete_message(message.chat.id, prev_id)
+        except TelegramBadRequest:
+            try:
+                await message.bot.edit_message_reply_markup(
+                    chat_id=message.chat.id, message_id=prev_id, reply_markup=None
+                )
+            except TelegramBadRequest:
+                pass
 
     async def menu(self) -> MenuTree:
         async with self.sessions() as session:
@@ -167,9 +207,11 @@ class BotViews:
                     parse_mode=parse_mode,
                     reply_markup=markup,
                 )
+                self._track_menu(message, edit_message_id)
                 return
             except TelegramBadRequest as error:
                 if _is_unchanged(error):
+                    self._track_menu(message, edit_message_id)
                     return
                 if not _is_edit_gone(error):
                     raise
@@ -178,16 +220,20 @@ class BotViews:
             try:
                 if message.text is not None:
                     await message.edit_text(text, parse_mode=parse_mode, reply_markup=markup)
+                    self._track_menu(message, message.message_id)
                     return
-                # Removing a media message's controls also claims this transition.
-                # Telegram rejects repeated removal as unchanged.
-                await message.edit_reply_markup(reply_markup=None)
+                if not _has_copy_action(message):
+                    # Removing a media message's controls also claims this transition.
+                    # Telegram rejects repeated removal as unchanged.
+                    await message.edit_reply_markup(reply_markup=None)
             except TelegramBadRequest as error:
                 if _is_unchanged(error):
                     return
                 if not _is_edit_gone(error):
                     raise
-        await message.answer(text, parse_mode=parse_mode, reply_markup=markup)
+        sent = await message.answer(text, parse_mode=parse_mode, reply_markup=markup)
+        if sent is not None:
+            await self._replace_menu(message, sent.message_id)
 
     async def back_button(
         self,

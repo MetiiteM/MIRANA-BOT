@@ -2,6 +2,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from app.bot.commerce import CommerceView, _id
+from app.bot.views import delete_quietly
 from app.core.config_name import CUSTOMER_LIMIT, customer_name, random_tag
 from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
 
@@ -74,12 +75,14 @@ async def random_pick(view: CommerceView, state: FSMContext) -> None:
 async def submit(view: CommerceView, state: FSMContext) -> None:
     draft = await state.get_data()
     command, message_id = draft.get("config_name_command"), draft.get("config_name_message")
+    raw_text = view.message.text or ""
+    await delete_quietly(view.message)
     if not isinstance(command, str) or type(message_id) is not int:
         await state.clear()
         await view.send("unavailable", rows=[await view.action("back", "h")])
         return
     try:
-        name = customer_name(view.message.text or "")
+        name = customer_name(raw_text)
     except InvalidOperation:
         await _prompt(view, command, message_id, invalid=True)
         return

@@ -17,7 +17,7 @@ from app.bot.middleware import notify, private_message
 from app.bot.payments import PaymentView, ReceiptInput, accept_receipt
 from app.bot.subscription_import import SubscriptionInput, prompt_subscription, submit_subscription
 from app.bot.support import SupportInput, SupportView
-from app.bot.views import BotContext, BotViews
+from app.bot.views import BotContext, BotViews, delete_quietly
 from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
 from app.core.logging import correlation_id
 from app.services import defaults
@@ -115,12 +115,14 @@ def create_router() -> Router:
     async def start(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
         if await state.get_state() is not None:
             await state.clear()
+        await delete_quietly(message)
         await show_home(message, ctx, views, welcome=True)
 
     @router.message(Command("menu"))
     async def menu(message: Message, ctx: BotContext, views: BotViews, state: FSMContext) -> None:
         if await state.get_state() is not None:
             await state.clear()
+        await delete_quietly(message)
         await show_home(message, ctx, views)
 
     @router.message(Command("reviews"))
