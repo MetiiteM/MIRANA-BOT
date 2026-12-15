@@ -672,3 +672,140 @@ async def test_dashboard_multi_tunnel_bundle(
     tunnel_alerts = [alert for alert in board.alerts if alert.code == "tunnel_degraded"]
     assert len(tunnel_alerts) == 1
     assert "تونل بک‌پک (اکو)" in tunnel_alerts[0].cause
+
+
+async def test_admin_assign_vless_config_to_user(sessions: Sessions) -> None:
+    from uuid import uuid4
+
+    from app.panels.base import ClientRef, ClientState, LocatedSubscription, Usage
+    from app.services import subscription_import, subscriptions
+
+    target_uuid = uuid4()
+    found_ref = ClientRef("1", str(target_uuid), "CustomPanelUser", "subsecret1234567890")
+
+    class FakeLookupDriver:
+        capabilities = frozenset({"lookup_subscription"})
+
+        async def __aenter__(self) -> "FakeLookupDriver":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def lookup_subscription(self, credential: object) -> LocatedSubscription | None:
+            if str(credential) == str(target_uuid):
+                return LocatedSubscription(
+                    ClientState(found_ref, None, None, 10 * 1024**3, 0, True),
+                    Usage(100, 200),
+                    "https://sub.example.invalid/sub/subsecret1234567890",
+                )
+            return None
+
+    async with sessions.begin() as db:
+        await seed(db)
+        actor = await owner(db)
+        user = User(telegram_id=987654)
+        db.add(user)
+        await db.flush()
+        panel = await make_panel(db)
+        panel.type = "xui"
+
+    from app.services import panels
+
+    orig = panels.driver_for
+    try:
+        panels.driver_for = lambda *_: FakeLookupDriver()  # type: ignore[assignment]
+        async with sessions.begin() as db:
+            result = await subscription_import.admin_assign(
+                db,
+                user.telegram_id,
+                f"vless://{target_uuid}@example.invalid:443?type=tcp#PanelLabel",
+                SecretBox(settings()),
+                actor,
+            )
+    finally:
+        panels.driver_for = orig
+
+    assert result.created is True
+    async with sessions() as db:
+        assigned = await db.get(Service, result.service_id)
+        assert assigned is not None
+        assert assigned.user_id == user.id
+        assert assigned.config_name == "CustomPanelUser"
+        notify = (await db.scalars(select(Job).where(Job.type == subscriptions.NOTIFY))).all()
+        assert any(j.payload.get("service_id") == result.service_id for j in notify)
+
+
+async def test_admin_adjust_service_updates_panel_and_db(sessions: Sessions) -> None:
+    from uuid import uuid4
+
+    from app.panels.base import ClientRef
+    from app.schemas.admin import ServiceAdjustIn
+    from app.services import panels, subscriptions
+
+    ref = ClientRef("1", str(uuid4()), "Femify-User-1", "subtoken1234567890")
+    calls: list[str] = []
+
+    class FakeAdjustDriver:
+        async def __aenter__(self) -> "FakeAdjustDriver":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def reset_traffic(self, target: ClientRef) -> None:
+            assert target == ref
+            calls.append("reset")
+
+        async def update_client(self, target: ClientRef, patch: object) -> None:
+            assert target == ref
+            calls.append("update")
+
+    cipher = SecretBox(settings())
+    async with sessions.begin() as db:
+        await seed(db)
+        actor = await owner(db)
+        user = User(telegram_id=555666)
+        db.add(user)
+        await db.flush()
+        panel = await make_panel(db)
+        svc = Service(
+            user_id=user.id,
+            panel_id=panel.id,
+            remote_ref=subscriptions.remote_reference(ref),
+            status="active",
+            config_name="Femify-User-1",
+            plan_snapshot={"name": "VIP"},
+            traffic_total=10 * 1024**3,
+            traffic_used_cached=5 * 1024**3,
+            client_ref_enc=subscriptions.encrypt_client_ref(ref, cipher),
+        )
+        db.add(svc)
+        await db.flush()
+        svc_id = svc.id
+
+    orig = panels.driver_for
+    try:
+        panels.driver_for = lambda *_: FakeAdjustDriver()  # type: ignore[assignment]
+        async with sessions.begin() as db:
+            updated = await admin_data.adjust_service(
+                db,
+                svc_id,
+                ServiceAdjustIn(
+                    add_days=15,
+                    add_traffic_gb=10,
+                    enabled=True,
+                    reset_traffic=True,
+                    config_name="Femify-Renamed",
+                ),
+                cipher,
+                actor,
+            )
+    finally:
+        panels.driver_for = orig
+
+    assert calls == ["reset", "update"]
+    assert updated.traffic_used_cached == 0
+    assert updated.traffic_total == 20 * 1024**3
+    assert updated.config_name == "Femify-Renamed"
+    assert updated.expires_at is not None

@@ -11,6 +11,12 @@ from app.core.money import MAX_RIAL
 from app.models import AuditLog, BankCard, Job, Order, Payment, Receipt, Service, User, WalletEntry
 from app.schemas import admin as schema
 from app.services import admin_auth, admin_data, checkout, order_timeline, subscriptions
+from app.services.subscription_import import (
+    InvalidSubscriptionCredential,
+    SubscriptionLookupUnavailable,
+    SubscriptionNotLinkable,
+    admin_assign,
+)
 
 router = APIRouter(dependencies=[Depends(signed_in)])
 DashboardRead = Annotated[admin_auth.Current, Depends(require("dashboard.read"))]
@@ -145,6 +151,7 @@ async def services(
     user_id: UserFilter = None,
     panel_id: UserFilter = None,
     status: Status = None,
+    search: Annotated[str | None, Query(max_length=128)] = None,
 ) -> schema.Page[schema.ServiceOut]:
     query = select(Service)
     if user_id is not None:
@@ -153,6 +160,16 @@ async def services(
         query = query.where(Service.panel_id == panel_id)
     if status is not None:
         query = query.where(Service.status == status)
+    if search:
+        term = search.strip()
+        filters: list[ColumnElement[bool]] = [Service.config_name.ilike(f"%{term}%")]
+        if term.isdecimal():
+            numeric = int(term)
+            filters.append(Service.id == numeric)
+            filters.append(Service.user_id == numeric)
+            tg_users = select(User.id).where(User.telegram_id == numeric)
+            filters.append(Service.user_id.in_(tg_users))
+        query = query.where(or_(*filters))
     return await page(db, query, Service.id, schema.ServiceOut, options)
 
 
@@ -172,6 +189,29 @@ async def service_link_delivery(
 ) -> schema.ServiceOut:
     service = await subscriptions.set_link_delivery(db, service_id, data.link_delivery, ctx.actor)
     return schema.ServiceOut.model_validate(service)
+
+
+@router.patch("/services/{service_id}/adjust", tags=["admin services"])
+async def service_adjust(
+    service_id: PathId, data: schema.ServiceAdjustIn, db: DB, ctx: ServicesWrite, client: Client
+) -> schema.ServiceOut:
+    service = await admin_data.adjust_service(db, service_id, data, client.cipher, ctx.actor)
+    return schema.ServiceOut.model_validate(service)
+
+
+@router.post("/services/assign", tags=["admin services"])
+async def service_assign(
+    data: schema.ServiceAssignIn, db: DB, ctx: ServicesWrite, client: Client
+) -> schema.ServiceAssignOut:
+    try:
+        result = await admin_assign(db, data.user_id, data.credential, client.cipher, ctx.actor)
+    except (
+        InvalidSubscriptionCredential,
+        SubscriptionNotLinkable,
+        SubscriptionLookupUnavailable,
+    ) as error:
+        raise InvalidOperation(str(error)) from None
+    return schema.ServiceAssignOut(service_id=result.service_id, created=result.created)
 
 
 @router.get("/payments", tags=["admin payments"])

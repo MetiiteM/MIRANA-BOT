@@ -317,6 +317,7 @@ TEXTS = {
         "en": "{{ summary }}\n\nConfig name: {{ name }}",
     },
     "discount_enter": {"fa": "وارد کردن کد تخفیف", "en": "Enter discount code"},
+    "edit_config_name": {"fa": "✏️ تغییر نام کانفیگ", "en": "✏️ Rename config"},
     "discount_prompt": {
         "fa": "🏷 کد تخفیف\n\nکد را همین‌جا بفرستید تا مبلغ سفارش به‌روز شود.",
         "en": "🏷 Discount code\n\nSend your code here to update the order total.",
@@ -572,10 +573,15 @@ TEXTS = {
         "fa": "📦 سرویس {{ id }} · {{ plan }}\n\n"
         "وضعیت: {{ status }}\nموقعیت: {{ location }}\n\n"
         "📊 حجم باقی‌مانده: {{ remaining }}\n"
-        "مصرف: {{ used }} از {{ total }}\n🗓 انقضا: {{ expires }}",
+        "مصرف: {{ used }} از {{ total }}\n"
+        "{{ progress }}\n"
+        "🗓 انقضا: {{ expires }}",
         "en": "📦 Service #{{ id }} · {{ plan }}\n\n"
         "Status: {{ status }}\nLocation: {{ location }}\n\n"
-        "📊 Data left: {{ remaining }}\nUsage: {{ used }} of {{ total }}\n🗓 Expires: {{ expires }}",
+        "📊 Data left: {{ remaining }}\n"
+        "Usage: {{ used }} of {{ total }}\n"
+        "{{ progress }}\n"
+        "🗓 Expires: {{ expires }}",
     },
     "service_status_active": {"fa": "فعال", "en": "Active"},
     "service_status_expired": {"fa": "منقضی", "en": "Expired"},
@@ -643,8 +649,8 @@ TEXTS = {
         "en": "✅ Service #{{ id }} was updated. Open My services for the latest details.",
     },
     "notice_deleted": {
-        "fa": "اشتراک #{{ id }} حذف شد.",
-        "en": "Subscription #{{ id }} was deleted.",
+        "fa": "🗑 اشتراک {{ name }} (#{{ id }}) حذف و از فهرست سرویس‌های شما خارج شد.",
+        "en": "🗑 Subscription {{ name }} (#{{ id }}) was deleted and removed from My services.",
     },
     "notice_expiry": {
         "fa": "⏳ یادآوری تمدید اشتراک\n\n"

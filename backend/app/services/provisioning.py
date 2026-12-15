@@ -11,7 +11,14 @@ from app.core.security import SecretBox
 from app.jobs import queue
 from app.jobs.schedules import PeriodicJob
 from app.models import Job, Order, Panel, Service, User
-from app.panels.base import Capability, ClientPatch, CreateClient, PanelDriver, PanelLastClient
+from app.panels.base import (
+    Capability,
+    ClientPatch,
+    CreateClient,
+    PanelDriver,
+    PanelLastClient,
+    PanelNotFound,
+)
 from app.services import (
     audit,
     defaults,
@@ -174,11 +181,13 @@ class Provisioning:
                 await driver.delete_client(ref)
             except PanelLastClient:
                 await driver.update_client(ref, ClientPatch(enabled=False))
+        await self._sync_deleted(session, service, f"deleted:{job.id}")
+
+    async def _sync_deleted(self, session: AsyncSession, service: Service, key: str) -> None:
         service.status = "deleted"
         service.deletion_requested = False
         service.sub_url_token = None
         service.client_ref_enc = None
-        key = f"deleted:{job.id}"
         await subscriptions.event(session, service.id, "deleted", key)
         await _notify_user(session, service, "deleted", key)
 
@@ -202,11 +211,23 @@ class Provisioning:
         refs = {subscriptions.client_ref(service, self.cipher): service for service in services}
         async with self.driver(panel, self.cipher) as driver:
             usage = await driver.get_usage_bulk(list(refs))
+            missing: list[Service] = []
+            for ref, service in refs.items():
+                if ref not in usage:
+                    try:
+                        await driver.get_client(ref)
+                    except PanelNotFound:
+                        missing.append(service)
+        for service in missing:
+            await self._sync_deleted(session, service, f"panel-deleted:{service.id}")
+        missing_ids = {service.id for service in missing}
         now = await queue.database_now(session)
         store = SettingsStore()
         days = await store.get(session, defaults.EXPIRY_WARNING_DAYS)
         percent = await store.get(session, defaults.TRAFFIC_WARNING_PERCENT)
         for ref, service in refs.items():
+            if service.id in missing_ids:
+                continue
             expired = service.expires_at is not None and service.expires_at <= now
             if expired:
                 service.status = "expired"

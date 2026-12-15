@@ -1,7 +1,7 @@
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
-from app.bot.commerce import CommerceView
+from app.bot.commerce import CommerceView, _id
 from app.core.config_name import CUSTOMER_LIMIT, customer_name
 from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
 
@@ -12,6 +12,8 @@ class ConfigNameInput(StatesGroup):
 
 def _back(command: str) -> str:
     prefix, _, rest = command.partition(":")
+    if prefix == "e":
+        return f"o:{rest}"
     return f"p:{rest.partition(':')[0]}:0" if prefix == "n" else "h"
 
 
@@ -47,7 +49,12 @@ async def submit(view: CommerceView, state: FSMContext) -> None:
         await _prompt(view, command, message_id, invalid=True)
         return
     try:
-        await view.mutate(command, requested_name=name, edit_message_id=message_id)
+        if command.startswith("e:"):
+            await view.rename_order(
+                _id(command.partition(":")[2]), name, edit_message_id=message_id
+            )
+        else:
+            await view.mutate(command, requested_name=name, edit_message_id=message_id)
     except TrialCooldown:
         await view.send(
             "trial_cooldown", rows=[await view.action("back", "h")], edit_message_id=message_id

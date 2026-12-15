@@ -114,6 +114,7 @@ class ServiceOut(Record):
     location_id: int | None
     status: str
     source: str
+    config_name: str | None = None
     link_delivery: LinkDelivery | None = None
     deletion_requested: bool
     expires_at: datetime | None
@@ -125,6 +126,24 @@ class ServiceOut(Record):
 
 class ServiceLinkDelivery(Input):
     link_delivery: LinkDelivery | None
+
+
+class ServiceAssignIn(Input):
+    user_id: int = Field(ge=1)
+    credential: str = Field(min_length=4, max_length=2048)
+
+
+class ServiceAssignOut(Record):
+    service_id: int
+    created: bool
+
+
+class ServiceAdjustIn(Input):
+    add_days: int | None = Field(default=None, ge=-3650, le=3650)
+    add_traffic_gb: float | None = Field(default=None, ge=-10000, le=100000)
+    enabled: bool | None = None
+    reset_traffic: bool = False
+    config_name: str | None = Field(default=None, max_length=128)
 
 
 class PaymentOut(Record):

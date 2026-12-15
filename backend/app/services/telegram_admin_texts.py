@@ -375,6 +375,24 @@ TEXTS = {
     "ta_service_name": {"fa": "سرویس #{{ id }}", "en": "Service #{{ id }}"},
     "ta_service_expires": {"fa": "انقضا {{ date }}", "en": "Expires {{ date }}"},
     "ta_service_quota": {"fa": "حجم {{ quota }} گیگابایت", "en": "Quota {{ quota }} GB"},
+    "ta_user_assign_service": {"fa": "➕ اتصال کانفیگ به کاربر", "en": "➕ Link config to user"},
+    "ta_assign_prompt": {
+        "fa": "لینک کانفیگ (vless://)، UUID یا لینک اشتراک را بفرستید تا به {{ user }} وصل شود.",
+        "en": "Send the vless:// link, UUID, or subscription URL to attach to {{ user }}.",
+    },
+    "ta_assign_done": {
+        "fa": "✅ سرویس #{{ id }} به کاربر متصل و پیام تحویل برایش ارسال شد.",
+        "en": "✅ Service #{{ id }} was linked and sent to the user.",
+    },
+    "ta_assign_failed": {
+        "fa": "❌ اتصال انجام نشد: کانفیگ پیدا نشد یا به کاربر دیگری متصل است.",
+        "en": "❌ Could not attach: configuration was not found or belongs to another user.",
+    },
+    "ta_service_delete": {"fa": "🗑 حذف سرویس", "en": "🗑 Delete service"},
+    "ta_service_delete_confirm": {
+        "fa": "آیا از حذف سرویس #{{ id }} از پنل و ربات مطمئن هستید؟",
+        "en": "Delete service #{{ id }} from both the panel and bot?",
+    },
     "ta_unknown": {"fa": "وضعیت نامشخص", "en": "Unknown status"},
     "ta_menu": {"fa": "دکمه‌های منو", "en": "Menu buttons"},
     "ta_texts": {"fa": "متن‌های ربات", "en": "Bot messages"},

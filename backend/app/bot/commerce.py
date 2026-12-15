@@ -7,7 +7,14 @@ from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMa
 from sqlalchemy import select
 
 from app.bot.payments import payment_button
-from app.bot.service_media import compact_id, gibibytes, jalali_date, qr_photo
+from app.bot.service_media import (
+    compact_id,
+    gibibytes,
+    jalali_date,
+    qr_photo,
+    service_indicator,
+    usage_bar,
+)
 from app.bot.views import BotContext, BotViews, ButtonStyle
 from app.core.errors import CommerceError
 from app.core.money import format_money
@@ -268,8 +275,13 @@ class CommerceView:
                     style="primary" if label == "pay_wallet" else None,
                 )
                 rows.append([button])
+            tools_row: list[InlineKeyboardButton] = []
             if order.amount:
-                rows.append(await self.action("discount_enter", f"k:{ref}"))
+                tools_row.extend(await self.action("discount_enter", f"k:{ref}"))
+            if order.kind == orders.OrderKind.NEW:
+                tools_row.extend(await self.action("edit_config_name", f"e:{ref}"))
+            if tools_row:
+                rows.append(tools_row)
         back = "h"
         if order.kind in _KINDS.values() and order.service_id is not None:
             back = f"s:{compact_id(order.service_id)}"
@@ -315,6 +327,7 @@ class CommerceView:
             items = await subscriptions.list_owned(session, user.id, offset=page * _PAGE)
             use_panel = await subscriptions.use_panel_subscription(session)
         rows = []
+        now = datetime.now(UTC)
         for service in items[:_PAGE]:
             label = await self.text(
                 "service_name",
@@ -324,7 +337,14 @@ class CommerceView:
                     or await self.plan_name(service),
                 },
             )
-            rows.append([self.button(label, f"s:{compact_id(service.id)}:{page}")])
+            icon = service_indicator(
+                service.status,
+                service.traffic_used_cached,
+                service.traffic_total,
+                service.expires_at,
+                now,
+            )
+            rows.append([self.button(f"{icon} {label}", f"s:{compact_id(service.id)}:{page}")])
         rows.extend(await self.page_rows(page, len(items) > _PAGE, lambda index: f"v:{index}"))
         if not items and page == 0:
             tree = await self.views.menu()
@@ -496,6 +516,7 @@ class CommerceView:
             "used": await self.quota(service.traffic_used_cached),
             "total": await self.quota(service.traffic_total),
             "remaining": await self.quota(remaining),
+            "progress": usage_bar(service.traffic_used_cached, service.traffic_total),
         }
         if name:
             await self.send(
@@ -571,6 +592,16 @@ class CommerceView:
                 )
             else:
                 raise CommerceError("Invalid order action.")
+            currency = await SettingsStore().get(session, defaults.CURRENCY_DISPLAY)
+        await self.quote(order, currency, edit_message_id=edit_message_id)
+
+    async def rename_order(
+        self, order_id: int, requested_name: str, *, edit_message_id: int | None = None
+    ) -> None:
+        async with self.views.sessions.begin() as session:
+            order = await orders.rename_order_config(
+                session, self.telegram_id, order_id, requested_name
+            )
             currency = await SettingsStore().get(session, defaults.CURRENCY_DISPLAY)
         await self.quote(order, currency, edit_message_id=edit_message_id)
 

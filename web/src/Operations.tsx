@@ -61,7 +61,7 @@ export function Dashboard() {
       </article>)}</div>
       <div className="dashboard-grid">
         <Section title="سلامت سرویس‌ها">
-          {q.data.services_status.map(item => {
+          {q.data.services_status.filter(item => item.key === "bot" || item.key === "panel" || item.state !== "unconfigured").map(item => {
             const meta = serviceMeta(item)
             const Icon = meta.Icon
             return <div className="dashboard-line" key={item.key}>
@@ -172,27 +172,84 @@ function OrderTimeline({ orderId }: { orderId: number }) {
 export function Services() {
   const { offset, limit, setOffset } = usePagination()
   const [status, setStatus] = useState("")
+  const [search, setSearch] = useState("")
   const [selected, select] = useState<Model<"ServiceOut">>()
   const [deleting, setDeleting] = useState(false)
+  const [assigning, setAssigning] = useState(false)
   const cache = useQueryClient()
   const session = useSession()
-  const query = useQuery({ queryKey: ["services", offset, status], queryFn: () => read(api.GET(path("/services"), { params: { query: { offset, limit, status: status || undefined } } })) })
+  const query = useQuery({ queryKey: ["services", offset, status, search], queryFn: () => read(api.GET(path("/services"), { params: { query: { offset, limit, status: status || undefined, search: search || undefined } } })) })
   const close = () => { select(undefined); setDeleting(false) }
   return <>
-    <PageHeader title="سرویس‌ها" description="اشتراک‌ها، مصرف و تاریخ انقضا" />
-    <Listing query={query} onPage={setOffset} filters={<StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["active", "pending", "expired", "suspended", "deleted", "failed"]} />} columns={[
-      { title: "سرویس", render: row => num(row.id) }, { title: "کاربر", render: row => num(row.user_id) },
+    <PageHeader title="سرویس‌ها" description="اشتراک‌ها، مصرف، تمدید و مدیریت کامل" actions={can(session, "services.write") && <Button onClick={() => setAssigning(true)}>اتصال کانفیگ به کاربر</Button>} />
+    {assigning && <Dialog title="اتصال کانفیگ به کاربر" onClose={() => setAssigning(false)}>
+      <Form action="اتصال و ارسال به کاربر" cancel={() => setAssigning(false)} onSave={async data => {
+        const userId = Number.parseInt(string(data, "user_id"), 10)
+        if (!Number.isFinite(userId) || userId < 1) throw new Error("شناسهٔ کاربر یا تلگرام معتبر نیست.")
+        await read(api.POST(path("/services/assign"), {
+          body: { user_id: userId, credential: string(data, "credential") },
+        }))
+        await cache.invalidateQueries({ queryKey: ["services"] })
+        setAssigning(false)
+      }}>
+        <Field label="شناسهٔ کاربر یا آیدی تلگرام"><Input name="user_id" inputMode="numeric" required placeholder="مثلاً 12 یا 5189778077" /></Field>
+        <Field label="لینک کانفیگ (vless://)، UUID یا لینک اشتراک"><Input name="credential" required placeholder="vless://... یا لینک ساب" /></Field>
+      </Form>
+    </Dialog>}
+    <Listing query={query} onPage={setOffset} filters={<>
+      <form className="filter-form" onSubmit={event => { event.preventDefault(); setSearch(string(new FormData(event.currentTarget), "search")); setOffset(0) }}>
+        <Input name="search" aria-label="جست‌وجوی سرویس" placeholder="نام کانفیگ، شناسهٔ سرویس یا کاربر" /><Button type="submit" variant="secondary">جست‌وجو</Button>
+      </form>
+      <StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["active", "pending", "expired", "disabled", "deleted", "failed"]} />
+    </>} columns={[
+      { title: "سرویس", render: row => num(row.id) },
+      { title: "نام کانفیگ", render: row => <bdi>{row.config_name ?? "—"}</bdi> },
+      { title: "کاربر", render: row => num(row.user_id) },
       { title: "وضعیت", render: row => <Status value={row.status} /> }, { title: "مصرف", render: row => bytes(row.traffic_used_cached) },
       { title: "انقضا", render: row => date(row.expires_at) }, { title: "عملیات", render: row => <EditButton onClick={() => select(row)} /> },
     ]} />
     {selected && <Dialog title={`سرویس ${num(selected.id)}`} onClose={close}>
       <Details items={[
+        ["نام کانفیگ", <bdi key="cn">{selected.config_name ?? "—"}</bdi>],
         ["کاربر", num(selected.user_id)], ["پنل", num(selected.panel_id)], ["وضعیت", <Status value={selected.status} />],
         ["منشأ", selected.source === "external" ? "افزوده‌شده از پنل اتصال" : "صادرشده از ربات"],
         ["مصرف", bytes(selected.traffic_used_cached)], ["سقف حجم", bytes(selected.traffic_total)],
         ["انقضا", date(selected.expires_at)], ["آخرین همگام‌سازی", date(selected.last_synced_at)],
       ]} />
-      {can(session, "services.write") && selected.status !== "deleted" && !deleting &&
+      {can(session, "services.write") && selected.status !== "deleted" && !deleting && <>
+        <Form action="اعمال تغییرات سرویس" onSave={async data => {
+          const daysRaw = string(data, "add_days").trim()
+          const gbRaw = string(data, "add_traffic_gb").trim()
+          const enabledRaw = string(data, "enabled")
+          const nameRaw = string(data, "config_name").trim()
+          const body: Model<"ServiceAdjustIn"> = {
+            reset_traffic: data.get("reset_traffic") === "on",
+          }
+          if (daysRaw) {
+            const parsedDays = Number.parseInt(daysRaw, 10)
+            if (!Number.isFinite(parsedDays)) throw new Error("تعداد روز معتبر نیست.")
+            body.add_days = parsedDays
+          }
+          if (gbRaw) {
+            const parsedGb = Number.parseFloat(gbRaw)
+            if (!Number.isFinite(parsedGb)) throw new Error("مقدار حجم معتبر نیست.")
+            body.add_traffic_gb = parsedGb
+          }
+          if (enabledRaw === "true") body.enabled = true
+          else if (enabledRaw === "false") body.enabled = false
+          if (nameRaw !== (selected.config_name ?? "")) body.config_name = nameRaw
+          await read(api.PATCH(path("/services/{service_id}/adjust"), {
+            params: { path: { service_id: selected.id } }, body,
+          }))
+          await cache.invalidateQueries({ queryKey: ["services"] })
+          close()
+        }}>
+          <Field label="نام کانفیگ"><Input name="config_name" defaultValue={selected.config_name ?? ""} maxLength={128} /></Field>
+          <Field label="افزودن/کاهش روز" hint="مثلاً 30 برای تمدید ۳۰ روزه"><Input name="add_days" inputMode="numeric" dir="ltr" placeholder="0" /></Field>
+          <Field label="افزودن/کاهش حجم (گیگابایت)" hint="مثلاً 20 برای افزودن ۲۰ گیگ"><Input name="add_traffic_gb" inputMode="decimal" dir="ltr" placeholder="0" /></Field>
+          <Field label="وضعیت اتصال"><Select name="enabled" defaultValue=""><option value="">بدون تغییر</option><option value="true">فعال</option><option value="false">غیرفعال</option></Select></Field>
+          <label className="checkbox"><input type="checkbox" name="reset_traffic" /> <span>صفر کردن حجم مصرفی</span></label>
+        </Form>
         <Form action="ذخیرهٔ نوع لینک" onSave={async data => {
           await read(api.PATCH(path("/services/{service_id}/link-delivery"), {
             params: { path: { service_id: selected.id } }, body: { link_delivery: linkDelivery(data) },
@@ -201,13 +258,14 @@ export function Services() {
           close()
         }}>
           <LinkDeliverySelect parent={selected.source === "external" ? "طبق تنظیمات ربات" : "طبق تنظیمات پلن و ربات"} value={selected.link_delivery} />
-        </Form>}
-      {can(session, "services.write") && selected.source !== "external" && selected.status !== "deleted" && !selected.deletion_requested &&
+        </Form>
+      </>}
+      {can(session, "services.write") && selected.status !== "deleted" && !selected.deletion_requested &&
         (deleting ? <Form danger action="ثبت درخواست حذف" cancel={() => setDeleting(false)} onSave={async () => {
           await read(api.DELETE(path("/services/{service_id}"), { params: { path: { service_id: selected.id } } }))
           await cache.invalidateQueries({ queryKey: ["services"] })
           close()
-        }}><p>درخواست حذف این سرویس از پنل اتصال در صف قرار می‌گیرد.</p></Form> : <Button variant="danger" onClick={() => setDeleting(true)}>درخواست حذف سرویس</Button>)}
+        }}><p>درخواست حذف این سرویس از پنل اتصال و ربات در صف قرار می‌گیرد.</p></Form> : <Button variant="danger" onClick={() => setDeleting(true)}>حذف سرویس</Button>)}
     </Dialog>}
   </>
 }
@@ -235,8 +293,9 @@ export function Users() {
   </>
 }
 function UserDetails({ user, close }: { user: Model<"UserOut">; close: () => void }) {
-  const [mode, setMode] = useState<"info" | "edit" | "wallet">("info")
+  const [mode, setMode] = useState<"info" | "services" | "edit" | "wallet">("info")
   const [adjust, setAdjust] = useState(false)
+  const [assigning, setAssigning] = useState(false)
   const [key, setKey] = useState(() => crypto.randomUUID())
   const session = useSession()
   const cache = useQueryClient()
@@ -245,10 +304,12 @@ function UserDetails({ user, close }: { user: Model<"UserOut">; close: () => voi
   const detail = useQuery({ queryKey: ["users", user_id], queryFn: () => read(api.GET(path("/users/{user_id}"), { params: { path: { user_id } } })) })
   const row = detail.data ?? user
   const wallet = useQuery({ queryKey: ["wallet", user_id, offset], enabled: mode === "wallet", queryFn: () => read(api.GET(path("/users/{user_id}/wallet"), { params: { path: { user_id }, query: { offset, limit } } })) })
+  const userServices = useQuery({ queryKey: ["services", "user", user_id, offset], enabled: mode === "services", queryFn: () => read(api.GET(path("/services"), { params: { query: { user_id, offset, limit } } })) })
   return <Dialog title={row.name ?? row.username ?? `کاربر ${num(user_id)}`} onClose={close}>
     <div className="toolbar">
       <Button variant={mode === "info" ? "primary" : "secondary"} onClick={() => setMode("info")}>حساب</Button>
-      <Button variant={mode === "wallet" ? "primary" : "secondary"} onClick={() => setMode("wallet")}>دفتر کیف پول</Button>
+      {can(session, "services.read") && <Button variant={mode === "services" ? "primary" : "secondary"} onClick={() => { setMode("services"); setOffset(0) }}>سرویس‌ها</Button>}
+      <Button variant={mode === "wallet" ? "primary" : "secondary"} onClick={() => { setMode("wallet"); setOffset(0) }}>دفتر کیف پول</Button>
       {can(session, "users.write") && <Button variant={mode === "edit" ? "primary" : "secondary"} onClick={() => setMode("edit")}>ویرایش حساب</Button>}
     </div>
     {mode === "info" && <Details items={[
@@ -269,6 +330,27 @@ function UserDetails({ user, close }: { user: Model<"UserOut">; close: () => voi
       <Field label="سطح اعتماد"><Input name="trust" inputMode="numeric" dir="ltr" defaultValue={row.trust_level} required /></Field>
       <Field label="یادداشت مدیر"><Textarea name="note" defaultValue={row.admin_note ?? ""} maxLength={4000} /></Field>
     </Form>}
+    {mode === "services" && <>
+      <Listing query={userServices} onPage={setOffset} columns={[
+        { title: "سرویس", render: entry => num(entry.id) },
+        { title: "نام کانفیگ", render: entry => <bdi>{entry.config_name ?? "—"}</bdi> },
+        { title: "وضعیت", render: entry => <Status value={entry.status} /> },
+        { title: "مصرف", render: entry => bytes(entry.traffic_used_cached) },
+        { title: "انقضا", render: entry => date(entry.expires_at) },
+      ]} />
+      {can(session, "services.write") && (assigning ? <Form action="اتصال و ارسال به کاربر" cancel={() => setAssigning(false)} onSave={async data => {
+        await read(api.POST(path("/services/assign"), {
+          body: { user_id, credential: string(data, "credential") },
+        }))
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: ["services", "user", user_id] }),
+          cache.invalidateQueries({ queryKey: ["services"] }),
+        ])
+        setAssigning(false)
+      }}>
+        <Field label="لینک کانفیگ (vless://)، UUID یا لینک اشتراک"><Input name="credential" required placeholder="vless://... یا لینک ساب" /></Field>
+      </Form> : <Button onClick={() => setAssigning(true)}>اتصال کانفیگ به این کاربر</Button>)}
+    </>}
     {mode === "wallet" && <>
       <Listing query={wallet} onPage={setOffset} columns={[
         { title: "تغییر", render: entry => money(entry.delta) }, { title: "مانده", render: entry => money(entry.balance_after) },

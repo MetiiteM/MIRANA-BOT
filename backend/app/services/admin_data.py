@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
 from app.core.errors import IdempotencyConflict, InvalidOperation, NotFound
+from app.core.security import SecretBox
 from app.core.storefront import StorefrontScope
 from app.jobs import queue
 from app.models import (
@@ -25,15 +26,17 @@ from app.models import (
     User,
     WalletEntry,
 )
+from app.panels.base import UNCHANGED, ClientPatch, PanelError
 from app.payments.card_to_card import REVIEW_STATES
 from app.schemas.admin import (
     Dashboard,
     DashboardAlert,
     OverviewStatus,
+    ServiceAdjustIn,
     UserUpdate,
     WalletAdjustment,
 )
-from app.services import admin_auth, audit, defaults, ledger, provisioning, subscriptions
+from app.services import admin_auth, audit, defaults, ledger, panels, provisioning, subscriptions
 from app.services.settings import SettingsStore
 
 _AUDIT_DIGEST = str.maketrans("0123456789abcdef", "abcdefghijklmnop")
@@ -581,6 +584,99 @@ async def delete_service(db: AsyncSession, service_id: int, actor: audit.Actor) 
             entity="service",
             entity_id=service_id,
         )
+
+
+async def adjust_service(
+    db: AsyncSession,
+    service_id: int,
+    change: ServiceAdjustIn,
+    cipher: SecretBox,
+    actor: audit.Actor,
+) -> Service:
+    service = await db.get(Service, service_id, with_for_update=True)
+    if service is None:
+        raise NotFound("Service not found.")
+    if service.status == "deleted":
+        raise InvalidOperation("Deleted services cannot be modified.")
+    now = await queue.database_now(db)
+    new_expiry = service.expires_at
+    if change.add_days is not None and change.add_days != 0:
+        base = max(now, service.expires_at) if service.expires_at is not None else now
+        new_expiry = base + timedelta(days=change.add_days)
+    new_traffic = service.traffic_total
+    if change.add_traffic_gb is not None and change.add_traffic_gb != 0:
+        delta_bytes = round(change.add_traffic_gb * (1024**3))
+        new_traffic = max(0, (service.traffic_total or 0) + delta_bytes)
+    new_name = service.config_name
+    if "config_name" in change.model_fields_set and change.config_name is not None:
+        cleaned = change.config_name.strip()
+        new_name = cleaned or None
+
+    if service.client_ref_enc and (
+        change.reset_traffic
+        or change.add_days is not None
+        or change.add_traffic_gb is not None
+        or change.enabled is not None
+    ):
+        panel = await db.get(Panel, service.panel_id)
+        if panel is None:
+            raise NotFound("Panel not found.")
+        ref = subscriptions.client_ref(service, cipher)
+        try:
+            async with panels.driver_for(panel, cipher) as driver:
+                if change.reset_traffic:
+                    await driver.reset_traffic(ref)
+                patch = ClientPatch(
+                    expires_at=new_expiry if change.add_days is not None else UNCHANGED,
+                    traffic_bytes=new_traffic if change.add_traffic_gb is not None else UNCHANGED,
+                    enabled=change.enabled if change.enabled is not None else UNCHANGED,
+                )
+                if (
+                    patch.expires_at is not UNCHANGED
+                    or patch.traffic_bytes is not UNCHANGED
+                    or patch.enabled is not UNCHANGED
+                ):
+                    await driver.update_client(ref, patch)
+        except PanelError as error:
+            raise InvalidOperation(str(error)) from None
+
+    if change.reset_traffic:
+        service.traffic_used_cached = 0
+    service.expires_at = new_expiry
+    service.traffic_total = new_traffic
+    service.config_name = new_name
+    if change.enabled is False:
+        service.status = "disabled"
+    elif change.enabled is True or (
+        service.status in {"expired", "disabled"} and (new_expiry is None or new_expiry > now)
+    ):
+        service.status = "expired" if new_expiry is not None and new_expiry <= now else "active"
+    elif new_expiry is not None and new_expiry <= now:
+        service.status = "expired"
+
+    await audit.log(
+        db,
+        actor=actor,
+        action="service.admin_adjust",
+        entity="service",
+        entity_id=service.id,
+        after={
+            "add_days": change.add_days,
+            "add_traffic_gb": change.add_traffic_gb,
+            "enabled": change.enabled,
+            "reset_traffic": change.reset_traffic,
+            "config_name": new_name,
+        },
+    )
+    user = await db.get(User, service.user_id)
+    if user is not None:
+        await queue.enqueue(
+            db,
+            subscriptions.NOTIFY,
+            {"chat_id": user.telegram_id, "service_id": service.id, "kind": "adjusted"},
+            dedupe_key=f"admin-adjust:{service.id}:{int(now.timestamp())}",
+        )
+    return service
 
 
 async def sync_panel(db: AsyncSession, panel_id: int, actor: audit.Actor) -> int:

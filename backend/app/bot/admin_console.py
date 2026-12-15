@@ -42,6 +42,7 @@ from app.services import (
     checkout,
     defaults,
     release_updates,
+    subscription_import,
     telegram_admin,
 )
 from app.services.bot_content import clip_text
@@ -289,6 +290,8 @@ class Console:
                 screen.lines.append(
                     self.t(state) if state in defaults.TEXTS else self.t("ta_unknown")
                 )
+                if row.config_name:
+                    screen.lines.append(row.config_name)
                 if row.expires_at:
                     screen.lines.append(
                         self.t("ta_service_expires", date=jalali_time(row.expires_at))
@@ -297,6 +300,12 @@ class Console:
                     screen.lines.append(
                         self.t("ta_service_quota", quota=gibibytes(row.traffic_total))
                     )
+                if (
+                    self.access.allows("services.write")
+                    and row.status != "deleted"
+                    and not row.deletion_requested
+                ):
+                    screen.add(self.t("ta_service_delete"), f"sd:{ref}")
                 self.owner_web_link(screen, "services")
             case Panel():
                 await self.panel_detail(screen, row, ref, can_change)
@@ -315,6 +324,8 @@ class Console:
                         self.t("ta_block" if row.status == "active" else "ta_unblock"),
                         f"q:u:{ref}:{int(row.status != 'active')}",
                     )
+                if self.access.allows("services.write"):
+                    screen.add(self.t("ta_user_assign_service"), f"ua:{ref}")
             case Order():
                 screen.lines.extend((self.order_status(row.status), jalali_time(row.created_at)))
             case Payment():
@@ -486,6 +497,8 @@ class Console:
             return await self.settings.draft(current[0], value)
         if current[0].startswith("price:"):
             return await self.price_draft(int(current[0].split(":")[1]), value)
+        if current[0].startswith("assign:"):
+            return await self.assign_draft(int(current[0].split(":")[1]), value)
         self.access.require("menus.read", "menus.write")
         if not current[0].startswith("draft:"):
             return await self.home(self.t("ta_stale"))
@@ -537,6 +550,42 @@ class Console:
             value=str(price),
         )
 
+    async def assign_service(self, user_id: int) -> Screen:
+        self.access.require("services.write")
+        row = await self.record("u", user_id)
+        assert isinstance(row, User)
+        self.access.stage(f"assign:{user_id}")
+        screen = Screen(
+            self.t("ta_user_assign_service"),
+            [self.t("ta_assign_prompt", user=self.name(row))],
+        )
+        return self.back(screen, f"d:u:{compact_id(user_id)}:0")
+
+    async def assign_draft(self, user_id: int, value: str) -> Screen:
+        self.access.require("services.write")
+        row = await self.record("u", user_id)
+        assert isinstance(row, User)
+        try:
+            result = await subscription_import.admin_assign(
+                self.db, row.id, value, self.cipher, self.access.actor
+            )
+        except (
+            subscription_import.InvalidSubscriptionCredential,
+            subscription_import.SubscriptionNotLinkable,
+            subscription_import.SubscriptionLookupUnavailable,
+            InvalidOperation,
+            NotFound,
+        ):
+            screen = await self.assign_service(user_id)
+            screen.lines.insert(0, self.t("ta_assign_failed"))
+            return screen
+        self.access.discard()
+        screen = Screen(
+            self.t("ta_user_assign_service"),
+            [self.t("ta_assign_done", id=result.service_id)],
+        )
+        return self.back(screen, f"d:u:{compact_id(user_id)}:0")
+
     async def apply(self, nonce: str) -> Screen:
         intent = self.access.consume(nonce)
         if intent is None:
@@ -569,6 +618,10 @@ class Console:
             self.access.require("panels.write")
             await admin_catalog.resync_panel(self.db, item_id, self.cipher, actor)
             return await self.detail("n", item_id, 0)
+        elif key == "sd":
+            self.access.require("services.write")
+            await admin_data.delete_service(self.db, item_id, actor)
+            return await self.detail("s", item_id, 0)
         elif key == "x":
             await telegram_admin.revoke(self.db, self.access.admin_id)
             return Screen(self.t("ta_title"), [self.t("ta_logged_out")])
@@ -756,6 +809,17 @@ class Console:
                 return await self.detail(key, int(item, 36), int(offset, 36))
             case ["pp", item]:
                 return await self.edit_price(int(item, 36))
+            case ["ua", item]:
+                return await self.assign_service(int(item, 36))
+            case ["sd", item]:
+                self.access.require("services.write")
+                service_id = int(item, 36)
+                await self.record("s", service_id)
+                return self.confirm(
+                    f"sd:{service_id}:1",
+                    self.t("ta_service_delete_confirm", id=service_id),
+                    f"d:s:{item}:0",
+                )
             case ["ns", item]:
                 self.access.require("panels.write")
                 panel = await self.record("n", int(item, 36))

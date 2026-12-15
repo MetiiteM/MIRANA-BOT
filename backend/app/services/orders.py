@@ -201,6 +201,20 @@ async def _existing_order(session: AsyncSession, key: str, user_id: int) -> Orde
     return order
 
 
+async def _build_config_name(session: AsyncSession, requested_name: str) -> str:
+    store = SettingsStore()
+    random_mode = await store.get(session, defaults.CONFIG_RANDOM_MODE)
+    random_position = await store.get(session, defaults.CONFIG_RANDOM_POSITION)
+    random_length = await store.get(session, defaults.CONFIG_RANDOM_LENGTH)
+    return full_name(
+        await store.get(session, defaults.CONFIG_PREFIX),
+        requested_name,
+        await store.get(session, defaults.CONFIG_SUFFIX),
+        random_value=random_tag(random_mode, random_length),
+        random_position=random_position,
+    )
+
+
 async def _quote(
     session: AsyncSession,
     user_id: int,
@@ -212,20 +226,10 @@ async def _quote(
     requested_name: str | None = None,
 ) -> Order:
     now = await queue.database_now(session)
-    store = SettingsStore()
-    minutes = await store.get(session, defaults.PAYMENT_WINDOW)
-    config_name = None
-    if requested_name is not None:
-        random_mode = await store.get(session, defaults.CONFIG_RANDOM_MODE)
-        random_position = await store.get(session, defaults.CONFIG_RANDOM_POSITION)
-        random_length = await store.get(session, defaults.CONFIG_RANDOM_LENGTH)
-        config_name = full_name(
-            await store.get(session, defaults.CONFIG_PREFIX),
-            requested_name,
-            await store.get(session, defaults.CONFIG_SUFFIX),
-            random_value=random_tag(random_mode, random_length),
-            random_position=random_position,
-        )
+    minutes = await SettingsStore().get(session, defaults.PAYMENT_WINDOW)
+    config_name = (
+        await _build_config_name(session, requested_name) if requested_name is not None else None
+    )
     order = Order(
         user_id=user_id,
         plan_id=offer.plan_id,
@@ -295,6 +299,27 @@ async def quote_adjustment(
         raise IdempotencyConflict("The order key belongs to a different service operation.")
     service, offer = await adjustment_offer(session, telegram_id, service_id, kind)
     return await _quote(session, service.user_id, offer, key, kind, service.id)
+
+
+async def rename_order_config(
+    session: AsyncSession, telegram_id: int, order_id: int, requested_name: str
+) -> Order:
+    user = await catalog.user_for(session, telegram_id)
+    order = await session.scalar(
+        select(Order).where(Order.id == order_id, Order.user_id == user.id).with_for_update()
+    )
+    if (
+        order is None
+        or order.status != "awaiting_payment"
+        or order.kind != OrderKind.NEW
+        or order.is_trial
+    ):
+        raise CommerceError("This order cannot be renamed now.")
+    current = intent_for(order)
+    updated_name = await _build_config_name(session, requested_name)
+    order.intent = Intent(offer=current.offer, config_name=updated_name).model_dump(mode="json")
+    await session.flush()
+    return order
 
 
 def dev_payments_allowed(settings: Settings) -> None:

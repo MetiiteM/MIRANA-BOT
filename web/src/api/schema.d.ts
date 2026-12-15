@@ -805,6 +805,40 @@ export interface paths {
         patch: operations["service_link_delivery_api_admin_services__service_id__link_delivery_patch"];
         trace?: never;
     };
+    "/api/admin/services/{service_id}/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Service Adjust */
+        patch: operations["service_adjust_api_admin_services__service_id__adjust_patch"];
+        trace?: never;
+    };
+    "/api/admin/services/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Service Assign */
+        post: operations["service_assign_api_admin_services_assign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/payments": {
         parameters: {
             query?: never;
@@ -2893,6 +2927,36 @@ export interface components {
         };
         /** @enum {string} */
         Segment: "all" | "expiring" | "expired" | "inactive" | "plan" | "location";
+        /** ServiceAdjustIn */
+        ServiceAdjustIn: {
+            /** Add Days */
+            add_days?: number | null;
+            /** Add Traffic Gb */
+            add_traffic_gb?: number | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /**
+             * Reset Traffic
+             * @default false
+             */
+            reset_traffic: boolean;
+            /** Config Name */
+            config_name?: string | null;
+        };
+        /** ServiceAssignIn */
+        ServiceAssignIn: {
+            /** User Id */
+            user_id: number;
+            /** Credential */
+            credential: string;
+        };
+        /** ServiceAssignOut */
+        ServiceAssignOut: {
+            /** Service Id */
+            service_id: number;
+            /** Created */
+            created: boolean;
+        };
         /** ServiceLinkDelivery */
         ServiceLinkDelivery: {
             /** Link Delivery */
@@ -2912,6 +2976,8 @@ export interface components {
             status: string;
             /** Source */
             source: string;
+            /** Config Name */
+            config_name?: string | null;
             /** Link Delivery */
             link_delivery?: ("subscription" | "config") | null;
             /** Deletion Requested */
@@ -5039,6 +5105,7 @@ export interface operations {
                 user_id?: number | null;
                 panel_id?: number | null;
                 status?: string | null;
+                search?: string | null;
                 offset?: number;
                 limit?: number;
                 sort?: "newest" | "oldest";
@@ -5151,6 +5218,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    service_adjust_api_admin_services__service_id__adjust_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceAdjustIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    service_assign_api_admin_services_assign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceAssignIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAssignOut"];
                 };
             };
             /** @description Validation Error */

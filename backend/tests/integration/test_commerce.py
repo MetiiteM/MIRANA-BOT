@@ -165,9 +165,10 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     location = first_callback(stub.screens[-1])
     await feed(runtime, callback_payload(4, location))
     await feed(runtime, callback_payload(5, location))
+    assert "در انتظار پرداخت" in stub.screens[-1].text
+    rename_cb = callback_for(stub.screens[-1], "✏️ تغییر نام کانفیگ")
+    await feed(runtime, callback_payload(6, rename_cb))
     assert "نام کانفیگ" in stub.screens[-1].text
-    async with sessions() as session:
-        assert not await session.scalar(select(func.count()).select_from(Order))
     await feed(runtime, text_payload(25, "bad#name"))
     assert "نویسه" in stub.screens[-1].text
     await feed(runtime, text_payload(26, "خانه ۲"))
@@ -357,7 +358,8 @@ async def test_femify_drafts_publish_to_their_own_family(sessions: Sessions) -> 
     assert products.text == stub.screens[-1].text
     await feed(runtime, callback_payload(8, first_callback(products)))
     await feed(runtime, callback_payload(9, first_callback(stub.screens[-1])))
-    await feed(runtime, text_payload(10, "Softie config"))
+    await feed(runtime, callback_payload(10, callback_for(stub.screens[-1], "✏️ تغییر نام کانفیگ")))
+    await feed(runtime, text_payload(11, "Softie config"))
     assert "50,000 تومان" in stub.screens[-1].text
     async with sessions() as session:
         (order,) = (await session.scalars(select(Order))).all()
@@ -689,3 +691,51 @@ async def test_quick_renew_cards_and_delivery_app_guides(
         assert msg.reply_markup.inline_keyboard[0][0].text == "🔄 تمدید سریع همین اشتراک"
         assert msg.reply_markup.inline_keyboard[0][0].style == "primary"
         assert msg.reply_markup.inline_keyboard[1][0].text == "📦 مشاهدهٔ سرویس"
+
+
+async def test_clean_xui_email_and_sync_panel_deletion(sessions: Sessions) -> None:
+    runtime, stub, config = await init_bot(sessions)
+    config = config.model_copy(
+        update={"app_environment": "development", "enable_dev_payments": True}
+    )
+    cipher = SecretBox(config)
+    panel_id, plan_id, location_id, harness = await configure(sessions, cipher)
+    await feed(runtime, command_payload(1))
+    async with sessions.begin() as session:
+        order = await orders.quote_new(session, CHAT, plan_id, location_id, "clean-email-sync-del")
+        await orders.mark_dev_paid(session, order.id, config)
+        service_id = order.service_id
+        assert service_id is not None
+
+    await harness.job(orders.PROVISION, harness.service.apply_order)
+    async with sessions.begin() as session:
+        service = await session.get(Service, service_id)
+        assert service is not None
+        ref = subscriptions.client_ref(service, cipher)
+        assert ref.email == f"Femify-{service_id}"
+        # Simulate direct deletion inside 3x-ui panel
+        inbound, clients = harness.fake.rows(int(ref.inbound_id))
+        clients[:] = [row for row in clients if row.get("email") != ref.email]
+        inbound["clientStats"] = [
+            row for row in inbound.get("clientStats", []) if row.get("email") != ref.email
+        ]
+        import json
+
+        inbound["settings"] = json.dumps({"clients": clients})
+        await queue.enqueue(session, provisioning.SYNC, {"panel_id": panel_id})
+
+    await harness.job(provisioning.SYNC, harness.service.sync)
+    async with sessions() as session:
+        refreshed = await session.get(Service, service_id)
+        assert refreshed is not None
+        assert refreshed.status == "deleted"
+        assert refreshed.client_ref_enc is None
+        assert refreshed.sub_url_token is None
+
+    delivery = TelegramDelivery(runtime.bot, config, cipher)
+    await harness.job(subscriptions.NOTIFY, delivery.send)
+    await harness.job(subscriptions.NOTIFY, delivery.send)
+    notice = stub.requests[-1]
+    assert isinstance(notice, SendMessage)
+    assert f"#{service_id}" in notice.text
+    assert "حذف" in notice.text

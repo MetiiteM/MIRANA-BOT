@@ -125,9 +125,10 @@ class XuiDriver:
             bytes=hmac.digest(key, f"client:{service}".encode(), "sha256")[:16], version=4
         )
         sub_id = hmac.digest(key, f"sub:{service}".encode(), "sha256")[:16].hex()
-        label = hmac.digest(key, f"email:{service}".encode(), "sha256")[:12].hex()
         email = (
-            panel_label(request.config_name, label) if request.config_name else f"mirana-{label}"
+            panel_label(request.config_name, service)
+            if request.config_name
+            else f"Femify-{service}"
         )
         return ClientRef(str(_inbound_id(request.inbound_id)), str(credential), email, sub_id)
 

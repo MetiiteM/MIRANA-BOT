@@ -5,15 +5,15 @@ from typing import NamedTuple
 from uuid import UUID
 
 from pydantic import SecretStr
-from sqlalchemy import column, select, table
+from sqlalchemy import column, or_, select, table
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
-from app.core.errors import CommerceError
+from app.core.errors import CommerceError, InvalidOperation, NotFound
 from app.core.security import SecretBox
 from app.jobs import queue
-from app.models import Panel, Service
+from app.models import Panel, Service, User
 from app.panels.base import Capability, ClientState, LocatedSubscription, PanelConflict, PanelError
 from app.services import audit, catalog, panels, storefronts, subscriptions
 
@@ -35,13 +35,19 @@ class LinkResult(NamedTuple):
     created: bool
 
 
+_UUID_RE = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+
+
 def _credential(value: str) -> UUID | str:
     value = value.strip()
-    if re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+    if re.fullmatch(_UUID_RE, value):
         return UUID(value)
+    vless_match = re.match(rf"vless://({_UUID_RE})@", value, re.IGNORECASE)
+    if vless_match:
+        return UUID(vless_match.group(1))
     if len(value) <= 2048 and re.fullmatch(r"https?://[^\s]+", value, re.IGNORECASE):
         return value
-    raise InvalidSubscriptionCredential("Enter a subscription URL or one UUID.")
+    raise InvalidSubscriptionCredential("Enter a subscription URL, VLESS link, or UUID.")
 
 
 async def _find(
@@ -161,3 +167,79 @@ def refresh_external(service: Service, client: ClientState, now: datetime) -> No
     service.expires_at = client.expires_at
     service.traffic_total = client.traffic_bytes
     service.plan_snapshot = {"starts_on_first_use": client.expires_after_first_use is not None}
+
+
+async def admin_assign(
+    session: AsyncSession,
+    user_ref: int,
+    value: str,
+    cipher: SecretBox,
+    actor: audit.Actor,
+) -> LinkResult:
+    user = await session.scalar(
+        select(User).where(or_(User.id == user_ref, User.telegram_id == user_ref)).limit(1)
+    )
+    if user is None:
+        raise NotFound("User not found.")
+    credential = _credential(value)
+    panel_id, match = await _find(session, credential, cipher)
+    client = match.client
+    ref = client.ref
+    remote_ref = subscriptions.remote_reference(ref)
+    await lock_key(session, "external-service-owner", remote_ref)
+    url = cipher.encrypt(SecretStr(match.url)) if match.url else None
+    now = await queue.database_now(session)
+    existing = await session.scalar(
+        select(Service)
+        .where(Service.panel_id == panel_id, Service.remote_ref == remote_ref)
+        .with_for_update()
+    )
+    if existing is not None:
+        if existing.status != "deleted" and existing.user_id != user.id:
+            raise InvalidOperation("This configuration is already linked to another user.")
+        existing.user_id = user.id
+        existing.deletion_requested = False
+        existing.config_name = ref.email
+        existing.client_ref_enc = subscriptions.encrypt_client_ref(ref, cipher)
+        if url is not None:
+            existing.sub_url_token = url
+        refresh_external(existing, client, now)
+        existing.traffic_used_cached = min(match.usage.used_bytes, 2**63 - 1)
+        existing.last_synced_at = now
+        service_id = existing.id
+        created = False
+    else:
+        service = Service(
+            user_id=user.id,
+            panel_id=panel_id,
+            remote_ref=remote_ref,
+            source="external",
+            config_name=ref.email,
+            plan_snapshot={"starts_on_first_use": client.expires_after_first_use is not None},
+            status=external_status(client, now),
+            expires_at=client.expires_at,
+            traffic_total=client.traffic_bytes,
+            traffic_used_cached=min(match.usage.used_bytes, 2**63 - 1),
+            last_synced_at=now,
+            client_ref_enc=subscriptions.encrypt_client_ref(ref, cipher),
+            sub_url_token=url,
+        )
+        session.add(service)
+        await session.flush()
+        service_id = service.id
+        created = True
+    await audit.log(
+        session,
+        actor=actor,
+        action="service.admin_assign",
+        entity="service",
+        entity_id=service_id,
+        after={"panel_id": panel_id, "user_id": user.id, "created": created},
+    )
+    await queue.enqueue(
+        session,
+        subscriptions.NOTIFY,
+        {"chat_id": user.telegram_id, "service_id": service_id, "kind": "ready"},
+        dedupe_key=f"admin-assign:{service_id}:{int(now.timestamp())}",
+    )
+    return LinkResult(service_id, created)

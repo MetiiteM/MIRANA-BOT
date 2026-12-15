@@ -265,7 +265,7 @@ async def handle_callback(
                 await _unavailable(query, ctx, views)
         elif target.value == "i":
             await prompt_subscription(CommerceView(message, ctx, views), state)
-        elif target.value.startswith(("n:", "t:")):
+        elif target.value.startswith("e:"):
             await config_names.ask(CommerceView(message, ctx, views), target.value, state)
         elif target.value.startswith("k:"):
             view = CommerceView(message, ctx, views)
