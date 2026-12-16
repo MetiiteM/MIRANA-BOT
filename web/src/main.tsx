@@ -145,6 +145,7 @@ function Workspace({ session, dark, toggle }: { session: Session; dark: boolean;
   }
   return <SessionProvider value={session}>
     <div className="workspace">
+      <a className="skip-link" href="#main-content">{word("پرش به محتوای اصلی", "Skip to main content")}</a>
       <aside className="sidebar"><Brand /><Navigation session={session} /></aside>
       <div className="workspace-main">
         <header className="topbar">

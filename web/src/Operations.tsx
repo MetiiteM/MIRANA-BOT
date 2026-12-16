@@ -169,17 +169,25 @@ function OrderTimeline({ orderId }: { orderId: number }) {
   </Section>
 }
 
+function ServiceUsage({ used, total }: { used: number; total?: number | null }) {
+  if (!total || total <= 0) return <>{bytes(used)}</>
+  const pct = Math.min(100, Math.max(0, Math.round((used * 100) / total)))
+  const tone = pct >= 90 ? "bad" : pct >= 75 ? "warn" : ""
+  return <div className="usage-cell">
+    <span>{bytes(used)} <small className="muted">/ {bytes(total)}</small></span>
+    <span className={`usage-bar ${tone}`} aria-hidden="true"><i style={{ width: `${pct}%` }} /></span>
+  </div>
+}
+
 export function Services() {
   const { offset, limit, setOffset } = usePagination()
   const [status, setStatus] = useState("")
   const [search, setSearch] = useState("")
   const [selected, select] = useState<Model<"ServiceOut">>()
-  const [deleting, setDeleting] = useState(false)
   const [assigning, setAssigning] = useState(false)
   const cache = useQueryClient()
   const session = useSession()
   const query = useQuery({ queryKey: ["services", offset, status, search], queryFn: () => read(api.GET(path("/services"), { params: { query: { offset, limit, status: status || undefined, search: search || undefined } } })) })
-  const close = () => { select(undefined); setDeleting(false) }
   return <>
     <PageHeader title="سرویس‌ها" description="اشتراک‌ها، مصرف، تمدید و مدیریت کامل" actions={can(session, "services.write") && <Button onClick={() => setAssigning(true)}>اتصال کانفیگ به کاربر</Button>} />
     {assigning && <Dialog title="اتصال کانفیگ به کاربر" onClose={() => setAssigning(false)}>
@@ -192,82 +200,96 @@ export function Services() {
         await cache.invalidateQueries({ queryKey: ["services"] })
         setAssigning(false)
       }}>
-        <Field label="شناسهٔ کاربر یا آیدی تلگرام"><Input name="user_id" inputMode="numeric" required placeholder="مثلاً 12 یا 5189778077" /></Field>
-        <Field label="لینک کانفیگ (vless://)، UUID یا لینک اشتراک"><Input name="credential" required placeholder="vless://... یا لینک ساب" /></Field>
+        <Field label="شناسهٔ کاربر یا آیدی تلگرام"><Input name="user_id" inputMode="numeric" required placeholder="مثلاً 12 یا 5189778077…" /></Field>
+        <Field label="لینک کانفیگ (vless://)، UUID یا لینک اشتراک"><Input name="credential" required placeholder="vless://… یا لینک ساب" /></Field>
       </Form>
     </Dialog>}
     <Listing query={query} onPage={setOffset} filters={<>
       <form className="filter-form" onSubmit={event => { event.preventDefault(); setSearch(string(new FormData(event.currentTarget), "search")); setOffset(0) }}>
-        <Input name="search" aria-label="جست‌وجوی سرویس" placeholder="نام کانفیگ، شناسهٔ سرویس یا کاربر" /><Button type="submit" variant="secondary">جست‌وجو</Button>
+        <Input name="search" aria-label="جست‌وجوی سرویس" placeholder="نام کانفیگ، شناسهٔ سرویس یا کاربر…" /><Button type="submit" variant="secondary">جست‌وجو</Button>
       </form>
       <StateFilter value={status} onChange={value => { setStatus(value); setOffset(0) }} states={["active", "pending", "expired", "disabled", "deleted", "failed"]} />
     </>} columns={[
       { title: "سرویس", render: row => num(row.id) },
       { title: "نام کانفیگ", render: row => <bdi>{row.config_name ?? "—"}</bdi> },
       { title: "کاربر", render: row => num(row.user_id) },
-      { title: "وضعیت", render: row => <Status value={row.status} /> }, { title: "مصرف", render: row => bytes(row.traffic_used_cached) },
+      { title: "وضعیت", render: row => <Status value={row.status} /> }, { title: "مصرف", render: row => <ServiceUsage used={row.traffic_used_cached} total={row.traffic_total} /> },
       { title: "انقضا", render: row => date(row.expires_at) }, { title: "عملیات", render: row => <EditButton onClick={() => select(row)} /> },
     ]} />
-    {selected && <Dialog title={`سرویس ${num(selected.id)}`} onClose={close}>
-      <Details items={[
-        ["نام کانفیگ", <bdi key="cn">{selected.config_name ?? "—"}</bdi>],
-        ["کاربر", num(selected.user_id)], ["پنل", num(selected.panel_id)], ["وضعیت", <Status value={selected.status} />],
-        ["منشأ", selected.source === "external" ? "افزوده‌شده از پنل اتصال" : "صادرشده از ربات"],
-        ["مصرف", bytes(selected.traffic_used_cached)], ["سقف حجم", bytes(selected.traffic_total)],
-        ["انقضا", date(selected.expires_at)], ["آخرین همگام‌سازی", date(selected.last_synced_at)],
-      ]} />
-      {can(session, "services.write") && selected.status !== "deleted" && !deleting && <>
-        <Form action="اعمال تغییرات سرویس" onSave={async data => {
-          const daysRaw = string(data, "add_days").trim()
-          const gbRaw = string(data, "add_traffic_gb").trim()
-          const enabledRaw = string(data, "enabled")
-          const nameRaw = string(data, "config_name").trim()
-          const body: Model<"ServiceAdjustIn"> = {
-            reset_traffic: data.get("reset_traffic") === "on",
-          }
-          if (daysRaw) {
-            const parsedDays = Number.parseInt(daysRaw, 10)
-            if (!Number.isFinite(parsedDays)) throw new Error("تعداد روز معتبر نیست.")
-            body.add_days = parsedDays
-          }
-          if (gbRaw) {
-            const parsedGb = Number.parseFloat(gbRaw)
-            if (!Number.isFinite(parsedGb)) throw new Error("مقدار حجم معتبر نیست.")
-            body.add_traffic_gb = parsedGb
-          }
-          if (enabledRaw === "true") body.enabled = true
-          else if (enabledRaw === "false") body.enabled = false
-          if (nameRaw !== (selected.config_name ?? "")) body.config_name = nameRaw
-          await read(api.PATCH(path("/services/{service_id}/adjust"), {
-            params: { path: { service_id: selected.id } }, body,
-          }))
-          await cache.invalidateQueries({ queryKey: ["services"] })
-          close()
-        }}>
-          <Field label="نام کانفیگ"><Input name="config_name" defaultValue={selected.config_name ?? ""} maxLength={128} /></Field>
+    {selected && <ServiceDetails selected={selected} close={() => select(undefined)} />}
+  </>
+}
+
+function ServiceDetails({ selected, close }: { selected: Model<"ServiceOut">; close: () => void }) {
+  const [tab, setTab] = useState<"info" | "manage" | "delete">("info")
+  const session = useSession()
+  const cache = useQueryClient()
+  const editable = can(session, "services.write") && selected.status !== "deleted"
+  return <Dialog title={`سرویس ${num(selected.id)}`} onClose={close}>
+    <div className="toolbar">
+      <Button variant={tab === "info" ? "primary" : "secondary"} onClick={() => setTab("info")}>اطلاعات</Button>
+      {editable && <Button variant={tab === "manage" ? "primary" : "secondary"} onClick={() => setTab("manage")}>مدیریت و تمدید</Button>}
+      {editable && !selected.deletion_requested && <Button variant={tab === "delete" ? "danger" : "secondary"} onClick={() => setTab("delete")}>حذف</Button>}
+    </div>
+    {tab === "info" && <Details items={[
+      ["نام کانفیگ", <bdi key="cn">{selected.config_name ?? "—"}</bdi>],
+      ["کاربر", num(selected.user_id)], ["پنل", num(selected.panel_id)], ["وضعیت", <Status value={selected.status} />],
+      ["منشأ", selected.source === "external" ? "افزوده‌شده از پنل اتصال" : "صادرشده از ربات"],
+      ["مصرف", bytes(selected.traffic_used_cached)], ["سقف حجم", bytes(selected.traffic_total)],
+      ["انقضا", date(selected.expires_at)], ["آخرین همگام‌سازی", date(selected.last_synced_at)],
+    ]} />}
+    {tab === "manage" && editable && <>
+      <Form action="اعمال تغییرات سرویس" onSave={async data => {
+        const daysRaw = string(data, "add_days").trim()
+        const gbRaw = string(data, "add_traffic_gb").trim()
+        const enabledRaw = string(data, "enabled")
+        const nameRaw = string(data, "config_name").trim()
+        const body: Model<"ServiceAdjustIn"> = {
+          reset_traffic: data.get("reset_traffic") === "on",
+        }
+        if (daysRaw) {
+          const parsedDays = Number.parseInt(daysRaw, 10)
+          if (!Number.isFinite(parsedDays)) throw new Error("تعداد روز معتبر نیست.")
+          body.add_days = parsedDays
+        }
+        if (gbRaw) {
+          const parsedGb = Number.parseFloat(gbRaw)
+          if (!Number.isFinite(parsedGb)) throw new Error("مقدار حجم معتبر نیست.")
+          body.add_traffic_gb = parsedGb
+        }
+        if (enabledRaw === "true") body.enabled = true
+        else if (enabledRaw === "false") body.enabled = false
+        if (nameRaw !== (selected.config_name ?? "")) body.config_name = nameRaw
+        await read(api.PATCH(path("/services/{service_id}/adjust"), {
+          params: { path: { service_id: selected.id } }, body,
+        }))
+        await cache.invalidateQueries({ queryKey: ["services"] })
+        close()
+      }}>
+        <Field label="نام کانفیگ"><Input name="config_name" defaultValue={selected.config_name ?? ""} maxLength={128} /></Field>
+        <div className="field-grid">
           <Field label="افزودن/کاهش روز" hint="مثلاً 30 برای تمدید ۳۰ روزه"><Input name="add_days" inputMode="numeric" dir="ltr" placeholder="0" /></Field>
           <Field label="افزودن/کاهش حجم (گیگابایت)" hint="مثلاً 20 برای افزودن ۲۰ گیگ"><Input name="add_traffic_gb" inputMode="decimal" dir="ltr" placeholder="0" /></Field>
-          <Field label="وضعیت اتصال"><Select name="enabled" defaultValue=""><option value="">بدون تغییر</option><option value="true">فعال</option><option value="false">غیرفعال</option></Select></Field>
-          <label className="checkbox"><input type="checkbox" name="reset_traffic" /> <span>صفر کردن حجم مصرفی</span></label>
-        </Form>
-        <Form action="ذخیرهٔ نوع لینک" onSave={async data => {
-          await read(api.PATCH(path("/services/{service_id}/link-delivery"), {
-            params: { path: { service_id: selected.id } }, body: { link_delivery: linkDelivery(data) },
-          }))
-          await cache.invalidateQueries({ queryKey: ["services"] })
-          close()
-        }}>
-          <LinkDeliverySelect parent={selected.source === "external" ? "طبق تنظیمات ربات" : "طبق تنظیمات پلن و ربات"} value={selected.link_delivery} />
-        </Form>
-      </>}
-      {can(session, "services.write") && selected.status !== "deleted" && !selected.deletion_requested &&
-        (deleting ? <Form danger action="ثبت درخواست حذف" cancel={() => setDeleting(false)} onSave={async () => {
-          await read(api.DELETE(path("/services/{service_id}"), { params: { path: { service_id: selected.id } } }))
-          await cache.invalidateQueries({ queryKey: ["services"] })
-          close()
-        }}><p>درخواست حذف این سرویس از پنل اتصال و ربات در صف قرار می‌گیرد.</p></Form> : <Button variant="danger" onClick={() => setDeleting(true)}>حذف سرویس</Button>)}
-    </Dialog>}
-  </>
+        </div>
+        <Field label="وضعیت اتصال"><Select name="enabled" defaultValue=""><option value="">بدون تغییر</option><option value="true">فعال</option><option value="false">غیرفعال</option></Select></Field>
+        <label className="check"><input type="checkbox" name="reset_traffic" /> <span>صفر کردن حجم مصرفی</span></label>
+      </Form>
+      <Form action="ذخیرهٔ نوع لینک" onSave={async data => {
+        await read(api.PATCH(path("/services/{service_id}/link-delivery"), {
+          params: { path: { service_id: selected.id } }, body: { link_delivery: linkDelivery(data) },
+        }))
+        await cache.invalidateQueries({ queryKey: ["services"] })
+        close()
+      }}>
+        <LinkDeliverySelect parent={selected.source === "external" ? "طبق تنظیمات ربات" : "طبق تنظیمات پلن و ربات"} value={selected.link_delivery} />
+      </Form>
+    </>}
+    {tab === "delete" && editable && !selected.deletion_requested && <Form danger action="ثبت درخواست حذف" cancel={() => setTab("info")} onSave={async () => {
+      await read(api.DELETE(path("/services/{service_id}"), { params: { path: { service_id: selected.id } } }))
+      await cache.invalidateQueries({ queryKey: ["services"] })
+      close()
+    }}><p>درخواست حذف این سرویس از پنل اتصال و ربات در صف قرار می‌گیرد.</p></Form>}
+  </Dialog>
 }
 
 export function Users() {

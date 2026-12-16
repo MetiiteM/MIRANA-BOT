@@ -53,9 +53,9 @@ export function Check({ children, ...props }: Omit<ComponentProps<"input">, "typ
 }
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null
-  return <div role="alert" className="notice notice-error"><AlertCircle size={18} /><span>{error instanceof Error ? error.message : "درخواست انجام نشد."}</span></div>
+  return <div role="alert" className="notice notice-error"><AlertCircle size={18} aria-hidden="true" /><span>{error instanceof Error ? error.message : "درخواست انجام نشد."}</span></div>
 }
-export function Loading() { return <p role="status" className="loading"><LoaderCircle size={19} /> در حال بارگذاری</p> }
+export function Loading() { return <p role="status" className="loading"><LoaderCircle size={19} aria-hidden="true" /> در حال بارگذاری…</p> }
 export function Empty({ children = "هنوز موردی برای نمایش وجود ندارد." }: { children?: ReactNode }) {
   return <p className="empty">{children}</p>
 }
@@ -91,7 +91,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     }
   }, [])
   return <dialog ref={ref} className="dialog" aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}>
-    <header><h2 id={titleId}>{title}</h2><Button size="icon" variant="ghost" aria-label="بستن" onClick={onClose}><X size={20} /></Button></header>
+    <header><h2 id={titleId}>{title}</h2><Button size="icon" variant="ghost" aria-label="بستن" onClick={onClose}><X size={20} aria-hidden="true" /></Button></header>
     <div className="dialog-body">{children}</div>
   </dialog>
 }
@@ -141,7 +141,7 @@ export function Pager({ offset, limit, total, onChange }: { offset: number; limi
   if (offset === 0 && total <= limit) return null
   return <div className="pager">
     <span>{num(Math.min(offset + 1, total))} تا {num(Math.min(offset + limit, total))} از {num(total)}</span>
-    <Button size="icon" variant="secondary" aria-label="صفحهٔ قبل" onClick={() => onChange(Math.max(0, offset - limit))} disabled={!offset}><ChevronRight size={18} /></Button>
-    <Button size="icon" variant="secondary" aria-label="صفحهٔ بعد" onClick={() => onChange(offset + limit)} disabled={offset + limit >= total}><ChevronLeft size={18} /></Button>
+    <Button size="icon" variant="secondary" aria-label="صفحهٔ قبل" onClick={() => onChange(Math.max(0, offset - limit))} disabled={!offset}><ChevronRight size={18} aria-hidden="true" /></Button>
+    <Button size="icon" variant="secondary" aria-label="صفحهٔ بعد" onClick={() => onChange(offset + limit)} disabled={offset + limit >= total}><ChevronLeft size={18} aria-hidden="true" /></Button>
   </div>
 }
