@@ -5,6 +5,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.db import lock_key
 from app.core.errors import CommerceError
+from app.core.units import BYTES_PER_GB
 from app.models import Location, Panel, PanelInbound, Plan, PlanLocation, User
 from app.panels.base import Capability
 from app.panels.xui.config import MANAGED_PROTOCOLS
@@ -196,7 +197,7 @@ async def add_demo_catalog(
     plan = Plan(
         name="اشتراک آزمایشی ۳۰ روزه",
         duration_days=30,
-        traffic_bytes=10 * 1024**3,
+        traffic_bytes=10 * BYTES_PER_GB,
         price=500_000,
         device_limit=1,
     )

@@ -1202,7 +1202,7 @@ async def test_owner_telegram_management_is_direct_private_and_bound(
     await choose("", data=callback_for(home, "فروش"))
     await choose("سرویس‌ها")
     await choose(f"سرویس #{service_id}")
-    assert "حجم 1 گیگابایت" in stub.screens[-1].text
+    assert "حجم 1.07 گیگابایت" in stub.screens[-1].text
     await choose("", data=callback_for(home, "دسترسی‌ها"))
     group_settings = callback_for(home, "سیستم")
     await choose("مدیران")

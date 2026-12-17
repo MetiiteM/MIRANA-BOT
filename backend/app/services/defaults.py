@@ -313,6 +313,10 @@ TEXTS = {
         "Send a name here or tap 🎲 Random name.",
     },
     "config_name_random": {"fa": "🎲 نام تصادفی", "en": "🎲 Random name"},
+    "config_name_taken": {
+        "fa": "این نام قبلاً گرفته شده. یک نام دیگه بفرست یا «🎲 نام تصادفی» رو بزن.",
+        "en": "This name is taken. Send another name or tap 🎲 Random name.",
+    },
     "config_name_invalid": {
         "fa": "نام کانفیگ\n\nتا {{ limit }} نویسه. حرف، عدد، فاصله، نقطه، خط تیره و زیرخط مجازند.",
         "en": "Configuration name\n\nUse up to {{ limit }} characters. "

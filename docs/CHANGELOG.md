@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Keep storefront client names and subscription ownership separate, preserve old
+  references on retry, and detect conflicting names during checkout.
+- Use decimal GB in new plans, adjustments, receipts, Telegram, terminal and web.
+  Existing byte quotas are unchanged. Reject non-positive resulting limits.
+- Exercise independent purchase, wallet replay, delivery and renewal in both stores.
+
 ## 0.5.19
 
 - Flag ambiguous health responses and redirects, bound the probe time and size,

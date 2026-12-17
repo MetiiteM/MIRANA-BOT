@@ -87,6 +87,16 @@ def external_status(client: ClientState, now: datetime) -> str:
     return "active" if client.enabled else "disabled"
 
 
+async def _claimed_elsewhere(session: AsyncSession, remote_ref: str) -> bool:
+    await lock_key(session, "external-service-owner", remote_ref)
+    for schema in await storefronts.other_schemas(session):
+        linked = table("services", column("remote_ref"), schema=schema)
+        query = select(linked.c.remote_ref).where(linked.c.remote_ref == remote_ref).limit(1)
+        if await session.scalar(query) is not None:
+            return True
+    return False
+
+
 async def link(
     session: AsyncSession, telegram_id: int, value: str, cipher: SecretBox
 ) -> LinkResult:
@@ -106,16 +116,8 @@ async def link(
     remote_ref = subscriptions.remote_reference(ref)
     identity = (Service.panel_id == panel_id, Service.remote_ref == remote_ref)
     if not ref.email.casefold().startswith("mirana-"):
-        await lock_key(session, "external-service-owner", remote_ref)
-        for schema in await storefronts.other_schemas(session):
-            linked = table("services", column("remote_ref"), schema=schema)
-            if (
-                await session.scalar(
-                    select(linked.c.remote_ref).where(linked.c.remote_ref == remote_ref).limit(1)
-                )
-                is not None
-            ):
-                raise SubscriptionNotLinkable("The subscription cannot be linked.")
+        if await _claimed_elsewhere(session, remote_ref):
+            raise SubscriptionNotLinkable("The subscription cannot be linked.")
         now = await queue.database_now(session)
         service_id = await session.scalar(
             insert(Service)
@@ -186,7 +188,8 @@ async def admin_assign(
     client = match.client
     ref = client.ref
     remote_ref = subscriptions.remote_reference(ref)
-    await lock_key(session, "external-service-owner", remote_ref)
+    if await _claimed_elsewhere(session, remote_ref):
+        raise InvalidOperation("This configuration is already linked to another storefront.")
     url = cipher.encrypt(SecretStr(match.url)) if match.url else None
     now = await queue.database_now(session)
     existing = await session.scalar(

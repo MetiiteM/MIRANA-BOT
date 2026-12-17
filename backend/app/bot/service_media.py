@@ -7,7 +7,7 @@ import jdatetime  # type: ignore[import-untyped]
 import qrcode  # type: ignore[import-untyped]
 from aiogram.types import BufferedInputFile
 
-from app.core.units import gibibytes as gibibytes
+from app.core.units import gigabytes as gigabytes
 
 _TEHRAN = ZoneInfo("Asia/Tehran")
 _DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"

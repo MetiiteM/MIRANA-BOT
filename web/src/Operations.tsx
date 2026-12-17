@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Link } from "react-router-dom"
 import { api, path, read, type Model } from "./api/client"
 import { can, useSession } from "./auth"
-import { bytes, date, digits, integer, label, linkDelivery, money, num, string } from "./format"
+import { bytes, date, digits, integer, label, linkDelivery, money, num, quotaChange, string } from "./format"
 import { EditButton, Listing } from "./Lists"
 import { Button, DateText, Details, Dialog, ErrorNote, Field, Form, Input, LinkDeliverySelect, Loading, PageHeader, Section, Select, Status, Table, Textarea, usePagination } from "./ui"
 
@@ -253,9 +253,7 @@ function ServiceDetails({ selected, close }: { selected: Model<"ServiceOut">; cl
           body.add_days = parsedDays
         }
         if (gbRaw) {
-          const parsedGb = Number.parseFloat(gbRaw)
-          if (!Number.isFinite(parsedGb)) throw new Error("مقدار حجم معتبر نیست.")
-          body.add_traffic_gb = parsedGb
+          body.add_traffic_gb = quotaChange(gbRaw)
         }
         if (enabledRaw === "true") body.enabled = true
         else if (enabledRaw === "false") body.enabled = false
@@ -269,7 +267,7 @@ function ServiceDetails({ selected, close }: { selected: Model<"ServiceOut">; cl
         <Field label="نام کانفیگ"><Input name="config_name" defaultValue={selected.config_name ?? ""} maxLength={128} /></Field>
         <div className="field-grid">
           <Field label="افزودن/کاهش روز" hint="مثلاً 30 برای تمدید ۳۰ روزه"><Input name="add_days" inputMode="numeric" dir="ltr" placeholder="0" /></Field>
-          <Field label="افزودن/کاهش حجم (گیگابایت)" hint="مثلاً 20 برای افزودن ۲۰ گیگ"><Input name="add_traffic_gb" inputMode="decimal" dir="ltr" placeholder="0" /></Field>
+          <Field label="افزودن/کاهش حجم (گیگابایت)" hint="هر گیگابایت ۱۰۰۰ مگابایت است. برای کاهش، عدد منفی وارد کنید."><Input name="add_traffic_gb" inputMode="decimal" dir="ltr" placeholder="0" /></Field>
         </div>
         <Field label="وضعیت اتصال"><Select name="enabled" defaultValue=""><option value="">بدون تغییر</option><option value="true">فعال</option><option value="false">غیرفعال</option></Select></Field>
         <label className="check"><input type="checkbox" name="reset_traffic" /> <span>صفر کردن حجم مصرفی</span></label>

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.middleware import Throttle
 from app.bot.notifications import TelegramDelivery
-from app.bot.service_media import gibibytes, jalali_date
+from app.bot.service_media import gigabytes, jalali_date
 from app.core.errors import CommerceError, TrialCooldown
 from app.core.security import SecretBox
 from app.jobs import queue
@@ -56,14 +56,14 @@ CHAT = 75001
 
 
 async def configure(
-    sessions: Sessions, cipher: SecretBox
+    sessions: Sessions, cipher: SecretBox, *, base: str = "https://subscription.example.invalid"
 ) -> tuple[int, int, int, ProvisioningHarness]:
     fake = FakeXui()
     creds = XuiCredentials(
         username=SecretStr("fake-user"),
         password=SecretStr("fake-password"),
-        identity_key=SecretStr("synthetic-key-" * 4),
-        subscription_base_url="https://subscription.example.invalid",
+        identity_key=SecretStr("synthetic-key-" * 4 + base),
+        subscription_base_url=base,
     )
     async with sessions.begin() as session:
         panel_id = await panels.register_xui(
@@ -123,8 +123,8 @@ class ProvisioningHarness:
 async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     sessions: Sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert gibibytes(107_374_182) == "0.1"
-    assert gibibytes(1024**2) == "0.001"
+    assert gigabytes(100_000_000) == "0.1"
+    assert gigabytes(1_000_000) == "0.001"
     ticks = iter(range(100))
     runtime, stub, config = await init_bot(sessions, throttle=Throttle(lambda: float(next(ticks))))
     config = config.model_copy(
@@ -135,7 +135,7 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
     async with sessions.begin() as session:
         plan = await session.get_one(Plan, plan_id)
         plan.name = "50 گیگ 30 روز"
-        plan.traffic_bytes = 50 * 1024**3
+        plan.traffic_bytes = 50 * 1_000_000_000
         await SettingsStore().set(
             session, defaults.CONFIG_STATS_MODE, "separate", actor=audit.SYSTEM
         )
@@ -193,7 +193,7 @@ async def test_bot_purchase_replays_provisioning_and_delivers_qr(
         assert service.sub_url_token is not None and "example.invalid" not in service.sub_url_token
         assert service.client_ref_enc is not None
         assert service.config_name == config_name
-        assert subscriptions.client_ref(service, cipher).email.startswith("Femify-خانه-۲-VIP-")
+        assert subscriptions.client_ref(service, cipher).email == config_name
         assert (await session.scalars(select(ServiceEvent.kind))).all() == ["new"]
     delivery = TelegramDelivery(runtime.bot, config, cipher)
     await harness.job(subscriptions.NOTIFY, delivery.send)
@@ -286,7 +286,7 @@ async def test_femify_drafts_publish_to_their_own_family(sessions: Sessions) -> 
     async with sessions() as session:
         drafts = (await session.scalars(select(Plan).order_by(Plan.sort))).all()
         assert [(plan.tags[0], plan.duration_days, plan.traffic_bytes) for plan in drafts] == [
-            (f"family:{key}", days, size * 1024**3)
+            (f"family:{key}", days, size * 1_000_000_000)
             for key, days, sizes in (
                 ("softie", 7, (1, 2, 5, 10)),
                 ("cutie-plus", 30, (5, 10, 25, 50)),
@@ -450,7 +450,9 @@ async def test_adjustments_keep_absolute_targets_and_cooldown_is_serial(sessions
         assert all(
             {"customer", "plan", "specs", "config"} <= set(job.payload["values"]) for job in events
         )
-        trial = Plan(name="Trial", duration_days=1, traffic_bytes=1024**3, price=0, is_test=True)
+        trial = Plan(
+            name="Trial", duration_days=1, traffic_bytes=1_000_000_000, price=0, is_test=True
+        )
         session.add(trial)
         await session.flush()
         session.add(PlanLocation(plan_id=trial.id, location_id=location_id))
@@ -709,7 +711,7 @@ async def test_clean_xui_email_and_sync_panel_deletion(sessions: Sessions) -> No
         service = await session.get(Service, service_id)
         assert service is not None
         ref = subscriptions.client_ref(service, cipher)
-        assert ref.email == f"Femify-{service_id}"
+        assert ref.email.startswith("client-") and "Femify" not in ref.email
         # Simulate direct deletion inside 3x-ui panel
         inbound, clients = harness.fake.rows(int(ref.inbound_id))
         clients[:] = [row for row in clients if row.get("email") != ref.email]

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot.admin_access import AccessConsole
 from app.bot.admin_settings import SettingsConsole
 from app.bot.admin_ui import Copy, Link, Screen, confirmation
-from app.bot.service_media import compact_id, gibibytes, jalali_time
+from app.bot.service_media import compact_id, gigabytes, jalali_time
 from app.core.errors import AuthorizationError, InvalidOperation, NotFound
 from app.core.money import format_money, parse_toman
 from app.core.security import SecretBox
@@ -298,7 +298,7 @@ class Console:
                     )
                 if row.traffic_total is not None:
                     screen.lines.append(
-                        self.t("ta_service_quota", quota=gibibytes(row.traffic_total))
+                        self.t("ta_service_quota", quota=gigabytes(row.traffic_total))
                     )
                 if (
                     self.access.allows("services.write")

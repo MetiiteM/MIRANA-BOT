@@ -191,7 +191,10 @@ New purchases and trials ask for a configuration name in Telegram. The
 bot combines it with the selected storefront's optional prefix and suffix.
 The final label is saved with the order and service and is reused after a
 retry or renewal. Direct config links carry that label. The 3x-ui client
-label includes a deterministic unique suffix for panel-side matching.
+label preserves the final configured name, including spaces and case. New unnamed
+requests use a neutral deterministic fallback. Retries accept a previous naming
+format only for the same panel identity and subscription. Existing clients are
+not renamed. A conflicting name must not take over another account.
 
 In My services, Add an existing subscription links a 3x-ui VLESS or VMess
 client by its subscription update link or UUID. The bot matches the input
@@ -205,8 +208,10 @@ controls.
 
 Plan buttons show the name and price by default. The owner can show data
 and duration instead of the name or include all fields. The detailed offer
-always shows the duration, allowance and price. Display GB with the existing
-1,024-based allowance. Back from the
+always shows the duration, allowance and price. One GB equals
+1,000,000,000 bytes for new quotas, adjustments and display. Preserve stored byte
+limits, including existing plan and subscription snapshots. Renewal adds the
+selected offer in bytes. Never reinterpret a stored amount as a count of GB. Back from the
 purchase quote returns to location selection. Back from the payment method
 screen returns to the quote. In the service screen, remaining data and the
 expiry appear above the subscription link, QR, renewal and available add-ons.
@@ -323,7 +328,7 @@ The owner, manager, sales, support, viewer, and operator roles map to
 fine-grained RBAC permissions. Access is denied by default, and the owner
 role is protected from removal.
 
-Plan volume is entered as a decimal number of gigabytes with 1,024
+Plan volume is entered as a decimal number of gigabytes with 1,000
 megabytes per gigabyte and converted to whole bytes for the API and panel.
 Plan prices are entered and displayed in tomans. The web UI converts the
 amount to integer rials before saving. Each plan shows its linked locations,

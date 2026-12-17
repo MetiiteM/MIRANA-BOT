@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import LinkDelivery
 from app.core.errors import CommerceError, NotFound, SecretDecryptionError
 from app.core.security import SecretBox
-from app.core.units import gibibytes
+from app.core.units import gigabytes
 from app.jobs import queue
 from app.models import Panel, Plan, Service, ServiceEvent
 from app.panels.base import ClientRef, PanelError
@@ -105,7 +105,7 @@ def format_stats_text(service: Service, language: str = "fa") -> str:
         traffic = "نامحدود" if language == "fa" else "Unlimited"
     else:
         remaining = max(0, service.traffic_total - service.traffic_used_cached)
-        traffic = f"{gibibytes(remaining)} GB"
+        traffic = f"{gigabytes(remaining)} GB"
     parts = [traffic]
     if service.expires_at is not None:
         seconds = max(0, int((service.expires_at - now).total_seconds()))

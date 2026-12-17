@@ -532,3 +532,13 @@ operator-assigned prices, destinations, or edited copy.
   scoped queue age. Keep identities and secrets out of health responses.
 - Publish the private version tag only after the release workflow's PostgreSQL
   checks pass. Build the web assets into the tagged package commit.
+
+## 2026-12-17 — Storefront labels and quota units
+
+Keep stable credentials independent of the human-readable client name. Explicit
+storefront formatting determines the name. A retry cannot adopt an unrelated
+client with a matching label. No bulk rename or conversion of old plans is run.
+Traffic is stored and sent as integer bytes. A legacy 10 GiB plan remains
+10,737,418,240 bytes (10.74 GB displayed). Operators can edit future offers
+individually without rewriting past purchases. Relative adjustments require a
+finite quota and cannot turn a service into unlimited access.

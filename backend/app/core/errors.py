@@ -30,6 +30,10 @@ class SecretDecryptionError(AppError):
     """Stored ciphertext could not be authenticated or decoded."""
 
 
+class ConfigNameTaken(InvalidOperation):
+    """The requested final client name is reserved on the selected panel."""
+
+
 class CommerceError(AppError):
     """The requested purchase, trial or service action cannot be applied."""
 

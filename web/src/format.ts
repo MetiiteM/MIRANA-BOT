@@ -40,24 +40,33 @@ export function integer(value: FormDataEntryValue | null) {
 export function optionalInteger(value: FormDataEntryValue | null) {
   return String(value ?? "").trim() ? integer(value) : null
 }
-const bytesPerGigabyte = 1024 ** 3
+const bytesPerGigabyte = 1_000_000_000
 export function quotaBytes(value: FormDataEntryValue | null) {
   const input = digits(String(value ?? "")).trim().replace("٫", ".")
   if (!input) return null
-  const count = Math.round(Number(input) * bytesPerGigabyte)
-  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(input) || !Number.isSafeInteger(count) || count <= 0) {
-    throw new Error("حجم را به گیگابایت و به شکل یک عدد مثبت وارد کنید.")
+  const [whole, fraction = ""] = input.split(".")
+  const count = Number((whole || "0") + fraction.padEnd(9, "0"))
+  if (!/^(?:\d+(?:\.\d{1,9})?|\.\d{1,9})$/.test(input) || !Number.isSafeInteger(count) || count <= 0) {
+    throw new Error("حجم را به گیگابایت و به شکل یک عدد مثبت با حداکثر ۹ رقم اعشار وارد کنید.")
   }
   return count
 }
 export function quotaInput(bytes: number | null | undefined) {
   if (bytes == null) return ""
-  const gigabytes = bytes / bytesPerGigabyte
-  for (let places = 0; places <= 10; places++) {
-    const value = gigabytes.toFixed(places)
-    if (Math.round(Number(value) * bytesPerGigabyte) === bytes) return value
+  const raw = String(bytes).padStart(10, "0")
+  const fraction = raw.slice(-9).replace(/0+$/, "")
+  return raw.slice(0, -9) + (fraction ? "." + fraction : "")
+}
+export function quotaChange(value: string) {
+  const input = digits(value).trim().replace("٫", ".").replace("−", "-")
+  if (!/^[+-]?(?:\d+(?:\.\d{1,9})?|\.\d{1,9})$/.test(input)) {
+    throw new Error("مقدار تغییر حجم را به گیگابایت وارد کنید.")
   }
-  return String(gigabytes)
+  const amount = Number(input)
+  if (!Number.isFinite(amount) || amount < -10000 || amount > 100000) {
+    throw new Error("تغییر حجم خارج از محدوده است.")
+  }
+  return amount
 }
 export function string(data: FormData, key: string) { return String(data.get(key) ?? "").trim() }
 export function linkDelivery(data: FormData) {

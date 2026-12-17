@@ -238,7 +238,7 @@ async def test_admin_browser(sessions: Sessions, monkeypatch: pytest.MonkeyPatch
         assert (await db.get_one(Payment, payment_id)).status == "approved"
         assert await db.scalar(select(func.count()).select_from(WalletEntry)) == 1
         plan = await db.scalar(select(Plan).where(Plan.name == "پلن تست مرورگر"))
-        assert plan is not None and plan.price == 500_000 and plan.traffic_bytes == 536_870_912
+        assert plan is not None and plan.price == 500_000 and plan.traffic_bytes == 500_000_000
         location = await db.scalar(select(Location).where(Location.name == "ایران آزمایشی"))
         assert location is not None and location.panel_id == panel_id
         inbound = await db.get(PanelInbound, location.panel_inbound_id)

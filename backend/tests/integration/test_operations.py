@@ -788,6 +788,13 @@ async def test_admin_adjust_service_updates_panel_and_db(sessions: Sessions) -> 
     try:
         panels.driver_for = lambda *_: FakeAdjustDriver()  # type: ignore[assignment]
         async with sessions.begin() as db:
+            for delta in (-11, 0.0000000001):
+                with pytest.raises(InvalidOperation, match="positive limit"):
+                    await admin_data.adjust_service(
+                        db, svc_id, ServiceAdjustIn(add_traffic_gb=delta), cipher, actor
+                    )
+            assert not calls
+        async with sessions.begin() as db:
             updated = await admin_data.adjust_service(
                 db,
                 svc_id,
@@ -806,7 +813,7 @@ async def test_admin_adjust_service_updates_panel_and_db(sessions: Sessions) -> 
 
     assert calls == ["reset", "update"]
     assert updated.traffic_used_cached == 0
-    assert updated.traffic_total == 20 * 1024**3
+    assert updated.traffic_total == 10 * 1024**3 + 10_000_000_000
     assert updated.config_name == "Femify-Renamed"
     assert updated.expires_at is not None
 

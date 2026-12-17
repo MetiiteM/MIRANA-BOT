@@ -74,8 +74,12 @@ def full_name(
     return core[:FULL_LIMIT]
 
 
-def panel_label(name: str, unique: str) -> str:
-    label = re.sub(r"-{2,}", "-", _normalize(name, FULL_LIMIT).replace(" ", "-")).strip("-")
+def panel_label(name: str, unique: str = "") -> str:
+    label = _normalize(name, FULL_LIMIT)
+    if not unique:
+        return label
+    # Older panel writes used a flattened name and a service identifier.
+    label = re.sub(r"-{2,}", "-", label.replace(" ", "-")).strip("-")
     return f"{label}-{unique}"
 
 
@@ -83,5 +87,5 @@ def valid_panel_label(value: str) -> bool:
     return (
         1 <= len(value) <= 128
         and any(char.isalnum() for char in value)
-        and all(_letter(char) or char in "._-\u200c" for char in value)
+        and all(_letter(char) or char in " ._-\u200c" for char in value)
     )

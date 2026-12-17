@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import lock_key
 from app.core.errors import InvalidOperation
+from app.core.units import BYTES_PER_GB
 from app.models import BotText, MenuLabel, MenuNode, Plan, Setting
 from app.schemas.admin import PlanValue
 from app.services import admin_catalog, admin_content, audit, catalog, defaults
@@ -184,7 +185,7 @@ async def prepare(db: AsyncSession) -> int:
                 PlanValue(
                     name=f"{family.title.split(' ', 1)[1]} · {volume} GB",
                     duration_days=days,
-                    traffic_bytes=volume * 1024**3,
+                    traffic_bytes=volume * BYTES_PER_GB,
                     price=0,
                     enabled=False,
                     tags=[f"{catalog.FAMILY_TAG}{family.key}", marker],

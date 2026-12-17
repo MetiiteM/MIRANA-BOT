@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import CommerceError
 from app.core.money import format_money
-from app.core.units import gibibytes
+from app.core.units import gigabytes
 from app.models import Order, Payment, Service, User
 from app.services import defaults, orders
 from app.services.bot_content import clip_text, render_text
@@ -154,7 +154,7 @@ async def format_fields(
             session,
             "quantity_gib",
             language,
-            {"amount": gibibytes(summary.traffic_bytes)},
+            {"amount": gigabytes(summary.traffic_bytes)},
             html=False,
         )
     elif summary.order_id is not None:

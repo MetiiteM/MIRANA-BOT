@@ -11,7 +11,13 @@ from sqlalchemy.orm import InstrumentedAttribute
 from app.core.config import Settings
 from app.core.config_name import full_name, random_tag
 from app.core.db import lock_key
-from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
+from app.core.errors import (
+    CommerceError,
+    ConfigNameTaken,
+    IdempotencyConflict,
+    InvalidOperation,
+    TrialCooldown,
+)
 from app.core.money import require_amount
 from app.jobs import queue
 from app.models import Order, Panel, Payment, Service
@@ -235,6 +241,27 @@ async def _build_config_name(session: AsyncSession, requested_name: str, *, invo
     )
 
 
+async def _reserve_config_name(
+    session: AsyncSession, panel_id: int, order_id: int, name: str
+) -> None:
+    await lock_key(session, "config-name", f"{panel_id}:{name.casefold()}")
+    matching_service = select(Service.id).where(
+        Service.panel_id == panel_id,
+        Service.status != "deleted",
+        func.lower(Service.config_name) == name.lower(),
+    )
+    matching_order = select(Order.id).where(
+        Order.id != order_id,
+        Order.kind == OrderKind.NEW,
+        Order.status == "awaiting_payment",
+        or_(Order.expires_at.is_(None), Order.expires_at > func.now()),
+        Order.intent["offer"]["panel_id"].as_string() == str(panel_id),
+        func.lower(Order.intent["config_name"].as_string()) == name.lower(),
+    )
+    if await session.scalar(select(or_(matching_service.exists(), matching_order.exists()))):
+        raise ConfigNameTaken("Choose another configuration name.")
+
+
 async def _quote(
     session: AsyncSession,
     user_id: int,
@@ -259,12 +286,15 @@ async def _quote(
         idempotency_key=key,
         intent=Intent(offer=offer, config_name=None).model_dump(mode="json"),
     )
-    session.add(order)
-    await session.flush()
-    if requested_name is not None:
-        config_name = await _build_config_name(session, requested_name, invoice_id=order.id)
-        order.intent = Intent(offer=offer, config_name=config_name).model_dump(mode="json")
+    # The bot catches name conflicts to prompt again. Do not retain a draft on retry.
+    async with session.begin_nested():
+        session.add(order)
         await session.flush()
+        if requested_name is not None:
+            config_name = await _build_config_name(session, requested_name, invoice_id=order.id)
+            await _reserve_config_name(session, offer.panel_id, order.id, config_name)
+            order.intent = Intent(offer=offer, config_name=config_name).model_dump(mode="json")
+            await session.flush()
     await transition(session, order, "awaiting_payment", audit.Actor("user", user_id))
     return order
 
@@ -338,6 +368,7 @@ async def rename_order_config(
         raise CommerceError("This order cannot be renamed now.")
     current = intent_for(order)
     updated_name = await _build_config_name(session, requested_name, invoice_id=order.id)
+    await _reserve_config_name(session, current.offer.panel_id, order.id, updated_name)
     order.intent = Intent(offer=current.offer, config_name=updated_name).model_dump(mode="json")
     await session.flush()
     return order

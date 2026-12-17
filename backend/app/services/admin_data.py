@@ -13,6 +13,7 @@ from app.core.db import lock_key
 from app.core.errors import IdempotencyConflict, InvalidOperation, NotFound
 from app.core.security import SecretBox
 from app.core.storefront import StorefrontScope
+from app.core.units import BYTES_PER_GB
 from app.jobs import queue
 from app.models import (
     AuditLog,
@@ -605,8 +606,14 @@ async def adjust_service(
         new_expiry = base + timedelta(days=change.add_days)
     new_traffic = service.traffic_total
     if change.add_traffic_gb is not None and change.add_traffic_gb != 0:
-        delta_bytes = round(change.add_traffic_gb * (1024**3))
-        new_traffic = max(0, (service.traffic_total or 0) + delta_bytes)
+        delta_bytes = round(change.add_traffic_gb * BYTES_PER_GB)
+        if service.traffic_total is None:
+            raise InvalidOperation("Unlimited traffic cannot be adjusted by a relative amount.")
+        new_traffic = service.traffic_total + delta_bytes
+        if delta_bytes == 0 or new_traffic <= 0:
+            raise InvalidOperation(
+                "The adjustment must change the quota and leave a positive limit."
+            )
     new_name = service.config_name
     if "config_name" in change.model_fields_set and change.config_name is not None:
         cleaned = change.config_name.strip()

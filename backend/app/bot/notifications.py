@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.callbacks import CallbackSigner
-from app.bot.service_media import compact_id, gibibytes, jalali_date, qr_photo
+from app.bot.service_media import compact_id, gigabytes, jalali_date, qr_photo
 from app.core.config import Settings
 from app.core.errors import CommerceError
 from app.core.security import SecretBox
@@ -87,14 +87,14 @@ class TelegramDelivery:
             session,
             "unlimited" if service.traffic_total is None else "quantity_gib",
             language,
-            {"amount": gibibytes(service.traffic_total or 0)},
+            {"amount": gigabytes(service.traffic_total or 0)},
             html=False,
         )
         used = await render_text(
             session,
             "quantity_gib",
             language,
-            {"amount": gibibytes(service.traffic_used_cached)},
+            {"amount": gigabytes(service.traffic_used_cached)},
             html=False,
         )
         use_panel = await subscriptions.use_panel_subscription(session)

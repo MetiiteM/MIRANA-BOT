@@ -1,12 +1,14 @@
-def gibibytes(value: int) -> str:
+BYTES_PER_GB = 1_000_000_000
+
+
+def gigabytes(value: int) -> str:
     """Format a byte count as a compact decimal gigabyte label."""
-    bytes_per_gib = 1024**3
     precision = 2
     scale = 10**precision
-    scaled = (value * scale + bytes_per_gib // 2) // bytes_per_gib
+    scaled = (value * scale + BYTES_PER_GB // 2) // BYTES_PER_GB
     while value > 0 and not scaled:
         precision += 1
         scale *= 10
-        scaled = (value * scale + bytes_per_gib // 2) // bytes_per_gib
+        scaled = (value * scale + BYTES_PER_GB // 2) // BYTES_PER_GB
     whole, fraction = divmod(scaled, scale)
     return f"{whole}.{fraction:0{precision}d}".rstrip("0").rstrip(".")

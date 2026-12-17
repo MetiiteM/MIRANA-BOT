@@ -125,12 +125,13 @@ class XuiDriver:
             bytes=hmac.digest(key, f"client:{service}".encode(), "sha256")[:16], version=4
         )
         sub_id = hmac.digest(key, f"sub:{service}".encode(), "sha256")[:16].hex()
-        email = (
-            panel_label(request.config_name, service)
-            if request.config_name
-            else f"Femify-{service}"
-        )
+        fallback = self._legacy_tag(request.service_id)
+        email = panel_label(request.config_name) if request.config_name else f"client-{fallback}"
         return ClientRef(str(_inbound_id(request.inbound_id)), str(credential), email, sub_id)
+
+    def _legacy_tag(self, service_id: int) -> str:
+        key = self._credentials.identity_key.get_secret_value().encode()
+        return hmac.digest(key, f"email:{service_id}".encode(), "sha256")[:12].hex()
 
     async def _inbound(self, ref: ClientRef) -> dict[str, JsonValue]:
         _validate_ref(ref)
@@ -154,10 +155,18 @@ class XuiDriver:
     async def create_client(self, request: CreateClient) -> ClientRef:
         ref = self._new_ref(request)
         async with self._lock(ref):
-            inbound = await self._inbound(ref)
+            inventory = await self._inbounds()
+            inbound = next(
+                (row for row in inventory if str(_integer(row, "id")) == ref.inbound_id), None
+            )
+            if inbound is None:
+                raise PanelNotFound("The selected inbound does not exist.")
             protocol = _require_uuid_protocol(inbound)
-            if _matching_client(_clients(inbound), ref) is not None:
-                return ref
+            existing = _creation_match(
+                inventory, ref, request, self._legacy_tag(request.service_id)
+            )
+            if existing is not None:
+                return existing
             if not _boolean(inbound, "enable"):
                 raise PanelConflict("New clients require an enabled inbound.")
             if request.flow not in {"", "xtls-rprx-vision"} or (
@@ -515,6 +524,42 @@ def _verify_identity(client: dict[str, JsonValue], ref: ClientRef) -> None:
         raise PanelConflict(
             "A panel client identifier is already associated with different credentials."
         )
+
+
+def _creation_match(
+    inventory: list[dict[str, JsonValue]], ref: ClientRef, request: CreateClient, old_tag: str
+) -> ClientRef | None:
+    """Reconcile retries by credentials, including writes from the previous naming scheme."""
+    found = None
+    for row in inventory:
+        if row.get("settings") is None:
+            continue
+        for client in _clients(row):
+            email = client.get("email")
+            same_id = str(client.get("id", "")).casefold() == ref.client_id.casefold()
+            same_sub = client.get("subId") == ref.subscription_id
+            same_name = isinstance(email, str) and email.casefold() == ref.email.casefold()
+            if not (same_name or same_id or same_sub):
+                continue
+            if (
+                found is not None
+                or str(_integer(row, "id")) != ref.inbound_id
+                or not same_id
+                or not same_sub
+                or not isinstance(email, str)
+            ):
+                raise PanelConflict("The panel client name or credentials are already in use.")
+            if email != ref.email:
+                service = str(request.service_id)
+                legacy = (
+                    {panel_label(request.config_name, tag) for tag in (service, old_tag)}
+                    if request.config_name
+                    else {f"Femify-{service}", f"mirana-{service}", f"mirana-{old_tag}"}
+                )
+                if email not in legacy:
+                    raise PanelConflict("The existing panel name differs from the order.")
+            found = ClientRef(ref.inbound_id, ref.client_id, email, ref.subscription_id)
+    return found
 
 
 def _matching_client(

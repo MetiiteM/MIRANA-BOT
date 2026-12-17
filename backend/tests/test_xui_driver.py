@@ -2,6 +2,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 
@@ -72,6 +73,55 @@ async def test_reads_real_sanitized_fixtures_with_an_existing_session(
         with pytest.raises(UnsupportedCapability):
             driver.build_subscription_url(reference)
     assert fake.requests["POST login"] == 0
+
+
+@pytest.mark.asyncio
+async def test_storefront_names_and_independent_credentials(
+    creds: XuiCredentials, client_request: CreateClient
+) -> None:
+    fake = FakeXui()
+    name = "Femify - MiXeD خانه ۲-VIP"
+    request = replace(client_request, config_name=name)
+    async with open_xui(BASE_URL, creds, transport=fake.transport()) as driver:
+        ref = await driver.create_client(request)
+        assert ref.email == name
+        assert await driver.create_client(request) == ref
+        assert (await driver.get_client(ref)).ref.email == name
+        with pytest.raises(PanelConflict):
+            await driver.create_client(replace(request, service_id=502, config_name=name.lower()))
+        with pytest.raises(PanelConflict):
+            await driver.create_client(replace(request, inbound_id="2", service_id=503))
+    other = creds.model_copy(
+        update={
+            "identity_key": SecretStr(token_urlsafe(32)),
+            "subscription_base_url": "https://other.invalid/sub",
+        }
+    )
+    async with open_xui(BASE_URL, other, transport=fake.transport()) as driver:
+        independent = await driver.create_client(client_request)
+        assert independent.email.startswith("client-")
+        assert independent.subscription_id != ref.subscription_id
+        assert independent.client_id != ref.client_id
+        assert driver.build_subscription_url(independent).startswith("https://other.invalid/sub/")
+    assert fake.mutations["add"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hashed", [False, True])
+async def test_retry_preserves_previous_panel_email(
+    creds: XuiCredentials, client_request: CreateClient, hashed: bool
+) -> None:
+    fake = FakeXui()
+    request = replace(client_request, config_name="Femify - MiXeD")
+    async with open_xui(BASE_URL, creds, transport=fake.transport()) as driver:
+        ref = await driver.create_client(request)
+        inbound, clients = fake.rows(1)
+        tag = driver._legacy_tag(request.service_id) if hashed else str(request.service_id)
+        old = f"Femify-MiXeD-{tag}"
+        next(client for client in clients if client["id"] == ref.client_id)["email"] = old
+        inbound["settings"] = json.dumps({"clients": clients})
+        assert await driver.create_client(request) == replace(ref, email=old)
+        assert fake.mutations["add"] == 1
 
 
 @pytest.mark.asyncio

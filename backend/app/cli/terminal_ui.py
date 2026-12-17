@@ -21,6 +21,7 @@ from textual.widgets import Input, Static
 
 from app.core.db import DATABASE_ERRORS
 from app.core.errors import AppError, InvalidOperation
+from app.core.units import BYTES_PER_GB
 from app.panels.base import PanelError
 
 if TYPE_CHECKING:
@@ -531,7 +532,7 @@ class TerminalPanel(App[int]):
 
         days = kind == orders.OrderKind.ADD_DAYS
         amounts = (30, 60, 90) if days else (5, 10, 20)
-        unit = "days" if days else "GiB"
+        unit = "days" if days else "GB"
 
         async def choose(amount: int) -> None:
             await self.mutate(
@@ -540,7 +541,7 @@ class TerminalPanel(App[int]):
                     terminal.extend,
                     service_id=service_id,
                     kind=kind,
-                    amount=amount if days else amount * 1024**3,
+                    amount=amount if days else amount * BYTES_PER_GB,
                     key=f"terminal-{control.adjustment_key()}",
                 ),
             )

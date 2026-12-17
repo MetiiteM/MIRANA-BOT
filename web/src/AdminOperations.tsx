@@ -286,7 +286,7 @@ export function Backups() {
       {query.data && (query.data.enabled ? <Table rows={query.data.archives.map(row => ({ ...row, id: row.name }))} columns={[
         { title: "نام فایل", render: row => <bdi>{row.name}</bdi> },
         { title: "زمان ساخت", render: row => date(row.created_at) },
-        { title: "حجم", render: row => `${num(Math.round(row.size / 1024))} کیلوبایت` },
+        { title: "حجم", render: row => `${num(Math.round(row.size / 1000))} کیلوبایت` },
       ]} /> : <Empty>مسیر ذخیرهٔ بکاپ هنوز تنظیم نشده است.</Empty>)}
     </Section>
     {confirm && <Dialog title="ساخت نسخهٔ پشتیبان" onClose={() => setConfirm(false)}>

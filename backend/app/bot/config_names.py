@@ -4,7 +4,13 @@ from aiogram.fsm.state import State, StatesGroup
 from app.bot.commerce import CommerceView, _id
 from app.bot.views import delete_quietly
 from app.core.config_name import CUSTOMER_LIMIT, customer_name, random_tag
-from app.core.errors import CommerceError, IdempotencyConflict, InvalidOperation, TrialCooldown
+from app.core.errors import (
+    CommerceError,
+    ConfigNameTaken,
+    IdempotencyConflict,
+    InvalidOperation,
+    TrialCooldown,
+)
 
 
 class ConfigNameInput(StatesGroup):
@@ -55,6 +61,16 @@ async def _apply_name(view: CommerceView, state: FSMContext, name: str) -> None:
             )
         else:
             await view.mutate(command, requested_name=name, edit_message_id=message_id)
+    except ConfigNameTaken:
+        await view.send(
+            "config_name_taken",
+            rows=[
+                await view.action("config_name_random", "rn", style="primary"),
+                await view.action("back", _back(command)),
+            ],
+            edit_message_id=message_id,
+        )
+        return
     except TrialCooldown:
         await view.send(
             "trial_cooldown", rows=[await view.action("back", "h")], edit_message_id=message_id

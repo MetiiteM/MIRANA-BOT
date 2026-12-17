@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.bot.payments import payment_button
 from app.bot.service_media import (
     compact_id,
-    gibibytes,
+    gigabytes,
     jalali_date,
     qr_photo,
     service_indicator,
@@ -107,7 +107,7 @@ class CommerceView:
             if value is None
             else await self.text(
                 "quantity_gib",
-                {"amount": gibibytes(value)},
+                {"amount": gigabytes(value)},
             )
         )
 

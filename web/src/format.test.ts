@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { date, digits, integer, money, quotaBytes, quotaInput, rialsFromToman, toman, tomanInput } from "./format"
+import { date, digits, integer, money, quotaBytes, quotaChange, quotaInput, rialsFromToman, toman, tomanInput } from "./format"
 import { reordered } from "./BotBuilder"
 
 describe("Persian admin formatting", () => {
@@ -27,11 +27,20 @@ describe("Persian admin formatting", () => {
   })
 
   it("accepts fractional gigabytes and preserves existing byte quotas when editing", () => {
-    expect(quotaBytes("۰٫۵")).toBe(512 * 1024 ** 2)
+    expect(quotaBytes("۰٫۵")).toBe(500_000_000)
     expect(quotaBytes("")).toBeNull()
+    expect(quotaBytes(quotaInput(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER)
+    expect(quotaChange("−۰٫۵")).toBe(-0.5)
+    expect(quotaChange("+۲۵")).toBe(25)
+    for (const invalid of ["1GB", "1.2.3", "3e2", "0.0000000001", "100001"]) {
+      expect(() => quotaChange(invalid)).toThrow()
+    }
+    expect(quotaBytes("50")).toBe(50_000_000_000)
+    expect(quotaBytes(quotaInput(50 * 1024 ** 3))).toBe(50 * 1024 ** 3)
+    expect(quotaBytes("0.000000001")).toBe(1)
     expect(quotaBytes(quotaInput(123456789))).toBe(123456789)
     expect(quotaInput(quotaBytes("0.1"))).toBe("0.1")
-    for (const invalid of ["0", "-2", "3e4", "1.2.3", "8388608"]) {
+    for (const invalid of ["0", "-2", "3e4", "1.2.3", "9007200"]) {
       expect(() => quotaBytes(invalid)).toThrow()
     }
   })

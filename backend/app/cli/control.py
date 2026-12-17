@@ -18,6 +18,7 @@ from app.core.db import DATABASE_ERRORS
 from app.core.errors import AppError, InvalidOperation, NotFound
 from app.core.logging import redact_text
 from app.core.security import SecretBox
+from app.core.units import gigabytes
 from app.models import Admin, Job, Order, Panel, Payment, Receipt, Role, Service, User
 from app.schemas.admin import UserUpdate
 from app.services import admin_data, audit, checkout, terminal
@@ -51,7 +52,7 @@ def _summary(record: Record) -> str:
         case Role():
             return record.label
         case Service():
-            return f"{record.status} · {record.traffic_used_cached // 1024**3} GiB used"
+            return f"{record.status} · {gigabytes(record.traffic_used_cached)} GB used"
         case User():
             return f"{record.name or record.username or record.telegram_id} · {record.status}"
 

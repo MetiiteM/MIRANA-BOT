@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from aiogram import Bot
-from aiogram.methods import DeleteWebhook, GetMe, GetWebhookInfo, SetMyName, SetWebhook
+from aiogram.methods import DeleteWebhook, GetMe, GetWebhookInfo, SendPhoto, SetMyName, SetWebhook
 from aiogram.methods.base import TelegramMethod
 from aiogram.types import InlineKeyboardMarkup, WebhookInfo
 from aiogram.types import User as TelegramUser
@@ -22,8 +22,9 @@ from app import main
 from app.api.admin import storefronts as storefront_api
 from app.bot import storefronts as storefront_bots
 from app.bot.dispatcher import build_bot
+from app.bot.notifications import TelegramDelivery
 from app.core.db import create_engine
-from app.core.errors import PaymentError, ReceiptError
+from app.core.errors import ConfigNameTaken, InvalidOperation, PaymentError, ReceiptError
 from app.core.security import SecretBox
 from app.core.storefront import StorefrontScope
 from app.core.storefront_runtime import Storefronts
@@ -33,6 +34,7 @@ from app.models import (
     AdminSession,
     BotText,
     Job,
+    Order,
     Panel,
     Plan,
     PlanLocation,
@@ -48,11 +50,15 @@ from app.services import (
     admin_auth,
     admin_catalog,
     audit,
+    catalog,
     checkout,
     defaults,
     femify,
     ledger,
+    orders,
+    panels,
     storefronts,
+    subscription_import,
     subscriptions,
     support,
     telegram_admin,
@@ -68,7 +74,7 @@ from tests.integration.test_bot_runtime import (
     feed,
     settings,
 )
-from tests.integration.test_commerce import configure, first_callback
+from tests.integration.test_commerce import CHAT, configure, first_callback
 from tests.integration.test_payments import card_number
 
 pytestmark = pytest.mark.asyncio
@@ -153,7 +159,9 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
             assert not await subscriptions.use_panel_subscription(db)
             await store.set(db, defaults.PANEL_SUBSCRIPTION, True, actor=owner_actor)
             rows = list(await db.scalars(select(Plan)))
-            assert sorted((plan.duration_days, plan.traffic_bytes // 1024**3) for plan in rows) == [
+            assert sorted(
+                (plan.duration_days, plan.traffic_bytes // 1_000_000_000) for plan in rows
+            ) == [
                 (7, 1),
                 (7, 2),
                 (7, 5),
@@ -263,6 +271,131 @@ async def test_existing_installation_and_femify_storefront(sessions: Sessions) -
         async with backup_engine.begin() as connection:
             await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
         await backup_engine.dispose()
+
+
+async def test_checkout_delivery_renewal_across_stores(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same Telegram user and order keys, independent money, names, links and quotas."""
+    config = settings(database_url=sessions.kw["bind"].url.render_as_string(hide_password=False))
+    registry = Storefronts(config, sessions)
+    bot_id = 10_100_000_000 + randbelow(800_000_000)
+    schema = StorefrontScope(bot_id, "unused").schema
+    try:
+        async with sessions.begin() as db:
+            await seed(db)
+            await storefronts.create(
+                db,
+                config,
+                actor=audit.SYSTEM,
+                token=SecretStr(f"{bot_id}:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"),
+                username="femify_fixture_bot",
+                label="Femify",
+                preset="femify",
+            )
+            await storefronts.configure(db, bot_id, actor=audit.SYSTEM, enabled=True)
+        scope = await registry.resolve(bot_id)
+        assert scope is not None
+        links = set()
+        primary = None
+        for database, cfg, brand, volume in (
+            (sessions, config, "Mirana", 10),
+            (scope.sessions, scope.settings, "Femify", 25),
+        ):
+            stub = StubTelegram()
+            runtime = build_bot(cfg, database, session=stub)
+            cipher = SecretBox(cfg)
+            base = f"https://{brand.lower()}.invalid/sub"
+            _, plan_id, location_id, harness = await configure(database, cipher, base=base)
+            quota = volume * 1_000_000_000
+            async with database.begin() as db:
+                db.add(User(telegram_id=CHAT))
+                await db.flush()
+                user = await catalog.user_for(db, CHAT)
+                plan = await db.get_one(Plan, plan_id)
+                plan.traffic_bytes = quota
+                await ledger.credit(db, user.id, 2_000_000, reason="topup", idempotency_key="same")
+                await SettingsStore().set(db, defaults.CONFIG_PREFIX, brand, actor=audit.SYSTEM)
+                await SettingsStore().set(
+                    db, defaults.LINK_DELIVERY, "subscription", actor=audit.SYSTEM
+                )
+                await db.flush()
+                order = await orders.quote_new(
+                    db, CHAT, plan_id, location_id, "same", requested_name="MaFem"
+                )
+                if brand == "Mirana":
+                    with pytest.raises(ConfigNameTaken):
+                        await orders.quote_new(
+                            db, CHAT, plan_id, location_id, "retry", requested_name="mafem"
+                        )
+                    assert await db.scalar(select(func.count()).select_from(Order)) == 1
+                await checkout.pay_wallet(db, CHAT, order.id)
+                await checkout.pay_wallet(db, CHAT, order.id)
+                service_id = order.service_id
+                assert service_id is not None
+                assert await ledger.balance(db, user.id) == 2_000_000 - order.final_amount
+            await harness.retry_after_remote_write(harness.service.apply_order)
+            delivery = TelegramDelivery(runtime.bot, cfg, cipher)
+            await harness.job(subscriptions.NOTIFY, delivery.send)
+            message = stub.requests[-1]
+            assert isinstance(message, SendPhoto) and message.caption
+            async with database.begin() as db:
+                svc = await db.get_one(Service, service_id)
+                assert svc.status == "active" and svc.traffic_total == quota and svc.expires_at
+                expiry = svc.expires_at
+                ref = subscriptions.client_ref(svc, cipher)
+                assert brand in ref.email and "MaFem" in ref.email
+                url = f"{base}/{ref.subscription_id}"
+                assert url in message.caption and ref.email in message.caption
+                assert str(volume) in message.caption
+                links.add(url)
+                if primary is None:
+                    primary = (ref, harness)
+                    with pytest.raises(ConfigNameTaken):
+                        await orders.quote_new(
+                            db, CHAT, plan_id, location_id, "retry", requested_name="MAFEM"
+                        )
+                    replacement = await orders.quote_new(
+                        db, CHAT, plan_id, location_id, "retry", requested_name="Another"
+                    )
+                    assert orders.intent_for(replacement).config_name == "Mirana-Another"
+                else:
+                    other_ref, other_harness = primary
+                    assert other_ref.client_id != ref.client_id
+                    assert other_ref.subscription_id != ref.subscription_id
+                    with monkeypatch.context() as patch:
+                        patch.setattr(panels, "driver_for", other_harness.service.driver)
+                        with pytest.raises(InvalidOperation, match="another storefront"):
+                            await subscription_import.admin_assign(
+                                db, CHAT, other_ref.client_id, cipher, audit.SYSTEM
+                            )
+                renewal = await orders.quote_adjustment(
+                    db, CHAT, svc.id, orders.OrderKind.RENEW, "renew"
+                )
+                await checkout.pay_wallet(db, CHAT, renewal.id)
+                await checkout.pay_wallet(db, CHAT, renewal.id)
+                assert (
+                    await ledger.balance(db, svc.user_id)
+                    == 2_000_000 - order.final_amount - renewal.final_amount
+                )
+            await harness.retry_after_remote_write(harness.service.apply_order)
+            await harness.job(subscriptions.NOTIFY, delivery.send)
+            async with database.begin() as db:
+                svc = await db.get_one(Service, service_id)
+                assert svc.traffic_total == 2 * quota and svc.expires_at == expiry + timedelta(
+                    days=30
+                )
+                assert subscriptions.client_ref(svc, cipher) == ref
+                assert subscriptions.subscription_url(svc, cipher) == url
+                assert await db.scalar(select(func.count()).select_from(Service)) == 1
+            _, rows = harness.fake.rows(1)
+            assert [c["totalGB"] for c in rows if c["email"] == ref.email] == [2 * quota]
+            assert harness.fake.mutations["add"] == harness.fake.mutations["update"] == 1
+        assert len(links) == 2
+    finally:
+        await registry.close()
+        async with sessions.begin() as db:
+            await db.execute(DropSchema(schema, cascade=True, if_exists=True))
 
 
 class MockBotAPI(StubTelegram):
