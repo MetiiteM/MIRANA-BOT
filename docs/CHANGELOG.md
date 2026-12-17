@@ -1,12 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.5.25
 
 - Keep storefront client names and subscription ownership separate, preserve old
   references on retry, and detect conflicting names during checkout.
 - Use decimal GB in new plans, adjustments, receipts, Telegram, terminal and web.
   Existing byte quotas are unchanged. Reject non-positive resulting limits.
 - Exercise independent purchase, wallet replay, delivery and renewal in both stores.
+
+## 0.5.20 through 0.5.24
+
+- Added multi-tunnel monitoring, receipt cards, quick renewal and service management.
+- Simplified checkout and Telegram navigation, added configurable random names,
+  and improved admin dashboard accessibility.
 
 ## 0.5.19
 
